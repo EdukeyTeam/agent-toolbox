@@ -32,6 +32,9 @@ jobs:
     # From another repository, pin a full commit SHA of this repository:
     # uses: EdukeyTeam/agent-toolbox/.github/workflows/claude-review-reusable.yml@<full-sha> # v1
     with:
+      # Switch the model without editing YAML: set the repository variable CLAUDE_REVIEW_MODEL.
+      # An empty value keeps the default (claude-opus-5-5).
+      model: ${{ vars.CLAUDE_REVIEW_MODEL }}
       docs-domains: |
         code.claude.com
         docs.claude.com

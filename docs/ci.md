@@ -47,7 +47,7 @@ The plugin workflow runs [actual-builder regression tests](../tests/test-plugin-
 
 ## AI pull request review
 
-[Claude Review](../.github/workflows/claude-review.yml) calls the reusable [claude-review-reusable.yml](../.github/workflows/claude-review-reusable.yml), and [PR-Agent](../.github/workflows/pr-agent-azure-review.yml) runs on its own. Both read [REVIEW.md](../REVIEW.md) from the default branch. They have no path filters: they review every eligible pull request. The Node suite's [guard regression test](../tests/claude-review-guard.test.cjs) runs the real git and the review guard against the reusable workflow's permission rules, and it runs whenever a workflow file changes. Setup for other repositories: [AI pull request review](ai-review.md).
+[Claude Review](../.github/workflows/claude-review.yml) and [PR-Agent](../.github/workflows/pr-agent-openrouter-review.yml) are short callers of the reusable [claude-review-reusable.yml](../.github/workflows/claude-review-reusable.yml) and [pr-agent-reusable.yml](../.github/workflows/pr-agent-reusable.yml). Both read [REVIEW.md](../REVIEW.md) from the default branch. They have no path filters: they review every eligible pull request. The Node suite's [review workflow tests](../tests/claude-review-guard.test.cjs) run the real git and the Claude review guard against its permission rules, and check both reusable workflows' input validation; they run whenever a workflow file changes. Setup for other repositories: [AI pull request review](ai-review.md).
 
 ## Automatic native releases
 

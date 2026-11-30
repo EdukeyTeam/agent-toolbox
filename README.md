@@ -113,7 +113,7 @@ The skills CLI remains an option for Codex and other supported agents when you w
 
 ## AI pull request review
 
-This repository reviews its pull requests with Claude Code through a reusable GitHub Actions workflow that any repository can call. [AI pull request review](docs/ai-review.md) explains the setup, the required secret and permissions, the trust model, and how to pin a version.
+This repository reviews its pull requests with Claude Code and with PR-Agent (through OpenRouter). Both run as reusable GitHub Actions workflows that any repository can call with a short workflow file and one secret. [AI pull request review](docs/ai-review.md) explains the setup, the inputs, the permissions, the trust model, and how to pin a version.
 
 ## Contribute
 

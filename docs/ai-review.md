@@ -1,22 +1,29 @@
 # AI pull request review
 
-This repository ships a reusable GitHub Actions workflow, [`claude-review-reusable.yml`](../.github/workflows/claude-review-reusable.yml). It runs Claude Code as a read-only reviewer on pull requests. Any repository can call it, including your fork of this one.
+This repository reviews its pull requests with two AI reviewers. Both are reusable GitHub Actions workflows that any repository can call:
 
-What a review does:
+- **Claude Review**: [`claude-review-reusable.yml`](../.github/workflows/claude-review-reusable.yml). Claude Code works as a read-only reviewer with your Claude subscription.
+  - It checks out the pull request with full history and diffs the changed files.
+  - It verifies each finding against the surrounding code, reads CI results for the reviewed commit and checks documentation.
+  - It posts inline comments and one summary.
+- **PR-Agent**: [`pr-agent-reusable.yml`](../.github/workflows/pr-agent-reusable.yml). The open-source [PR-Agent](https://github.com/The-PR-Agent/pr-agent) uses any model on [OpenRouter](https://openrouter.ai) (GPT-6.2 Sol by default).
+  - `/review` and `/improve` run when a pull request is opened, and `/review` runs again on every push.
+  - `/describe` and `/ask` run when a maintainer comments the command.
 
-- Checks out the pull request head with full git history.
-- Reads your `REVIEW.md` and `AGENTS.md` (or `CLAUDE.md`) from the default branch.
-- Diffs the changed files and verifies each finding against the surrounding code.
-- Reads CI results for the reviewed commit and checks documentation (Context7 and an allowlist of documentation sites).
-- Posts inline comments and one summary comment.
+Both read your review rules from `REVIEW.md` on the default branch. Neither one approves, merges, pushes or edits the pull request.
 
-It never approves, merges, pushes or edits the pull request.
+## Two ways to use it
 
-## Set it up
+1. **Direct: copy a self-contained workflow.** Copy the review logic into your own repository as one workflow file and adapt it. This is the simplest version to read and to explain, and nothing outside your repository runs. You update it by hand.
+2. **Reusable: call this repository's workflow, pinned by SHA.** Your repository keeps a short caller of about 30 lines. Review logic, security fixes and tests live in one place, and you update by changing one commit SHA. The rest of this page describes this way.
 
-1. Create a Claude token with `claude setup-token` (it uses your Claude subscription). Store it as the Actions secret `CLAUDE_CODE_OAUTH_TOKEN`. Optionally, store a [Context7](https://context7.com) API key as `CONTEXT7_API_KEY` for higher documentation rate limits.
-2. Add a `REVIEW.md` to your default branch with your review rules: what counts as Important, what to always check, and what not to report. This repository's [REVIEW.md](../REVIEW.md) is an example. The [Code Review customization guide](https://code.claude.com/docs/en/code-review-customize) explains the format.
-3. Add `.github/workflows/claude-review.yml`:
+A company can fork this repository to host its own reusable workflows, review defaults, skills and plugins, and point its other repositories at the fork. The fork's maintainers review and pin upstream changes; the other repositories pin the fork.
+
+## Claude Review
+
+### Minimal caller
+
+Store a token from `claude setup-token` as the Actions secret `CLAUDE_CODE_OAUTH_TOKEN`, then add `.github/workflows/claude-review.yml`:
 
 ```yaml
 name: Claude Review
@@ -33,11 +40,7 @@ jobs:
   claude-review:
     if: >-
       github.event.sender.type != 'Bot' &&
-      ((github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        !github.event.pull_request.draft) ||
-       (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
-        contains(github.event.comment.body, '@claude review')))
+      (github.event_name == 'pull_request' || github.event.issue.pull_request)
     permissions:
       contents: read
       pull-requests: write
@@ -45,67 +48,172 @@ jobs:
       checks: read
       statuses: read
     uses: EdukeyTeam/agent-toolbox/.github/workflows/claude-review-reusable.yml@<full-commit-sha> # v1
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+```
+
+A review starts when a pull request is opened, reopened or marked ready for review. To request a fresh review after new commits, comment exactly `@claude review`. Only users with write access can trigger one.
+
+### Full caller
+
+```yaml
+    uses: EdukeyTeam/agent-toolbox/.github/workflows/claude-review-reusable.yml@<full-commit-sha> # v1
     with:
+      model: ${{ vars.CLAUDE_REVIEW_MODEL }}   # empty keeps the default
+      fallback-model: claude-sonnet-5
+      effort: high
+      max-turns: '80'
+      timeout-minutes: '30'
+      max-findings: '10'
+      max-nits: '3'
+      review-rules-path: REVIEW.md
+      extra-instructions: Pay special attention to database migrations.
       docs-domains: |
         code.claude.com
         docs.github.com
         developer.mozilla.org
+        nodejs.org
+      web-search: true
+      context7: true
+      artifact-names: |
+        playwright-test-results
+      exclude-globs: |
+        package-lock.json
+        *.min.js
+      trigger-phrase: '@claude review'
+      runs-on: ubuntu-latest
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       CONTEXT7_API_KEY: ${{ secrets.CONTEXT7_API_KEY }}
 ```
 
-A review starts when a pull request is opened, reopened or marked ready for review. To request a fresh review after new commits, comment exactly `@claude review`. Only users with write access can trigger one.
+### Inputs
 
-## Inputs
-
-All inputs are optional strings.
+Every input is optional. A wrong value fails the run with a clear error before any secret is used.
 
 | Input | Default | Purpose |
 | --- | --- | --- |
-| `docs-domains` | Claude, Anthropic, GitHub and MDN documentation | Documentation hosts Claude may fetch, one per line. Add your stack's documentation sites. |
+| `model` | `claude-opus-5-5` | Claude model ID. An empty value means the default. |
+| `fallback-model` | empty | Comma-separated models to try when the model is unavailable. |
+| `effort` | `high` | `low`, `medium`, `high`, `xhigh` or `max`. |
+| `max-turns` | `80` | Maximum agent turns for one review (1 to 999). |
+| `timeout-minutes` | `30` | Review job timeout (10 to 360). The Claude step gets 5 minutes less, so a hung session fails visibly. |
+| `max-findings` | `10` | Maximum findings (1 to 50). Lower caps in your rules file win. |
+| `max-nits` | `3` | Maximum Nit findings (0 to `max-findings`). |
+| `review-rules-path` | `REVIEW.md` | Your rules file, always read from the default branch. |
+| `extra-instructions` | empty | Your own instructions, added to the prompt as trusted text (up to 4,000 characters). |
+| `docs-domains` | Claude, Anthropic, GitHub and MDN documentation | Documentation hosts Claude may fetch, one per line. |
+| `web-search` | `true` | Allow web search. |
+| `context7` | `true` | Use the hosted [Context7](https://context7.com) documentation server. |
+| `artifact-names` | empty | CI artifacts to give Claude, one name or glob per line. Only completed runs for the reviewed commit are used. Files are size-capped, and only text, log, JSON, XML, HTML, PNG and JPEG files are kept. |
 | `exclude-globs` | Lockfiles, logs, fixtures, snapshots, minified files, source maps | Changed files that are listed but not diffed by default. |
-| `artifact-names` | empty | CI artifacts to give Claude, one name or glob per line, for example `playwright-test-results`. Only completed runs for the reviewed commit are used. Files are size-capped, and only text, log, JSON, XML, HTML, PNG and JPEG files are kept. |
-| `model` | `claude-opus-5-5` | Claude model ID. |
-| `max-turns` | `80` | Maximum agent turns for one review. |
+| `trigger-phrase` | `@claude review` | The exact comment that requests a review: up to 8 words of letters, digits and `@/#:._-`. |
+| `runs-on` | `ubuntu-latest` | Runner label. A self-hosted runner needs bash, git, jq, python3, the GitHub CLI and passwordless `sudo apt-get`, because bubblewrap and socat are installed for the Bash sandbox. |
 
-## Permissions and secrets
+Secrets: `CLAUDE_CODE_OAUTH_TOKEN` (required) and `CONTEXT7_API_KEY` (optional, for higher documentation rate limits).
 
-The calling job must grant `contents: read`, `pull-requests: write`, `actions: read`, `checks: read` and `statuses: read`. The reusable workflow can only narrow these, never widen them. Its validation job uses read access only.
+Permissions for the calling job: `contents: read`, `pull-requests: write`, `actions: read`, `checks: read`, `statuses: read`. The reusable workflow can only narrow them.
 
-`CLAUDE_CODE_OAUTH_TOKEN` is required and `CONTEXT7_API_KEY` is optional. Pass secrets by name, as in the example, rather than with `secrets: inherit`, so the workflow receives only these two.
-
-## Trust model
+### Trust model
 
 The review is designed so that no pull request code ever runs next to your Claude token:
 
-- **Which pull requests are reviewed.** Only open, non-draft pull requests from branches of the same repository that target the default branch and were opened by a human. Pull requests from forks are skipped, because the trusted configuration comes from the default branch.
+- **Which pull requests.** Only open, non-draft pull requests from branches of the same repository that target the default branch and were opened by a human. Pull requests from forks are skipped.
 - **Nothing is executed.** Claude reads files, queries git and reads CI results. It cannot install dependencies or run tests, builds or scripts. Execution evidence comes only from your existing CI.
-- **Strict permissions.** Claude runs in `--permission-mode default` with an explicit allowlist:
-  - It may read files in the workspace and run read-only `git diff`, `log`, `show`, `ls-files` and `merge-base`.
-  - It may run `gh pr view`, `gh pr checks` and `gh run view`, use the inline-comment and CI tools, and fetch the listed documentation sites.
-  - Everything else is denied: file edits, interpreters, package managers, `curl`, `gh api`, shell file readers and git options that read or write arbitrary files.
-  - A guard hook parses every git command and refuses environment prefixes, wrappers, abbreviated or quoted dangerous options, and redirections. Reads outside the working directories are blocked.
-- **Trusted instructions.** The root `.claude/`, `.mcp.json`, `CLAUDE.md` and `AGENTS.md`, every nested instruction file, and `REVIEW.md` come from the default branch. The pull request's versions are reviewed as content, never followed as instructions.
-- **Scoped tokens.** Claude gets the workflow's own `GITHUB_TOKEN`, limited to the permissions above. The summary comment is posted by the workflow itself, not by Claude.
+- **Positive allowlist.** A guard hook checks every Bash call. It allows exactly one plain `git diff`, `log`, `show`, `ls-files` or `merge-base` command, or `gh pr view`, `gh pr checks` or `gh run view`. It refuses:
+  - pipes, redirections, `;`, `&&`, `$`, globs and any other shell syntax;
+  - environment prefixes, wrappers and every other command;
+  - git options that read or write arbitrary files, including abbreviated, clustered or quoted spellings.
+  The guard fails closed. Claude runs in `--permission-mode default` with a matching allowlist and deny list. File edits are denied, and reads outside the working directories are blocked.
+- **Your repository's Claude settings are not loaded.** The session uses `--setting-sources user`, so a `.claude/settings.json` in the repository cannot add allow rules, hooks or MCP servers. The root `CLAUDE.md` and `AGENTS.md`, nested instruction files and your rules file all come from the default branch. Claude reads them as trusted guidance; the pull request's versions are reviewed as content.
+- **Scoped tokens.** Claude gets the workflow's own `GITHUB_TOKEN`, limited to the permissions above. The summary comment is posted by the workflow, not by Claude.
 - **Visible failures.** If Claude cannot read the diff, or the review does not complete, the workflow fails and posts a short "Claude review failed" comment with a link to the run.
 
 Pull request titles, descriptions, comments, CI logs and web pages are treated as untrusted data, but prompt injection cannot be ruled out completely. Grant only the permissions listed above.
 
+## PR-Agent
+
+### Minimal caller
+
+Store an [OpenRouter API key](https://openrouter.ai/settings/keys) as the Actions secret `OPENROUTER_API_KEY`, then add `.github/workflows/pr-agent-review.yml`:
+
+```yaml
+name: PR-Agent Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  pr-agent:
+    if: github.event.sender.type != 'Bot'
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    uses: EdukeyTeam/agent-toolbox/.github/workflows/pr-agent-reusable.yml@<full-commit-sha> # v1
+    secrets:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+```
+
+For a manual run, add a `workflow_dispatch` trigger with `pr_number` and `tool` inputs, and pass them as `dispatch-pr-number` and `dispatch-tool`. This repository's [caller](../.github/workflows/pr-agent-openrouter-review.yml) shows how.
+
+### Inputs
+
+| Input | Default | Purpose |
+| --- | --- | --- |
+| `model` | `openai/gpt-6.2-sol` | OpenRouter model ID, without the `openrouter/` prefix. An empty value means the default. |
+| `fallback-models` | empty | Comma-separated OpenRouter model IDs to try when the model fails. |
+| `reasoning-effort` | `high` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. |
+| `max-tokens` | `250000` | Input token budget per model call (1,000 to 1,050,000). GPT-6.2 Sol costs twice as much per input token, and 1.5 times as much per output token, for a whole request above 272,000 input tokens, so the default stays under that line. Larger pull requests are reviewed in chunks. |
+| `ai-timeout` | `600` | Seconds per model call (30 to 3,600). High reasoning is slow. |
+| `timeout-minutes` | `60` | Job timeout (10 to 360). |
+| `num-max-findings` | `10` | Maximum review findings (1 to 50). |
+| `auto-review` | `true` | Run `/review` when a pull request is opened, reopened or marked ready. |
+| `auto-improve` | `true` | Run `/improve` at the same points. |
+| `review-on-push` | `true` | Run `/review` again on every push. |
+| `extra-instructions` | empty | Your own instructions for `/review` and `/improve` (up to 4,000 characters). |
+| `repo-context-files` | `[["AGENTS.md","CLAUDE.md"],["REVIEW.md"]]` | JSON list of instruction files read from the default branch; an inner list means "the first of these that exists". |
+| `dispatch-pr-number`, `dispatch-tool` | empty, `review` | Only for manual runs, as above. |
+
+Secret: `OPENROUTER_API_KEY` (required). Permissions for the calling job: `contents: read`, `issues: write`, `pull-requests: write`.
+
+PR-Agent never checks out or runs pull request code: it reads the diff through the GitHub API. The review comments include the model, token counts and the cost that OpenRouter reports.
+
+## Switch the model without editing YAML
+
+The reusable workflows do not read repository variables themselves. A caller can pass one, and an empty value keeps the default:
+
+```yaml
+    with:
+      model: ${{ vars.CLAUDE_REVIEW_MODEL }}   # Claude Review
+```
+
+```yaml
+    with:
+      model: ${{ vars.PR_AGENT_MODEL }}        # PR-Agent
+```
+
+Set or clear the variable under **Settings > Secrets and variables > Actions > Variables**. The next review uses it.
+
 ## Pin and update
 
-Always pin the reusable workflow to a full commit SHA, with the release tag as a comment:
+Always pin a reusable workflow to a full commit SHA, with the release tag as a comment:
 
 ```yaml
 uses: EdukeyTeam/agent-toolbox/.github/workflows/claude-review-reusable.yml@<full-commit-sha> # v1
 ```
 
-A tag or branch name can be moved later; a commit SHA cannot. The workflow pins the actions it uses by SHA too, so a pinned SHA fixes the whole review.
+A tag or branch name can be moved later; a commit SHA cannot. The workflows pin the actions and container images they use by SHA or digest too, so a pinned SHA fixes the whole review.
 
 To update:
 
-1. Read the changes in this repository since your pinned commit, especially to `claude-review-reusable.yml`.
+1. Read the changes in this repository since your pinned commit, especially to the reusable workflow files.
 2. Resolve the new commit with `gh api repos/EdukeyTeam/agent-toolbox/commits/<tag-or-branch> --jq .sha`.
-3. Replace the SHA in your caller and open a pull request. The review of that pull request is the first test of the new version.
+3. Replace the SHA in your callers and open a pull request. The reviews of that pull request are the first test of the new version.
 
-If you use a fork, point `uses:` at your fork and pin your fork's commit SHA in the same way. Inside the repository that holds the workflow, call it by its local path, `./.github/workflows/claude-review-reusable.yml`, as this repository's own [caller](../.github/workflows/claude-review.yml) does.
+If you use a fork, point `uses:` at your fork and pin its commit SHA in the same way. Inside the repository that holds the workflows, call them by their local path, as this repository's own callers do: `./.github/workflows/claude-review-reusable.yml` and `./.github/workflows/pr-agent-reusable.yml`.
