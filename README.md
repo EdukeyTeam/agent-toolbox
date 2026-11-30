@@ -111,6 +111,10 @@ copilot plugin install EdukeyTeam/agent-toolbox
 
 The skills CLI remains an option for Codex and other supported agents when you want to install skills directly. The root `plugin.json` provides a portable plugin manifest shared by Codex and Copilot; publishing in a public plugin directory is separate from registering this repository as a marketplace.
 
+## AI pull request review
+
+This repository reviews its pull requests with Claude Code through a reusable GitHub Actions workflow that any repository can call. [AI pull request review](docs/ai-review.md) explains the setup, the required secret and permissions, the trust model, and how to pin a version.
+
 ## Contribute
 
 Skills live in `skills/<name>/`. Open a pull request for a new skill or a change to an existing one. Include tests for executable behavior and describe a realistic manual trial for instruction-only skills. The [validation workflows](docs/ci.md) use built-in path filters to run only for their inputs; [AGENTS.md](AGENTS.md) has the contribution rules.
