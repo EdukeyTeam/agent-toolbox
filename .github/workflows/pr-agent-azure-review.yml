@@ -43,7 +43,8 @@ env:
   CONFIG__REASONING_EFFORT: high
   CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: ${{ format('["{0}","azure/{0}"]', vars.PR_AGENT_MODEL) }}
   CONFIG__NO_TEMPERATURE_MODELS: ${{ format('["{0}","azure/{0}"]', vars.PR_AGENT_MODEL) }}
-  # High reasoning over a 250k-token prompt can exceed the 120-second default per call.
+  # Per model call. High reasoning is slow: on PR #38 (23k tokens) one /review call took 5 min.
+  # The review job timeout below is sized from this value.
   CONFIG__AI_TIMEOUT: '600'
   CONFIG__RESTRICTED_MODE: 'true'
   CONFIG__PROPAGATE_TOOL_ERRORS: 'true'
@@ -55,9 +56,10 @@ env:
   CONFIG__REPO_CONTEXT_FILES: '[["AGENTS.md","CLAUDE.md"],["REVIEW.md"]]'
   CONFIG__REPO_CONTEXT_FROM_DEFAULT_BRANCH: 'true'
   CONFIG__REPO_CONTEXT_EXPAND_IMPORTS: 'true'
-  # More code around each hunk: 15 lines before and 5 after (plus PR-Agent's 3 default lines),
-  # and up to 30 lines back to the enclosing function or class.
-  CONFIG__PATCH_EXTRA_LINES_BEFORE: '15'
+  # More code around each hunk: 10 lines before (v0.50.0 caps the setting at 10,
+  # MAX_EXTRA_LINES in pr_agent/algo/pr_processing.py) and 5 after, plus PR-Agent's 3 default
+  # lines, and up to 30 lines back to the enclosing function or class.
+  CONFIG__PATCH_EXTRA_LINES_BEFORE: '10'
   CONFIG__PATCH_EXTRA_LINES_AFTER: '5'
   CONFIG__ALLOW_DYNAMIC_CONTEXT: 'true'
   CONFIG__MAX_EXTRA_LINES_BEFORE_DYNAMIC_CONTEXT: '30'
@@ -181,8 +183,11 @@ jobs:
       group: pr-agent-azure-${{ needs.validate.outputs.pr_number }}-${{ needs.validate.outputs.tool }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    # Up to 4 review chunks and 3 /improve calls, each allowed CONFIG__AI_TIMEOUT.
-    timeout-minutes: 30
+    # An automatic run makes 3 rounds of model calls one after another: /review (its up to 4
+    # chunks run in parallel), then /improve (parallel chunk calls, then one self-reflection
+    # call). Each call may take CONFIG__AI_TIMEOUT (600 s) and is retried once on the same model
+    # after a timeout, so the worst case is 6 x 10 min = 60 min. PR #38 took 9 min.
+    timeout-minutes: 60
     permissions:
       contents: read
       issues: write
