@@ -110,6 +110,21 @@ test('rejects script URLs in sources and hub', () => {
   assert.throws(() => build({ data: writeJson(dir, { ...samples.quiz, brand: { hub: 'javascript:alert(1)' } }), out: path.join(dir, 'a.html'), noLogo: true }), /hub/);
 });
 
+test('rejects script URLs hidden by whitespace or control characters', () => {
+  // Browsers drop leading spaces/control characters and inner tabs/line breaks before reading the scheme.
+  const variants = [' javascript:alert(1)', '\tjavascript:alert(1)', 'java\nscript:alert(1)', 'java\tscript:alert(1)',
+    '\u0000javascript:alert(1)', ' JAVASCRIPT:alert(1)', 'data:text/html,<script>alert(1)</script>', 'vbscript:x'];
+  for (const sourceUrl of variants) {
+    const bad = { ...samples.flashcards, cards: [{ front: 'f', back: 'b', sourceUrl }] };
+    assert.ok(validate(bad).some(e => e.includes('sourceUrl')), JSON.stringify(sourceUrl));
+  }
+  for (const sourceUrl of ['https://example.com/a', '../course-materials/day 1.md', '#anchor', 'course-materials/x.md?a=1']) {
+    assert.deepEqual(validate({ ...samples.flashcards, cards: [{ front: 'f', back: 'b', sourceUrl }] }), [], sourceUrl);
+  }
+  const dir = tmp();
+  assert.throws(() => build({ data: writeJson(dir, { ...samples.quiz, brand: { hub: 'https://x\n.example' } }), out: path.join(dir, 'a.html'), noLogo: true }), /hub/);
+});
+
 test('CLI exits non-zero with a readable error for invalid data', () => {
   const dir = tmp();
   const data = writeJson(dir, { kind: 'quiz', title: 'x', questions: [] });

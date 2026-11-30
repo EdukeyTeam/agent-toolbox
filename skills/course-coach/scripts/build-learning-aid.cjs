@@ -61,6 +61,19 @@ function isText(v) {
   return typeof v === 'string' && v.trim() !== '';
 }
 
+// Parse like a browser (WHATWG URL: leading spaces and control characters, tabs and line
+// breaks are dropped), so " javascript:..." or "java\nscript:..." cannot pass as a relative path.
+// Control characters are rejected outright. Relative paths resolve to the https placeholder base.
+function isSafeLink(url, { absolute = false } = {}) {
+  if (typeof url !== 'string' || url.trim() === '' || /[\u0000-\u001f\u007f]/.test(url)) return false;
+  try {
+    const parsed = absolute ? new URL(url) : new URL(url, 'https://relative.invalid/');
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 function validate(data) {
   const errors = [];
   if (!data || typeof data !== 'object' || Array.isArray(data)) return ['data must be a JSON object'];
@@ -97,7 +110,7 @@ function validate(data) {
   const linked = [].concat(data.cards || [], data.questions || [], data.sections || []);
   linked.forEach((item, i) => {
     const url = item && item.sourceUrl;
-    if (url !== undefined && !(typeof url === 'string' && (/^https?:\/\//i.test(url) || !/^[a-z][a-z0-9+.-]*:/i.test(url)))) {
+    if (url !== undefined && !isSafeLink(url)) {
       errors.push(`sourceUrl of item ${i} must be an http(s) URL or a relative path`);
     }
   });
@@ -139,7 +152,7 @@ function build(options) {
   }, data.brand || {});
   if (options.logoSurface) brand.logoSurface = options.logoSurface;
   if (brand.logoSurface && !['light', 'dark'].includes(brand.logoSurface)) throw new Error('logo surface must be "light" or "dark"');
-  if (brand.hub && !/^https?:\/\//.test(brand.hub)) throw new Error('hub must be an http(s) URL');
+  if (brand.hub && !(/^https?:\/\//i.test(brand.hub) && isSafeLink(brand.hub, { absolute: true }))) throw new Error('hub must be an http(s) URL');
 
   let logoFile = null;
   if (!options.noLogo) {

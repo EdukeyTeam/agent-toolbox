@@ -133,6 +133,8 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:space-betw
     en:{flashcards:"Flashcards",quiz:"Quiz",cheatsheet:"Cheat sheet",flip:"Click the card or press Space to flip it. Arrow keys change the card.",prev:"← Previous",next:"Next →",shuffle:"Shuffle",card:"Card",check:"Check",checkAll:"Check all",reset:"Start over",score:"Score",of:"of",correct:"Correct!",wrong:"Correct answer:",trainer:"Trainer",source:"Source",toLight:"Switch to light theme",toDark:"Switch to dark theme",print:"Print / save as PDF"}
   };
   var T = L[D.lang] || L.en;
+  // Second check in the page itself: only http(s) links, parsed the way the browser will.
+  function safeLink(u){ if(/[\u0000-\u001f\u007f]/.test(u)) return false; try{ var p=new URL(u, "https://relative.invalid/").protocol; return p==="https:"||p==="http:"; }catch(e){ return false; } }
   function el(tag, cls, text){ var n=document.createElement(tag); if(cls) n.className=cls; if(text!=null) rich(n,text); return n; }
   // Safe inline formatting: `code` spans and fenced ``` blocks, everything else as text.
   function rich(node, text){
@@ -151,7 +153,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:space-betw
   function source(item){
     if(!item.source) return null;
     var p=el("p","source"); p.appendChild(document.createTextNode(T.source+": "));
-    if(item.sourceUrl){ var a=document.createElement("a"); a.href=item.sourceUrl; a.textContent=item.source; a.rel="noopener"; p.appendChild(a); }
+    if(item.sourceUrl && safeLink(item.sourceUrl)){ var a=document.createElement("a"); a.href=item.sourceUrl; a.textContent=item.source; a.rel="noopener"; p.appendChild(a); }
     else p.appendChild(document.createTextNode(item.source));
     return p;
   }
@@ -164,7 +166,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:space-betw
   if(D.subtitle) rich(document.getElementById("subtitle"),D.subtitle); else document.getElementById("subtitle").remove();
   var credit=[]; if(B.trainer) credit.push(T.trainer+": "+B.trainer); if(B.organizer) credit.push(B.organizer);
   document.getElementById("credit").textContent=credit.join(" · ");
-  if(B.hub){ var a=document.createElement("a"); a.href=B.hub; a.textContent=B.hub.replace(/^https?:\/\//,"").replace(/\/$/,""); a.rel="noopener"; document.getElementById("hub").appendChild(a); }
+  if(B.hub && safeLink(B.hub)){ var a=document.createElement("a"); a.href=B.hub; a.textContent=B.hub.replace(/^https?:\/\//,"").replace(/\/$/,""); a.rel="noopener"; document.getElementById("hub").appendChild(a); }
   var root=document.documentElement, themeBtn=document.getElementById("theme");
   function setTheme(t){
     root.setAttribute("data-theme",t);
