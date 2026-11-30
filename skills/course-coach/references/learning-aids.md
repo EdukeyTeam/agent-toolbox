@@ -14,7 +14,7 @@ For a diagram-style infographic (a flow, a hierarchy), add a Mermaid diagram to 
 
 ## Content rules
 
-- Base every item on the course material or official documentation and add `source` (short title) and `sourceUrl` (a relative path inside the repository or an https link). Verify commands and settings before writing them; never invent flags.
+- Base every item on the course material or official documentation and add `source` (short title) and `sourceUrl` (a path relative to the repository root, or an https link; the builder rewrites repository paths so they work from the output folder). Verify commands and settings before writing them; never invent flags.
 - Tie items to the learner's stack and goals from their plan when you know them.
 - Quiz: one clearly correct option, plausible distractors from real mistakes, an `explanation` that teaches why. Avoid "all of the above" and trick questions.
 - Flashcards: one idea per card; the front is a question or a situation ("A rule must never be broken by the agent. Where does it go?"), the back is the answer with one reason.

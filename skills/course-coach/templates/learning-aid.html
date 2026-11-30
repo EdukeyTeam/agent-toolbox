@@ -218,14 +218,16 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:space-betw
     var list=el("ol","qlist"), items=[];
     D.questions.forEach(function(q,n){
       var li=el("li","panel qitem"), h=el("h2"); h.appendChild(el("span","qnum",(n+1)+".")); rich(h,q.question); li.appendChild(h);
-      var opts=el("div","opts"), labels=[];
+      var opts=el("div","opts"), labels=[], ex=el("div","explain");
       q.options.forEach(function(o,k){
         var lab=el("label","opt"), inp=document.createElement("input"); inp.type="radio"; inp.name="q"+n; inp.value=k;
+        // A new choice after checking clears that question's grading until it is checked again.
+        inp.onchange=function(){ if(li.classList.contains("checked")){ li.classList.remove("checked"); delete li.dataset.ok; labels.forEach(function(l){ l.classList.remove("correct","wrong"); }); ex.textContent=""; update(); } };
         lab.appendChild(inp); lab.appendChild(el("span",null,o)); opts.appendChild(lab); labels.push(lab);
       });
       li.appendChild(opts);
       var chk=el("button","screen-only",T.check); chk.type="button"; chk.style.marginTop="12px"; li.appendChild(chk);
-      var ex=el("div","explain"); li.appendChild(ex);
+      li.appendChild(ex);
       function check(){
         var sel=li.querySelector("input:checked"), got=sel?Number(sel.value):-1;
         labels.forEach(function(l,k){ l.classList.toggle("correct",k===q.answer); l.classList.toggle("wrong",k===got&&got!==q.answer); });

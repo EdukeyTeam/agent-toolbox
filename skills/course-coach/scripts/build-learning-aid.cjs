@@ -136,6 +136,21 @@ function scriptSafeJson(value) {
     .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
 
+// sourceUrl paths are relative to the repository root; the page lives in the output folder,
+// so rewrite them to be relative to it. Links with a scheme, "//host", "/path" or "#anchor" stay.
+function rebaseLink(url, fromOutDir) {
+  if (typeof url !== 'string' || /^([a-z][a-z0-9+.-]*:|\/|#)/i.test(url.trim())) return url;
+  return fromOutDir ? path.posix.join(fromOutDir, url) : url;
+}
+
+function rebaseSources(data, root, outFile) {
+  const fromOutDir = path.relative(path.dirname(path.resolve(outFile)), root).split(path.sep).join('/');
+  const fix = (item) => (item && item.sourceUrl !== undefined ? { ...item, sourceUrl: rebaseLink(item.sourceUrl, fromOutDir) } : item);
+  const copy = { ...data };
+  for (const key of ['cards', 'questions', 'sections']) if (Array.isArray(copy[key])) copy[key] = copy[key].map(fix);
+  return copy;
+}
+
 function build(options) {
   const data = JSON.parse(fs.readFileSync(options.data, 'utf8'));
   const errors = validate(data);
@@ -165,7 +180,7 @@ function build(options) {
   for (const k of Object.keys(brand)) if (brand[k] === undefined || brand[k] === '') delete brand[k];
 
   const lang = data.lang || (guide.language === 'en' ? 'en' : 'pl');
-  const payload = Object.assign({}, data, { lang, brand });
+  const payload = Object.assign({}, rebaseSources(data, root, options.out), { lang, brand });
   const html = fs.readFileSync(TEMPLATE, 'utf8')
     .replace('{{LANG}}', () => lang)
     .replace('{{TITLE}}', () => escapeHtml(data.title + (brand.course ? ` | ${brand.course}` : '')))
@@ -175,7 +190,7 @@ function build(options) {
   return { out: path.resolve(options.out), kind: data.kind, lang, logo: logoFile };
 }
 
-module.exports = { build, validate, readGuide, scriptSafeJson };
+module.exports = { build, validate, readGuide, scriptSafeJson, rebaseLink };
 
 if (require.main === module) {
   try {

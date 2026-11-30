@@ -148,3 +148,23 @@ test('toolbar uses the course SVG icons for theme and print', () => {
   assert.match(html, /<button type="button" class="icon-btn" id="theme"><svg aria-hidden="true" class="icon-sun"[\s\S]*?class="icon-moon"/);
   assert.match(html, /id="print"><svg aria-hidden="true"[^>]*><polyline points="6 9 6 2 18 2 18 9">/);
 });
+
+test('rewrites repository-relative sources for the output folder', () => {
+  const root = tmp();
+  const out = path.join(root, 'learning-aids', 'quiz.html');
+  const q = (sourceUrl) => ({ question: 'q', options: ['a', 'b'], answer: 0, sourceUrl });
+  const data = { kind: 'quiz', title: 'Q', questions: [
+    q('course-materials/references/harness-checklist.md#5-hooks'), q('https://example.com/x'), q('#top'), q('/abs/path.md'),
+  ] };
+  build({ data: writeJson(root, data), out, root, noLogo: true });
+  const urls = embedded(fs.readFileSync(out, 'utf8')).questions.map(x => x.sourceUrl);
+  assert.deepEqual(urls, ['../course-materials/references/harness-checklist.md#5-hooks', 'https://example.com/x', '#top', '/abs/path.md']);
+  const sameDir = path.join(root, 'aid.html');
+  build({ data: writeJson(root, data), out: sameDir, root, noLogo: true });
+  assert.equal(embedded(fs.readFileSync(sameDir, 'utf8')).questions[0].sourceUrl, 'course-materials/references/harness-checklist.md#5-hooks');
+});
+
+test('changing a checked quiz answer clears its grading', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../skills/course-coach/templates/learning-aid.html'), 'utf8');
+  assert.match(html, /inp\.onchange=function\(\)\{ if\(li\.classList\.contains\("checked"\)\)\{ li\.classList\.remove\("checked"\)/);
+});
