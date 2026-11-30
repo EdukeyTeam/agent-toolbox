@@ -418,6 +418,25 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           du -sh "$bundle"
 
+      # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 runs Bash in a bubblewrap sandbox with PID-namespace
+      # isolation, so subprocesses cannot read Claude's environment through /proc. Without
+      # bubblewrap and socat every Bash call fails ("Sandbox dependencies not available"). The
+      # action installs them only when allowed_non_write_users is set, so install them here,
+      # as its own step does. Ubuntu 24.04+ restricts unprivileged user namespaces via AppArmor.
+      - name: Install subprocess isolation dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat && break
+            echo "apt-get attempt $i failed, retrying..."
+            sleep 5
+          done
+          command -v bwrap > /dev/null && command -v socat > /dev/null
+          if [[ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       - name: Review pull request with Claude
         id: claude
         # Below the job limit, so a hung session fails this step and the failure comment runs.
