@@ -1,5 +1,10 @@
-# Community PR-Agent v0.47.0 on Azure; pinned images and validated same-repository PRs.
+# Community PR-Agent v0.50.0 (https://github.com/The-PR-Agent/pr-agent) on Azure OpenAI, at full
+# review capability so it can be compared fairly with Claude Review. Pinned images, validated
+# same-repository PRs, no checkout or execution of PR code.
+# Automatic: /review and /improve on opened, reopened and ready_for_review; /review on new pushes.
+# On command only (maintainer PR comment): /describe and /ask, plus /review and /improve reruns.
 # Required: AZURE_OPENAI_API_KEY secret; PR_AGENT_MODEL, AZURE_OPENAI_DEPLOYMENT and AZURE_OPENAI_ENDPOINT variables.
+# Portability: repository-specific review rules live in REVIEW.md and AGENTS.md, read below as repo context.
 name: Community PR-Agent Azure Review
 
 on:
@@ -13,6 +18,12 @@ on:
         description: Existing open PR number in this repository
         required: true
         type: string
+      tool:
+        description: PR-Agent tool to run
+        required: true
+        type: choice
+        default: review
+        options: [review, improve, describe]
 
 permissions:
   contents: read
@@ -27,35 +38,63 @@ env:
   # Override with the PR_AGENT_MAX_TOKENS variable (lower for a small model or tight quota).
   CONFIG__CUSTOM_MODEL_MAX_TOKENS: ${{ vars.PR_AGENT_MAX_TOKENS || '250000' }}
   CONFIG__MAX_MODEL_TOKENS: ${{ vars.PR_AGENT_MAX_TOKENS || '250000' }}
-  CONFIG__REASONING_EFFORT: low
+  # high, not low: low produced garbled, self-contradicting findings. Reviews run a few times per
+  # PR, so the extra reasoning tokens are worth it for a fair comparison with Claude.
+  CONFIG__REASONING_EFFORT: high
   CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: ${{ format('["{0}","azure/{0}"]', vars.PR_AGENT_MODEL) }}
   CONFIG__NO_TEMPERATURE_MODELS: ${{ format('["{0}","azure/{0}"]', vars.PR_AGENT_MODEL) }}
+  # High reasoning over a 250k-token prompt can exceed the 120-second default per call.
+  CONFIG__AI_TIMEOUT: '600'
   CONFIG__RESTRICTED_MODE: 'true'
   CONFIG__PROPAGATE_TOOL_ERRORS: 'true'
   CONFIG__USE_REPO_SETTINGS_FILE: 'false'
   CONFIG__USE_GLOBAL_SETTINGS_FILE: 'false'
-  CONFIG__REPO_CONTEXT_FILES: '[]'
+  # Repository rules from the default branch only (repo_context_from_default_branch, the default),
+  # never from the PR. Each inner list is a group of alternatives: AGENTS.md, else CLAUDE.md
+  # (whose @AGENTS.md import is expanded), then REVIEW.md.
+  CONFIG__REPO_CONTEXT_FILES: '[["AGENTS.md","CLAUDE.md"],["REVIEW.md"]]'
+  CONFIG__REPO_CONTEXT_FROM_DEFAULT_BRANCH: 'true'
+  CONFIG__REPO_CONTEXT_EXPAND_IMPORTS: 'true'
+  # More code around each hunk: 15 lines before and 5 after (plus PR-Agent's 3 default lines),
+  # and up to 30 lines back to the enclosing function or class.
+  CONFIG__PATCH_EXTRA_LINES_BEFORE: '15'
+  CONFIG__PATCH_EXTRA_LINES_AFTER: '5'
+  CONFIG__ALLOW_DYNAMIC_CONTEXT: 'true'
+  CONFIG__MAX_EXTRA_LINES_BEFORE_DYNAMIC_CONTEXT: '30'
+  # Fingerprint inline comments so reruns skip findings and suggestions already posted.
+  CONFIG__PERSISTENT_INLINE_COMMENTS: 'true'
   CONFIG__OUTPUT_RUN_DETAILS: 'true'
   OPENAI__API_TYPE: azure
   OPENAI__API_BASE: ${{ vars.AZURE_OPENAI_ENDPOINT }}
   OPENAI__DEPLOYMENT_ID: ${{ vars.AZURE_OPENAI_DEPLOYMENT }}
   OPENAI__API_VERSION: ${{ vars.AZURE_OPENAI_API_VERSION || '2025-04-01-preview' }}
+  # One persistent review comment, updated in place. Its finding state is a hidden HTML comment
+  # (<!-- pr-agent-review-state ... -->): GitHub does not render it, but it shows in the raw
+  # body, API output and some email clients. It is what lets reruns resolve and not re-raise
+  # findings, so it stays on.
   PR_REVIEWER__PERSISTENT_COMMENT: 'true'
   PR_REVIEWER__FINAL_UPDATE_MESSAGE: 'false'
-  PR_REVIEWER__NUM_MAX_FINDINGS: '5'
+  # Same cap as Claude Review. v0.50.0 has no confidence-floor setting for /review.
+  PR_REVIEWER__NUM_MAX_FINDINGS: '10'
+  # Each finding is also posted inline, like Claude's, and deduplicated across runs.
+  PR_REVIEWER__INLINE_KEY_ISSUES: 'true'
   # A diff larger than one budget is reviewed in up to MAX_NUMBER_OF_CALLS chunks instead of
   # being cut off (4 x 250k = about 1M tokens of diff); files beyond that are still listed
   # under "Review coverage".
   PR_REVIEWER__ENABLE_LARGE_PR_CHUNKING: 'true'
   PR_REVIEWER__MAX_NUMBER_OF_CALLS: '4'
   PR_REVIEWER__REQUIRE_SECURITY_REVIEW: 'true'
+  PR_REVIEWER__REQUIRE_TESTS_REVIEW: 'true'
   PR_REVIEWER__REQUIRE_ESTIMATE_EFFORT_TO_REVIEW: 'false'
   PR_REVIEWER__ENABLE_REVIEW_LABELS_EFFORT: 'false'
   PR_REVIEWER__ENABLE_REVIEW_LABELS_SECURITY: 'false'
   PR_REVIEWER__EXTRA_INSTRUCTIONS: |
-    Review new correctness, security and error-handling defects only.
-    Give the failing scenario, evidence and an actionable fix.
-    Be concise; state missing context and never claim unexecuted tests passed.
+    Follow REVIEW.md from the repository context: its severity levels, what to check and what not to report.
+    Verify each finding against the surrounding code; give file:line evidence and a concrete failing scenario.
+    Never claim that unexecuted tests passed.
+  PR_CODE_SUGGESTIONS__PERSISTENT_COMMENT: 'true'
+  PR_CODE_SUGGESTIONS__EXTRA_INSTRUCTIONS: |
+    Follow REVIEW.md from the repository context. Suggest only changes that fix a concrete problem.
 
 jobs:
   validate:
@@ -92,6 +131,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMMENT_BODY: ${{ github.event.comment.body }}
           COMMENT_LOGIN: ${{ github.event.comment.user.login }}
+          DISPATCH_TOOL: ${{ inputs.tool }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
         run: |
           set -euo pipefail
@@ -109,7 +149,10 @@ jobs:
           [[ "$CONFIG__MAX_MODEL_TOKENS" =~ ^[1-9][0-9]{3,6}$ ]] && (( CONFIG__MAX_MODEL_TOKENS <= 1050000 )) || fail 'PR_AGENT_MAX_TOKENS must be a whole number of tokens between 1000 and 1050000, e.g. 250000.'
           [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || fail 'Invalid PR number.'
           tool=review
-          if [[ "$GITHUB_EVENT_NAME" == issue_comment ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$DISPATCH_TOOL" =~ ^(review|improve|describe)$ ]] || fail 'Choose review, improve or describe.'
+            tool=$DISPATCH_TOOL
+          elif [[ "$GITHUB_EVENT_NAME" == issue_comment ]]; then
             [[ "$COMMENT_BODY" =~ ^/(review|describe|improve|ask)([[:space:]]|$) ]] || skip 'Not a PR-Agent command.'
             tool=${BASH_REMATCH[1]}
             permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$COMMENT_LOGIN/permission" --jq '.permission')
@@ -133,56 +176,54 @@ jobs:
     needs: validate
     if: needs.validate.outputs.eligible == 'true'
     # One group per PR and tool: a new /review replaces a running review, but /ask or
-    # /describe no longer cancels it.
+    # /describe no longer cancels it. The automatic run (review + improve) uses the review group.
     concurrency:
       group: pr-agent-azure-${{ needs.validate.outputs.pr_number }}-${{ needs.validate.outputs.tool }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Up to 4 review chunks and 3 /improve calls, each allowed CONFIG__AI_TIMEOUT.
+    timeout-minutes: 30
     permissions:
       contents: read
       issues: write
       pull-requests: write
     steps:
       # No checkout or execution of PR code; PR-Agent reads the diff through the GitHub API.
+      # Digest from: docker buildx imagetools inspect pragent/pr-agent:0.50.0-github_action
       - name: Automatic review or maintainer comment command
         if: github.event_name != 'workflow_dispatch'
-        uses: docker://pragent/pr-agent:0.47.0-github_action@sha256:31b9aac6ab067bada9a0c1b001d30ebc500ea4487e00a93c18c59b9ef5fa66db
+        uses: docker://pragent/pr-agent:0.50.0-github_action@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI__KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
           GITHUB_ACTION_CONFIG__AUTO_REVIEW: 'true'
+          GITHUB_ACTION_CONFIG__AUTO_IMPROVE: 'true'
+          # Lucas writes PR descriptions himself; /describe runs only on command.
           GITHUB_ACTION_CONFIG__AUTO_DESCRIBE: 'false'
-          GITHUB_ACTION_CONFIG__AUTO_IMPROVE: 'false'
           GITHUB_ACTION_CONFIG__PR_ACTIONS: '["opened","reopened","ready_for_review"]'
           GITHUB_ACTION_CONFIG__HANDLE_PUSH_TRIGGER: 'true'
           GITHUB_ACTION_CONFIG__PUSH_COMMANDS: '["/review"]'
 
-      # v0.47.0's action runner has no workflow_dispatch handler; use its CLI.
+      # v0.50.0's action runner still has no workflow_dispatch handler; use its CLI.
       # GITHUB_ACTIONS lets PR-Agent recognise its own persistent comment when GET /user fails.
-      - name: Manually review the requested PR
+      # Every CONFIG__, OPENAI__ and PR_* setting above is passed by name (values stay in env).
+      # Digest from: docker buildx imagetools inspect pragent/pr-agent:0.50.0
+      - name: Manually run the requested tool on the PR
         if: github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           PR_URL: ${{ needs.validate.outputs.pr_url }}
+          TOOL: ${{ needs.validate.outputs.tool }}
           GITHUB__USER_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI__KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
         run: |
           set -euo pipefail
+          env_args=(--env GITHUB_ACTIONS --env GITHUB__USER_TOKEN)
+          while IFS= read -r name; do
+            env_args+=(--env "$name")
+          done < <(compgen -e | grep -E '^(CONFIG|OPENAI|PR_REVIEWER|PR_CODE_SUGGESTIONS|PR_DESCRIPTION)__')
           docker run --rm --cap-drop ALL --security-opt no-new-privileges \
-            --env GITHUB_ACTIONS --env GITHUB__USER_TOKEN --env OPENAI__KEY \
-            --env OPENAI__API_TYPE --env OPENAI__API_BASE --env OPENAI__DEPLOYMENT_ID --env OPENAI__API_VERSION \
-            --env CONFIG__MODEL --env CONFIG__FALLBACK_MODELS --env CONFIG__CUSTOM_MODEL_MAX_TOKENS \
-            --env CONFIG__MAX_MODEL_TOKENS --env CONFIG__REASONING_EFFORT \
-            --env CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS --env CONFIG__NO_TEMPERATURE_MODELS \
-            --env CONFIG__RESTRICTED_MODE --env CONFIG__PROPAGATE_TOOL_ERRORS \
-            --env CONFIG__USE_REPO_SETTINGS_FILE --env CONFIG__USE_GLOBAL_SETTINGS_FILE \
-            --env CONFIG__REPO_CONTEXT_FILES --env CONFIG__OUTPUT_RUN_DETAILS \
-            --env PR_REVIEWER__PERSISTENT_COMMENT --env PR_REVIEWER__FINAL_UPDATE_MESSAGE --env PR_REVIEWER__NUM_MAX_FINDINGS \
-            --env PR_REVIEWER__ENABLE_LARGE_PR_CHUNKING --env PR_REVIEWER__MAX_NUMBER_OF_CALLS \
-            --env PR_REVIEWER__REQUIRE_SECURITY_REVIEW --env PR_REVIEWER__REQUIRE_ESTIMATE_EFFORT_TO_REVIEW \
-            --env PR_REVIEWER__ENABLE_REVIEW_LABELS_EFFORT --env PR_REVIEWER__ENABLE_REVIEW_LABELS_SECURITY \
-            --env PR_REVIEWER__EXTRA_INSTRUCTIONS \
+            "${env_args[@]}" \
             --entrypoint python \
-            pragent/pr-agent:0.47.0@sha256:7d98954c29289846a08faf00aaea0f1f1375b1676cd8a2ed303e0af07010af7a \
-            -m pr_agent.cli --pr_url "$PR_URL" review
+            pragent/pr-agent:0.50.0@sha256:8978ae8f025883159ccc6f5bec51e6553347c77d14dbc5ca4bf3bb4a8726eb43 \
+            -m pr_agent.cli --pr_url "$PR_URL" "$TOOL"
