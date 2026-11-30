@@ -109,7 +109,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:space-betw
   .print-list{display:grid;gap:10px}
   .print-list .pcard{border:1px solid #bbb;border-radius:10px;padding:10px 14px;break-inside:avoid}
   .qitem,.sheet{break-inside:avoid}
-  .qitem .explain{display:block}
+  .qitem .explain:not(:empty){display:block}
 }
 </style>
 </head>
@@ -242,7 +242,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:space-betw
       score.textContent=T.score+": "+ok.length+" / "+items.length;
     }
     all.onclick=function(){ items.forEach(function(x){x.check()}); };
-    reset.onclick=function(){ items.forEach(function(x){ x.li.classList.remove("checked"); x.li.querySelectorAll("input").forEach(function(i){i.checked=false}); x.li.querySelectorAll(".opt").forEach(function(o){o.classList.remove("correct","wrong")}); }); update(); window.scrollTo(0,0); };
+    reset.onclick=function(){ items.forEach(function(x){ x.li.classList.remove("checked"); delete x.li.dataset.ok; x.li.querySelector(".explain").textContent=""; x.li.querySelectorAll("input").forEach(function(i){i.checked=false}); x.li.querySelectorAll(".opt").forEach(function(o){o.classList.remove("correct","wrong")}); }); update(); window.scrollTo(0,0); };
     app.appendChild(meta); app.appendChild(list); update();
   }
 

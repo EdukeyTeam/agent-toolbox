@@ -168,3 +168,9 @@ test('changing a checked quiz answer clears its grading', () => {
   const html = fs.readFileSync(path.resolve(__dirname, '../skills/course-coach/templates/learning-aid.html'), 'utf8');
   assert.match(html, /inp\.onchange=function\(\)\{ if\(li\.classList\.contains\("checked"\)\)\{ li\.classList\.remove\("checked"\)/);
 });
+
+test('quiz reset clears explanations, and print hides empty ones', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../skills/course-coach/templates/learning-aid.html'), 'utf8');
+  assert.match(html, /reset\.onclick=function\(\)\{[^}]*x\.li\.querySelector\("\.explain"\)\.textContent=""/);
+  assert.match(html, /\.qitem \.explain:not\(:empty\)\{display:block\}/);
+});
