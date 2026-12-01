@@ -461,7 +461,8 @@ test('bundle index: renames, binary files, exclusions and paths with tabs and ne
     g('add', '--', 'old.txt', 'keep.txt'); g('commit', '-qm', 'one');
     const base = g('rev-parse', 'HEAD');
     g('mv', 'old.txt', 'new.txt'); fs.appendFileSync(path.join(repoDir, 'new.txt'), 'f\n');
-    const odd = 'tab\there\nnewline.md';
+    // Windows cannot create a file name with a tab or a newline.
+    const odd = process.platform === 'win32' ? 'plain-name.md' : 'tab\there\nnewline.md';
     fs.writeFileSync(path.join(repoDir, odd), 'odd\n');
     fs.writeFileSync(path.join(repoDir, 'bin.dat'), Buffer.from([0, 1, 2]));
     fs.writeFileSync(path.join(repoDir, 'package-lock.json'), '{}\n');
@@ -502,6 +503,8 @@ with zipfile.ZipFile(buf, 'w') as z:
     z.writestr('shot.png', b'png')
     z.writestr('tool.sh', 'echo no')
     z.writestr('huge.txt', 'x' * (b.MAX_FILE + 1))
+    z.writestr('dir.txt', 'a file first')
+    z.writestr('dir.txt/inner.log', 'needs dir.txt to be a folder')
 state = b.new_state()
 root = os.path.join(${JSON.stringify(dir)}, 'artifacts', '1-art')
 b.extract_archive(buf.getvalue(), root, 'run 1, artifact art', state)
@@ -512,12 +515,14 @@ print(json.dumps({'files': files, 'renamed': state['renamed'], 'skipped': state[
     const r = spawnSync(python, ['-I', '-c', script], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     const result = JSON.parse(r.stdout);
-    assert.deepEqual(result.files, ['abs/path.json', 'abs/path-2.json', 'escape.txt', 'escape-2.txt', 'shot.png', 'shot-2.png',
+    assert.deepEqual(result.files, ['abs/path.json', 'abs/path-2.json', 'dir.txt', 'dir-2.txt', 'escape.txt', 'escape-2.txt', 'shot.png', 'shot-2.png',
       'ui_smoke-2.log', 'ui_smoke-3.log', 'ui_smoke-4.log', 'ui_smoke.log'].sort());
     assert.ok(result.renamed.some(line => line.includes("'ui_smoke.log' saved as ui_smoke-2.log")), 'collisions are reported');
     assert.ok(result.skipped.some(line => line.includes("'tool.sh' is not a text")), 'other file types are skipped');
     assert.ok(result.skipped.some(line => line.includes("'huge.txt' is over the size cap")), 'oversize files are skipped');
     assert.ok(!fs.existsSync(path.join(dir, 'escape.txt')), 'no file escapes the artifact folder');
+    assert.ok(result.skipped.some(line => line.includes("'dir.txt/inner.log' conflicts with another file or folder")),
+      'a file-versus-folder conflict is skipped and reported, not fatal');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -529,26 +534,41 @@ test('check step requires a transcript with a successful patch diff of the merge
   const base = 'c'.repeat(40); const head = 'd'.repeat(40);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-check-'));
   try {
-    fs.writeFileSync(path.join(dir, 'gh'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
-    const transcript = (command, isError = false) => JSON.stringify([
+    const posted = path.join(dir, 'posted.md');
+    fs.writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env bash
+case "$*" in
+  *pulls/*) echo "$FAKE_LIVE_HEAD" ;;
+  "pr comment"*) cp "\${@: -1}" '${posted}' ;;
+esac
+`, { mode: 0o755 });
+    const patch = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-x\n+y\n';
+    const transcript = (command, isError = false, content = patch) => JSON.stringify([
       { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command } }] } },
-      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: isError, content: 'x' }] } },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: isError, content }] } },
     ]);
-    const run = (execution) => {
+    const run = (execution, liveHead = head) => {
       const output = path.join(dir, 'out'); fs.writeFileSync(output, '');
       let file = '';
       if (execution !== null) { file = path.join(dir, 'exec.json'); fs.writeFileSync(file, execution); }
       const result = spawnSync('bash', ['-c', check.run], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`,
         GITHUB_OUTPUT: output, RUNNER_TEMP: dir, GITHUB_REPOSITORY: 'o/r', PR_NUMBER: '1', FILES_REVIEWABLE: '3',
-        MERGE_BASE: base, HEAD_SHA: head, EXECUTION_FILE: file,
+        MERGE_BASE: base, HEAD_SHA: head, EXECUTION_FILE: file, FAKE_LIVE_HEAD: liveHead,
         RESULT: JSON.stringify({ diff_read: true, files_reviewed: 3, findings_posted: 0, summary_markdown: 'ok' }) } });
       return { status: result.status, out: fs.readFileSync(output, 'utf8') };
     };
     assert.equal(run(transcript(`git diff --no-ext-diff -M ${base} ${head} -- a.js`)).status, 0);
+    assert.match(fs.readFileSync(posted, 'utf8'), new RegExp(`Claude review of \`${head}\``));
+    assert.doesNotMatch(fs.readFileSync(posted, 'utf8'), /has since moved/);
+    // Array-shaped tool results count too, and a moved PR head is noted but still posted.
+    const arrayResult = transcript(`git diff ${base} ${head}`, false, [{ type: 'text', text: patch }]);
+    assert.equal(run(arrayResult, 'e'.repeat(40)).status, 0);
+    assert.match(fs.readFileSync(posted, 'utf8'), new RegExp(`the PR head has since moved to \`${'e'.repeat(40)}\``));
     assert.equal(run(transcript(`git diff --no-ext-diff -M ${base.slice(0, 10)} ${head.slice(0, 12)} -- "a b.js"`)).status, 0);
     for (const bad of [null, '', transcript(`git diff --stat ${base} ${head}`), transcript('git diff -- a.js'),
       transcript(`git diff --name-only ${base} ${head}`), transcript(`git diff ${base} ${head}`, true),
-      transcript(`git log -p ${base}..${head}`), transcript(`git diff ${base} HEAD -- a.js`)]) {
+      transcript(`git log -p ${base}..${head}`), transcript(`git diff ${base} HEAD -- a.js`),
+      transcript(`git diff --raw ${base} ${head}`), transcript(`git diff --compact-summary ${base} ${head}`),
+      transcript(`git diff ${base} ${head} -- missing.js`, false, '')]) {
       const result = run(bad);
       assert.equal(result.status, 1, `should fail for ${String(bad).slice(0, 120)}`);
       assert.match(result.out, /reason=/);

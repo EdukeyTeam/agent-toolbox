@@ -146,6 +146,7 @@ on:
           Runner label for both jobs. A self-hosted runner needs bash, git, jq, python3, the GitHub
           CLI and passwordless sudo with apt-get (bubblewrap and socat are installed, and
           kernel.apparmor_restrict_unprivileged_userns is set to 0 for the job and restored at the end).
+          That setting is host-wide, so use ephemeral self-hosted runners or one runner per host.
         type: string
         required: false
         default: ubuntu-latest
@@ -169,6 +170,7 @@ jobs:
       github.event.sender.type != 'Bot' &&
       ((github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.base.ref == github.event.repository.default_branch &&
         !github.event.pull_request.draft) ||
        (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
         contains(github.event.comment.body, inputs.trigger-phrase)))
@@ -433,9 +435,13 @@ jobs:
                       dest = unique(wanted, state['used'])
                       if dest != wanted:
                           state['renamed'].append(f'{label}: {original!r} saved as {os.path.basename(dest)} (name collision)')
-                      os.makedirs(os.path.dirname(dest), exist_ok=True)
-                      with open(dest, 'xb') as f:
-                          f.write(content)
+                      try:
+                          os.makedirs(os.path.dirname(dest), exist_ok=True)
+                          with open(dest, 'xb') as f:
+                              f.write(content)
+                      except OSError:  # a file where a folder is needed, or the reverse
+                          state['skipped'].append(f'{label}: {original!r} conflicts with another file or folder')
+                          continue
                       state['total'] += len(content)
                       state['kept'].append(dest)
 
@@ -535,7 +541,7 @@ jobs:
             || fail 'Building the changed-file index failed.'
           read -r files_total files_excluded <<< "$counts"
           (( files_total > 0 )) || fail 'The PR has no changed files between its merge base and head.'
-          config_changed=$(git diff --name-only "$merge_base" "$HEAD_SHA" -- REVIEW.md AGENTS.md CLAUDE.md .claude .mcp.json | paste -sd, -)
+          config_changed=$(git diff --name-only "$merge_base" "$HEAD_SHA" -- "$RULES_PATH" AGENTS.md CLAUDE.md CLAUDE.local.md .claude .mcp.json | paste -sd, -)
 
           # Every symlink in the working tree is removed, wherever it points: a link inside the
           # workspace can still make PR-controlled text appear under a trusted path, and one
@@ -995,21 +1001,33 @@ jobs:
               def names($sha): any(.[]; . as $t | ($t | length) >= 7 and ($sha | startswith($t)));
               def patch_diff: (.input.command // "") as $c
                 | ($c | test("^\\s*git\\s+diff\\s"))
-                  and ($c | test("--(stat|numstat|shortstat|dirstat|name-only|name-status|summary|check|quiet|exit-code|no-patch)\\b|(^|\\s)-s(\\s|$)") | not)
+                  and ($c | test("--(stat|numstat|shortstat|dirstat|name-only|name-status|summary|compact-summary|raw|check|quiet|exit-code|no-patch)\\b|(^|\\s)-s(\\s|$)") | not)
                   and ($c | split(" ") | names($base) and names($head));
               ([.[] | select(.type == "assistant") | .message.content[]?
                 | select(type == "object" and .type == "tool_use" and .name == "Bash" and patch_diff)
                 | .id]) as $ids
               | [.[] | select(.type == "user") | .message.content[]?
                  | select(type == "object" and .type == "tool_result" and .is_error != true
-                          and (.tool_use_id as $id | $ids | index($id)) != null)]
+                          and (.tool_use_id as $id | $ids | index($id)) != null)
+                 # The result must hold patch output for at least one file, not an empty diff.
+                 | select((.content | if type == "string" then .
+                                       elif type == "array" then (map(.text? // "") | join("\n"))
+                                       else "" end) | test("(^|\n)diff --git "))]
               | length > 0' "$EXECUTION_FILE" > /dev/null \
-              || fail 'The transcript shows no successful git diff of the merge base and head commits.'
+              || fail 'The transcript shows no successful git diff with patch output for the merge base and head commits.'
           fi
           jq -e '(.summary_markdown // "") | test("\\S")' <<< "$RESULT" > /dev/null || fail 'Claude returned an empty summary.'
           body="$RUNNER_TEMP/claude-review-summary.md"
+          # The summary names the reviewed commit, and says so when the PR has moved on since.
+          live_head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha' 2> /dev/null || true)
           {
             echo '<!-- claude-review:summary -->'
+            echo "**Claude review of \`$HEAD_SHA\`**"
+            echo
+            if [[ "$live_head" =~ ^[0-9a-f]{40}$ && "$live_head" != "$HEAD_SHA" ]]; then
+              echo "> Reviewed \`$HEAD_SHA\`; the PR head has since moved to \`$live_head\`."
+              echo
+            fi
             jq -r '.summary_markdown[0:60000]' <<< "$RESULT"
           } > "$body"
           gh pr comment "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --body-file "$body" > /dev/null \
@@ -1031,7 +1049,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$CLAUDE_OUTCOME" == failure ]]; then
-            reason='the Claude step failed or hit its time limit (timeout-minutes minus 5) (authentication, model, turn limit or tool failure).'
+            reason='the Claude step failed or hit its time limit (timeout-minutes minus a 10-minute reserve) (authentication, model, turn limit or tool failure).'
           elif [[ -n "$CHECK_REASON" ]]; then
             reason=$CHECK_REASON
           elif [[ -n "$BUNDLE_REASON" ]]; then

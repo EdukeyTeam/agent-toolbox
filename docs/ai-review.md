@@ -108,7 +108,7 @@ Every input is optional. A wrong value fails the run with a clear error before a
 | `artifact-names` | empty | CI artifacts to give Claude, one name or glob per line. Only completed runs for the reviewed commit are used. Files are size-capped, and only text, log, JSON, XML, HTML, PNG and JPEG files are kept. |
 | `exclude-globs` | Lockfiles, logs, fixtures, snapshots, minified files, source maps | Changed files that are listed but not diffed by default. |
 | `trigger-phrase` | `@claude review` | The exact comment that requests a review: up to 8 words of letters, digits and `@/#:._-`. |
-| `runs-on` | `ubuntu-latest` | Runner label. A self-hosted runner needs bash, git, jq, python3, the GitHub CLI and passwordless `sudo apt-get`, because bubblewrap and socat are installed for the Bash sandbox. The job sets `kernel.apparmor_restrict_unprivileged_userns` to 0 and restores the original value at the end. |
+| `runs-on` | `ubuntu-latest` | Runner label. A self-hosted runner needs bash, git, jq, python3, the GitHub CLI and passwordless `sudo apt-get`, because bubblewrap and socat are installed for the Bash sandbox. The job sets `kernel.apparmor_restrict_unprivileged_userns` to 0 and restores the original value at the end. That setting is host-wide, so use ephemeral self-hosted runners or one runner per host. |
 
 Secrets: `CLAUDE_CODE_OAUTH_TOKEN` (required) and `CONTEXT7_API_KEY` (optional, but required for Context7 documentation lookups).
 
