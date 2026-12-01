@@ -222,7 +222,7 @@ esac
 if [[ -n "$jq_expr" ]]; then jq -r "$jq_expr" <<< "$out"; else printf '%s\\n' "$out"; fi
 `;
 const prJson = (extra = {}) => JSON.stringify({ state: 'open', draft: false, head: { repo: { full_name: 'o/r' }, sha: 'a'.repeat(40) },
-  base: { ref: 'main' }, user: { type: 'User' }, ...extra });
+  base: { ref: 'main', sha: 'b'.repeat(40) }, user: { type: 'User' }, ...extra });
 
 function validateRunner(file) {
   const wf = YAML.parse(fs.readFileSync(path.resolve(__dirname, '../.github/workflows', file), 'utf8'));
@@ -269,15 +269,16 @@ test('Claude Review inputs: defaults work and invalid values fail before anythin
   assert.equal(ok.outputs.eligible, 'true');
   assert.equal(ok.outputs.model, 'claude-opus-5-5');
   assert.equal(ok.outputs.job_timeout, '30');
-  assert.equal(ok.outputs.claude_timeout, '25');
+  assert.equal(ok.outputs.claude_timeout, '20', 'the Claude step keeps a 10-minute reserve');
+  assert.equal(ok.outputs.base_ref, 'main');
+  assert.equal(ok.outputs.base_sha, 'b'.repeat(40));
   assert.equal(ok.outputs.fallback_args, '');
   assert.equal(run({ model: '' }).outputs.model, 'claude-opus-5-5', 'an empty model means the default');
-  assert.equal(run({ 'fallback-model': 'claude-sonnet-5,claude-haiku-5-5' }).outputs.fallback_args,
-    '--fallback-model claude-sonnet-5,claude-haiku-5-5');
+  assert.equal(run({ 'fallback-model': 'claude-sonnet-5' }).outputs.fallback_args, '--fallback-model claude-sonnet-5');
   const invalid = [
     { model: 'gpt-6' }, { model: 'claude-opus-5-5 --dangerously-skip-permissions' }, { model: 'claude-x;id' },
-    { 'fallback-model': 'claude-a,not a model' }, { effort: 'ultracode' }, { effort: 'high --x' },
-    { 'max-turns': '0' }, { 'max-turns': '1000' }, { 'timeout-minutes': '5' }, { 'timeout-minutes': '400' },
+    { 'fallback-model': 'claude-a,not a model' }, { 'fallback-model': 'claude-sonnet-5,claude-haiku-5-5' }, { effort: 'ultracode' }, { effort: 'high --x' },
+    { 'max-turns': '0' }, { 'max-turns': '1000' }, { 'timeout-minutes': '5' }, { 'timeout-minutes': '19' }, { 'timeout-minutes': '400' },
     { 'max-findings': '0' }, { 'max-findings': '51' }, { 'max-nits': '11' }, { 'max-findings': '2', 'max-nits': '3' },
     { 'review-rules-path': '../REVIEW.md' }, { 'review-rules-path': '/etc/passwd' }, { 'review-rules-path': 'a/../b.md' },
     { 'review-rules-path': 'docs/' }, { 'review-rules-path': 'a b.md' }, { 'trigger-phrase': 'go;now' },
@@ -288,7 +289,7 @@ test('Claude Review inputs: defaults work and invalid values fail before anythin
     assert.equal(result.status, 1, `should reject ${JSON.stringify(inputs).slice(0, 80)}`);
     assert.notEqual(result.outputs.eligible, 'true');
   }
-  assert.equal(run({}, { pr: prJson({ base: { ref: 'feature' } }) }).outputs.eligible, 'false', 'base must be the default branch');
+  assert.equal(run({}, { pr: prJson({ base: { ref: 'feature', sha: 'b'.repeat(40) } }) }).outputs.eligible, 'false', 'base must be the default branch');
   assert.equal(run({}, { pr: prJson({ user: { type: 'Bot' } }) }).outputs.eligible, 'false');
 });
 
@@ -331,4 +332,228 @@ test('PR-Agent inputs: defaults work and invalid values fail before anything els
   assert.equal(run({}, { name: 'issue_comment', body: '/ask why?' }).outputs.tool, 'ask');
   assert.equal(run({}, { name: 'issue_comment', body: 'hello' }).outputs.eligible, 'false');
   assert.equal(run({}, { name: 'issue_comment', body: '/review', permission: 'read' }).outputs.eligible, 'false');
+});
+
+// ---- Bundle step: trusted files are regular files only, every symlink is removed ----
+const fakeBundleGh = `#!/usr/bin/env bash
+# Answers the bundle step's API calls with empty but well-formed data; --jq runs the real jq.
+args=("$@"); jq_expr=''
+for ((i = 0; i < \${#args[@]}; i++)); do [[ "\${args[i]}" == --jq ]] && jq_expr="\${args[i + 1]}"; done
+case "$*" in
+  "pr view"*) out="$FAKE_PR_VIEW" ;;
+  *graphql*) out='{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}}' ;;
+  *check-runs*) out='{"check_runs":[]}' ;;
+  */status*) out='{"statuses":[]}' ;;
+  *actions/runs*) out='{"workflow_runs":[]}' ;;
+  *reviews*|*comments*) out='[]' ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+if [[ -n "$jq_expr" ]]; then jq -r "$jq_expr" <<< "$out"; else printf '%s\\n' "$out"; fi
+`;
+
+test('bundle step restores nested instructions and rules as regular files and removes symlinks', { skip: skip || skipValidate }, () => {
+  const bundle = steps.find(step => step.id === 'bundle');
+  const inputs = workflow.on.workflow_call.inputs;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-bundle-'));
+  const sh = (cwd, ...args) => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', HOME: dir } });
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const write = (base, file, text) => { fs.mkdirSync(path.dirname(path.join(base, file)), { recursive: true }); fs.writeFileSync(path.join(base, file), text); };
+  const link = (base, file, target) => { fs.mkdirSync(path.dirname(path.join(base, file)), { recursive: true }); fs.symlinkSync(target, path.join(base, file)); };
+  try {
+    const origin = path.join(dir, 'origin.git'); const src = path.join(dir, 'src'); const ws = path.join(dir, 'ws');
+    sh(dir, 'init', '-q', '--bare', '-b', 'main', origin);
+    sh(dir, 'init', '-q', '-b', 'main', src);
+    sh(src, 'config', 'user.email', 'a@b'); sh(src, 'config', 'user.name', 't');
+    write(src, 'REVIEW.md', 'TRUSTED RULES\n');
+    write(src, 'docs/CLAUDE.md', 'TRUSTED NESTED\n');
+    write(src, 'nested/.claude/settings.json', '{"trusted":true}\n');
+    link(src, 'nested/.claude/link.json', '../../evil.md');
+    link(src, 'skills/a/CLAUDE.md', '../../evil.md');
+    link(src, 'RULES-LINK.md', 'evil.md');
+    write(src, 'a.txt', 'one\n');
+    sh(src, 'add', '--', 'REVIEW.md', 'docs', 'nested', 'skills', 'RULES-LINK.md', 'a.txt'); sh(src, 'commit', '-qm', 'base');
+    sh(src, 'push', '-q', origin, 'main');
+    sh(src, 'checkout', '-q', '-b', 'pr');
+    write(src, 'evil.md', 'PR CONTROLLED TEXT\n');
+    write(src, 'docs/CLAUDE.md', 'PR CONTROLLED TEXT\n');
+    link(src, 'pr/CLAUDE.md', '../evil.md');
+    link(src, 'out-link', '/etc/hostname');
+    write(src, 'a.txt', 'two\n');
+    sh(src, 'add', '--', 'evil.md', 'docs/CLAUDE.md', 'pr', 'out-link', 'a.txt'); sh(src, 'commit', '-qm', 'pr');
+    const head = sh(src, 'rev-parse', 'HEAD');
+    const baseSha = sh(src, 'rev-parse', 'main');
+    sh(src, 'push', '-q', origin, 'pr');
+    sh(dir, 'clone', '-q', origin, ws);
+    sh(ws, 'checkout', '-q', head);
+    fs.writeFileSync(path.join(dir, 'gh'), fakeBundleGh, { mode: 0o755 });
+    const run = (extra = {}) => {
+      const output = path.join(dir, `output-${Math.random()}`); fs.writeFileSync(output, '');
+      const temp = fs.mkdtempSync(path.join(dir, 'temp-'));
+      const env = { PATH: `${dir}:${process.env.PATH}`, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GITHUB_WORKSPACE: ws,
+        GITHUB_OUTPUT: output, RUNNER_TEMP: temp, GITHUB_RUN_ID: '0', GITHUB_REPOSITORY: 'o/r', PR_NUMBER: '1',
+        HEAD_SHA: head, BASE_REF: 'main', BASE_SHA: baseSha, DEFAULT_BRANCH: 'main', GH_TOKEN: 'x', HAS_CONTEXT7_KEY: 'false', USE_CONTEXT7: 'true',
+        USE_WEB_SEARCH: 'true', RULES_PATH: 'REVIEW.md', REVIEW_DOCS_DOMAINS: inputs['docs-domains'].default,
+        REVIEW_EXCLUDE_GLOBS: inputs['exclude-globs'].default, REVIEW_ARTIFACT_NAMES: '',
+        FAKE_PR_VIEW: JSON.stringify({ title: 't', body: '', baseRefName: 'main', headRefName: 'pr', headRefOid: head }), ...extra };
+      const result = spawnSync('bash', ['-c', bundle.run], { cwd: ws, env, encoding: 'utf8' });
+      if (extra.expectFailure) return { status: result.status, text: result.stderr + result.stdout };
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+      const outputs = Object.fromEntries(fs.readFileSync(output, 'utf8').split('\n').filter(Boolean)
+        .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+      return { outputs, temp, index: fs.readFileSync(path.join(ws, '.claude-review/index.md'), 'utf8') };
+    };
+    const first = run();
+    const links = spawnSync('find', ['.', '-path', './.git', '-prune', '-o', '-type', 'l', '-print'], { cwd: ws, encoding: 'utf8' }).stdout.trim();
+    assert.equal(links, '', 'no symlink may remain in the working tree');
+    assert.equal(fs.readFileSync(path.join(ws, 'docs/CLAUDE.md'), 'utf8'), 'TRUSTED NESTED\n');
+    assert.equal(fs.readFileSync(path.join(ws, 'nested/.claude/settings.json'), 'utf8'), '{"trusted":true}\n');
+    for (const gone of ['skills/a/CLAUDE.md', 'pr/CLAUDE.md', 'nested/.claude/link.json', 'out-link']) {
+      assert.equal(fs.existsSync(path.join(ws, gone)), false, `${gone} must not exist`);
+    }
+    assert.equal(fs.readFileSync(path.join(ws, '.claude-review/REVIEW.trusted.md'), 'utf8'), 'TRUSTED RULES\n');
+    // A symlinked nested CLAUDE.md is removed with every other symlink and never materialized;
+    // a symlink inside a trusted .claude/ on the default branch is not restored either.
+    assert.match(first.index, /Symlinks were removed[\s\S]*skills\/a\/CLAUDE\.md/);
+    assert.match(first.index, /nested\/\.claude\/link\.json: not restored \(120000/);
+    const files = JSON.parse(fs.readFileSync(path.join(ws, '.claude-review/files.json'), 'utf8'));
+    assert.ok(files.some(f => f.path === 'out-link' && f.status === 'A'), 'files.json lists the changed files');
+    assert.equal(first.outputs.files_total, String(files.length));
+    assert.match(first.index, /Symlinks were removed[\s\S]*out-link/);
+    assert.equal(first.outputs.context7_status, 'Context7 unavailable (no API key)');
+    assert.doesNotMatch(first.outputs.optional_tools, /mcp__context7/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(first.outputs.mcp_config, 'utf8')), { mcpServers: {} });
+    // A symlinked rules file on the default branch is ignored, not followed.
+    fs.rmSync(path.join(ws, '.claude-review'), { recursive: true, force: true });
+    const second = run({ RULES_PATH: 'RULES-LINK.md', HAS_CONTEXT7_KEY: 'true' });
+    assert.equal(fs.existsSync(path.join(ws, '.claude-review/REVIEW.trusted.md')), false);
+    assert.match(second.index, /RULES-LINK\.md on origin\/main is not a regular file/);
+    assert.match(second.outputs.optional_tools, /mcp__context7/);
+    assert.ok(JSON.parse(fs.readFileSync(second.outputs.mcp_config, 'utf8')).mcpServers.context7);
+    assert.equal(run({ USE_CONTEXT7: 'false', HAS_CONTEXT7_KEY: 'true' }).outputs.context7_status, 'Context7 disabled by the workflow');
+    // A PR retargeted after validation stops the bundle.
+    const retargeted = run({ expectFailure: true, BASE_REF: 'release' });
+    assert.notEqual(retargeted.status, 0);
+    assert.match(retargeted.text, /retargeted from release to main/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- Bundle helpers (index and artifact extraction), run from the workflow text ----
+const helperSource = bundleRun.match(/helpers="\$RUNNER_TEMP\/claude-review-bundle\.py"\ncat > "\$helpers" << 'PY'\n([\s\S]*?)\nPY\n/)[1];
+function helperDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-helpers-'));
+  fs.writeFileSync(path.join(dir, 'claude_review_bundle.py'), helperSource);
+  return dir;
+}
+
+test('bundle index: renames, binary files, exclusions and paths with tabs and newlines', { skip }, () => {
+  const dir = helperDir();
+  try {
+    const repoDir = path.join(dir, 'repo'); fs.mkdirSync(repoDir);
+    const g = (...args) => { const r = spawnSync('git', args, { cwd: repoDir, encoding: 'utf8', env: { ...process.env, HOME: dir, GIT_CONFIG_NOSYSTEM: '1' } }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    g('init', '-q'); g('config', 'user.email', 'a@b'); g('config', 'user.name', 't');
+    fs.writeFileSync(path.join(repoDir, 'old.txt'), 'a\nb\nc\nd\ne\n');
+    fs.writeFileSync(path.join(repoDir, 'keep.txt'), 'x\n');
+    g('add', '--', 'old.txt', 'keep.txt'); g('commit', '-qm', 'one');
+    const base = g('rev-parse', 'HEAD');
+    g('mv', 'old.txt', 'new.txt'); fs.appendFileSync(path.join(repoDir, 'new.txt'), 'f\n');
+    const odd = 'tab\there\nnewline.md';
+    fs.writeFileSync(path.join(repoDir, odd), 'odd\n');
+    fs.writeFileSync(path.join(repoDir, 'bin.dat'), Buffer.from([0, 1, 2]));
+    fs.writeFileSync(path.join(repoDir, 'package-lock.json'), '{}\n');
+    g('add', '--', 'new.txt', odd, 'bin.dat', 'package-lock.json'); g('commit', '-qm', 'two');
+    const head = g('rev-parse', 'HEAD');
+    const out = path.join(dir, 'files.json');
+    const r = spawnSync(python, ['-I', path.join(dir, 'claude_review_bundle.py'), 'index', base, head, out],
+      { cwd: repoDir, encoding: 'utf8', env: { ...process.env, REVIEW_EXCLUDE_GLOBS: 'package-lock.json\n*.min.js' } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), '4 1');
+    const files = JSON.parse(fs.readFileSync(out, 'utf8'));
+    const byPath = Object.fromEntries(files.map(f => [f.path, f]));
+    assert.match(byPath['new.txt'].status, /^R/);
+    assert.equal(byPath['new.txt'].old_path, 'old.txt');
+    assert.equal(byPath[odd].status, 'A', 'a path with a tab and a newline survives intact');
+    assert.equal(byPath['bin.dat'].added, null, 'binary files have no line counts');
+    assert.equal(byPath['package-lock.json'].excluded, true);
+    assert.equal(byPath['new.txt'].excluded, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('artifact extraction: allowed types only, size caps, traversal and name collisions', { skip }, () => {
+  const dir = helperDir();
+  try {
+    // Build a zip with Python's zipfile so the test needs no extra packages.
+    const script = `
+import io, json, os, sys, zipfile
+sys.path.insert(0, ${JSON.stringify(dir)})
+import claude_review_bundle as b
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, 'w') as z:
+    z.writestr('ui smoke.log', 'first')
+    z.writestr('ui_smoke.log', 'second')
+    z.writestr('../../escape.txt', 'up')
+    z.writestr('/abs/path.json', '{}')
+    z.writestr('shot.png', b'png')
+    z.writestr('tool.sh', 'echo no')
+    z.writestr('huge.txt', 'x' * (b.MAX_FILE + 1))
+state = b.new_state()
+root = os.path.join(${JSON.stringify(dir)}, 'artifacts', '1-art')
+b.extract_archive(buf.getvalue(), root, 'run 1, artifact art', state)
+b.extract_archive(buf.getvalue(), root, 'run 1, artifact art', state)
+files = sorted(os.path.relpath(os.path.join(d, f), root) for d, _, fs in os.walk(root) for f in fs)
+print(json.dumps({'files': files, 'renamed': state['renamed'], 'skipped': state['skipped'], 'total': state['total']}))
+`;
+    const r = spawnSync(python, ['-I', '-c', script], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const result = JSON.parse(r.stdout);
+    assert.deepEqual(result.files, ['abs/path.json', 'abs/path-2.json', 'escape.txt', 'escape-2.txt', 'shot.png', 'shot-2.png',
+      'ui_smoke-2.log', 'ui_smoke-3.log', 'ui_smoke-4.log', 'ui_smoke.log'].sort());
+    assert.ok(result.renamed.some(line => line.includes("'ui_smoke.log' saved as ui_smoke-2.log")), 'collisions are reported');
+    assert.ok(result.skipped.some(line => line.includes("'tool.sh' is not a text")), 'other file types are skipped');
+    assert.ok(result.skipped.some(line => line.includes("'huge.txt' is over the size cap")), 'oversize files are skipped');
+    assert.ok(!fs.existsSync(path.join(dir, 'escape.txt')), 'no file escapes the artifact folder');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- Check step: the transcript must show a real diff of the expected commit pair ----
+test('check step requires a transcript with a successful patch diff of the merge base and head', { skip: skipValidate }, () => {
+  const check = steps.find(step => step.id === 'check');
+  const base = 'c'.repeat(40); const head = 'd'.repeat(40);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-check-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'gh'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+    const transcript = (command, isError = false) => JSON.stringify([
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command } }] } },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: isError, content: 'x' }] } },
+    ]);
+    const run = (execution) => {
+      const output = path.join(dir, 'out'); fs.writeFileSync(output, '');
+      let file = '';
+      if (execution !== null) { file = path.join(dir, 'exec.json'); fs.writeFileSync(file, execution); }
+      const result = spawnSync('bash', ['-c', check.run], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`,
+        GITHUB_OUTPUT: output, RUNNER_TEMP: dir, GITHUB_REPOSITORY: 'o/r', PR_NUMBER: '1', FILES_REVIEWABLE: '3',
+        MERGE_BASE: base, HEAD_SHA: head, EXECUTION_FILE: file,
+        RESULT: JSON.stringify({ diff_read: true, files_reviewed: 3, findings_posted: 0, summary_markdown: 'ok' }) } });
+      return { status: result.status, out: fs.readFileSync(output, 'utf8') };
+    };
+    assert.equal(run(transcript(`git diff --no-ext-diff -M ${base} ${head} -- a.js`)).status, 0);
+    assert.equal(run(transcript(`git diff --no-ext-diff -M ${base.slice(0, 10)} ${head.slice(0, 12)} -- "a b.js"`)).status, 0);
+    for (const bad of [null, '', transcript(`git diff --stat ${base} ${head}`), transcript('git diff -- a.js'),
+      transcript(`git diff --name-only ${base} ${head}`), transcript(`git diff ${base} ${head}`, true),
+      transcript(`git log -p ${base}..${head}`), transcript(`git diff ${base} HEAD -- a.js`)]) {
+      const result = run(bad);
+      assert.equal(result.status, 1, `should fail for ${String(bad).slice(0, 120)}`);
+      assert.match(result.out, /reason=/);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

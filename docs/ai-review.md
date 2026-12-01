@@ -60,7 +60,7 @@ A review starts when a pull request is opened, reopened or marked ready for revi
     uses: EdukeyTeam/agent-toolbox/.github/workflows/claude-review-reusable.yml@<full-commit-sha> # v1
     with:
       model: ${{ vars.CLAUDE_REVIEW_MODEL }}   # empty keeps the default
-      fallback-model: claude-sonnet-5
+      fallback-model: claude-sonnet-5   # one model ID
       effort: high
       max-turns: '80'
       timeout-minutes: '30'
@@ -94,23 +94,23 @@ Every input is optional. A wrong value fails the run with a clear error before a
 | Input | Default | Purpose |
 | --- | --- | --- |
 | `model` | `claude-opus-5-5` | Claude model ID. An empty value means the default. |
-| `fallback-model` | empty | Comma-separated models to try when the model is unavailable. |
+| `fallback-model` | empty | One Claude model ID to use when the model is unavailable. |
 | `effort` | `high` | `low`, `medium`, `high`, `xhigh` or `max`. |
 | `max-turns` | `80` | Maximum agent turns for one review (1 to 999). |
-| `timeout-minutes` | `30` | Review job timeout (10 to 360). The Claude step gets 5 minutes less, so a hung session fails visibly. |
+| `timeout-minutes` | `30` | Review job timeout (20 to 360). The Claude step gets 10 minutes less: a reserve for checkout, setup and the failure comment, so a hung session fails visibly. |
 | `max-findings` | `10` | Maximum findings (1 to 50). Lower caps in your rules file win. |
 | `max-nits` | `3` | Maximum Nit findings (0 to `max-findings`). |
 | `review-rules-path` | `REVIEW.md` | Your rules file, always read from the default branch. |
 | `extra-instructions` | empty | Your own instructions, added to the prompt as trusted text (up to 4,000 characters). |
 | `docs-domains` | Claude, Anthropic, GitHub and MDN documentation | Documentation hosts Claude may fetch, one per line. |
 | `web-search` | `true` | Allow web search. |
-| `context7` | `true` | Use the hosted [Context7](https://context7.com) documentation server. |
+| `context7` | `true` | Use the hosted [Context7](https://context7.com) documentation server. It needs the `CONTEXT7_API_KEY` secret: anonymous requests fail with quota errors, so without a key the server is not configured and the summary says "Context7 unavailable (no API key)". |
 | `artifact-names` | empty | CI artifacts to give Claude, one name or glob per line. Only completed runs for the reviewed commit are used. Files are size-capped, and only text, log, JSON, XML, HTML, PNG and JPEG files are kept. |
 | `exclude-globs` | Lockfiles, logs, fixtures, snapshots, minified files, source maps | Changed files that are listed but not diffed by default. |
 | `trigger-phrase` | `@claude review` | The exact comment that requests a review: up to 8 words of letters, digits and `@/#:._-`. |
-| `runs-on` | `ubuntu-latest` | Runner label. A self-hosted runner needs bash, git, jq, python3, the GitHub CLI and passwordless `sudo apt-get`, because bubblewrap and socat are installed for the Bash sandbox. |
+| `runs-on` | `ubuntu-latest` | Runner label. A self-hosted runner needs bash, git, jq, python3, the GitHub CLI and passwordless `sudo apt-get`, because bubblewrap and socat are installed for the Bash sandbox. The job sets `kernel.apparmor_restrict_unprivileged_userns` to 0 and restores the original value at the end. |
 
-Secrets: `CLAUDE_CODE_OAUTH_TOKEN` (required) and `CONTEXT7_API_KEY` (optional, for higher documentation rate limits).
+Secrets: `CLAUDE_CODE_OAUTH_TOKEN` (required) and `CONTEXT7_API_KEY` (optional, but required for Context7 documentation lookups).
 
 Permissions for the calling job: `contents: read`, `pull-requests: write`, `actions: read`, `checks: read`, `statuses: read`. The reusable workflow can only narrow them.
 
@@ -125,11 +125,14 @@ The review is designed so that no pull request code ever runs next to your Claud
   - environment prefixes, wrappers and every other command;
   - git options that read or write arbitrary files, including abbreviated, clustered or quoted spellings.
   The guard fails closed. Claude runs in `--permission-mode default` with a matching allowlist and deny list. File edits are denied, and reads outside the working directories are blocked.
+- **No symlinks.** Every symbolic link in the pull request's working tree is removed before Claude starts, and trusted files from the default branch are written as regular files only. Claude reviews links with `git show`.
 - **Your repository's Claude settings are not loaded.** The session uses `--setting-sources user`, so a `.claude/settings.json` in the repository cannot add allow rules, hooks or MCP servers. The root `CLAUDE.md` and `AGENTS.md`, nested instruction files and your rules file all come from the default branch. Claude reads them as trusted guidance; the pull request's versions are reviewed as content.
 - **Scoped tokens.** Claude gets the workflow's own `GITHUB_TOKEN`, limited to the permissions above. The summary comment is posted by the workflow, not by Claude.
 - **Visible failures.** If Claude cannot read the diff, or the review does not complete, the workflow fails and posts a short "Claude review failed" comment with a link to the run.
 
 Pull request titles, descriptions, comments, CI logs and web pages are treated as untrusted data, but prompt injection cannot be ruled out completely. Grant only the permissions listed above.
+
+**Who is trusted.** Collaborators with write access to the repository are trusted. A pull request from a branch of the same repository runs the workflow files from that branch, so such a collaborator could change the caller and use the secrets. They could do the same by pushing any workflow, so the review adds no new exposure. Pull requests from forks never receive secrets and are skipped. To review contributions from people you do not trust, use a `pull_request_target` caller pinned to a reviewed commit, or a GitHub environment with required reviewers that holds the secrets.
 
 ## PR-Agent
 
@@ -176,6 +179,7 @@ For a manual run, add a `workflow_dispatch` trigger with `pr_number` and `tool` 
 | `auto-review` | `true` | Run `/review` when a pull request is opened, reopened or marked ready. |
 | `auto-improve` | `true` | Run `/improve` at the same points. |
 | `review-on-push` | `true` | Run `/review` again on every push. |
+| `describe-edits-pr` | `false` | When false, `/describe` posts its description as a comment and leaves your PR title and description alone. Set it to true to let `/describe` rewrite them. |
 | `extra-instructions` | empty | Your own instructions for `/review` and `/improve` (up to 4,000 characters). |
 | `repo-context-files` | `[["AGENTS.md","CLAUDE.md"],["REVIEW.md"]]` | JSON list of instruction files read from the default branch; an inner list means "the first of these that exists". |
 | `dispatch-pr-number`, `dispatch-tool` | empty, `review` | Only for manual runs, as above. |

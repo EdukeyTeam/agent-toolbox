@@ -12,7 +12,7 @@
 # - Inputs: all optional; an empty model means the default. Values are validated before use.
 # Automatic: /review and /improve when a PR is opened, reopened or marked ready (auto-review,
 # auto-improve), and /review on every push (review-on-push). /describe and /ask run only on
-# command, from users with write access.
+# command, from users with write access; /describe answers in a comment unless describe-edits-pr.
 name: PR-Agent Review (reusable)
 
 on:
@@ -68,6 +68,13 @@ on:
         type: boolean
         required: false
         default: true
+      describe-edits-pr:
+        description: >-
+          Let /describe rewrite the PR title and description. By default (false) it posts its
+          description as a comment and leaves the author's text alone.
+        type: boolean
+        required: false
+        default: false
       extra-instructions:
         description: Extra instructions added to /review and /improve.
         type: string
@@ -157,6 +164,9 @@ env:
     Never claim that unexecuted tests passed.
     ${{ inputs.extra-instructions }}
   PR_CODE_SUGGESTIONS__PERSISTENT_COMMENT: 'true'
+  # /describe posts a (persistent) comment instead of rewriting the author's PR description,
+  # unless the caller sets describe-edits-pr (pr_agent/tools/pr_description.py in v0.50.0).
+  PR_DESCRIPTION__PUBLISH_DESCRIPTION_AS_COMMENT: ${{ !inputs.describe-edits-pr }}
   PR_CODE_SUGGESTIONS__EXTRA_INSTRUCTIONS: |
     Follow REVIEW.md from the repository context. Suggest only changes that fix a concrete problem.
     ${{ inputs.extra-instructions }}
