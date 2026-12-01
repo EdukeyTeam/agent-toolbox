@@ -275,9 +275,10 @@ jobs:
     needs: validate
     if: needs.validate.outputs.eligible == 'true'
     # One group per PR and tool: a new /review replaces a running review, but /ask or
-    # /describe does not cancel it. The automatic run (review + improve) uses the review group.
+    # /describe does not cancel it. The automatic open/reopen/ready run (review + improve) has
+    # its own `auto` group, so a quick push (review only) cannot cancel its /improve.
     concurrency:
-      group: pr-agent-${{ needs.validate.outputs.pr_number }}-${{ needs.validate.outputs.tool }}
+      group: pr-agent-${{ needs.validate.outputs.pr_number }}-${{ (github.event_name == 'pull_request' && github.event.action != 'synchronize') && 'auto' || needs.validate.outputs.tool }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
     # An automatic run makes 3 rounds of model calls one after another: /review (its up to 4
