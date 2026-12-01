@@ -195,7 +195,7 @@ The reusable workflows do not read repository variables themselves. A caller can
 
 ```yaml
     with:
-      model: ${{ vars.PR_AGENT_MODEL }}        # PR-Agent
+      model: ${{ vars.PR_AGENT_OPENROUTER_MODEL }}        # PR-Agent
 ```
 
 Set or clear the variable under **Settings > Secrets and variables > Actions > Variables**. The next review uses it.

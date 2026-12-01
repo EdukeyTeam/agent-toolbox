@@ -915,7 +915,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$CLAUDE_OUTCOME" == failure ]]; then
-            reason='the Claude step failed or hit its 25-minute limit (authentication, model, turn limit or tool failure).'
+            reason='the Claude step failed or hit its time limit (timeout-minutes minus 5) (authentication, model, turn limit or tool failure).'
           elif [[ -n "$CHECK_REASON" ]]; then
             reason=$CHECK_REASON
           elif [[ -n "$BUNDLE_REASON" ]]; then
