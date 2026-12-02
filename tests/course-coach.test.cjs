@@ -174,3 +174,17 @@ test('quiz reset clears explanations, and print hides empty ones', () => {
   assert.match(html, /reset\.onclick=function\(\)\{[^}]*x\.li\.querySelector\("\.explain"\)\.textContent=""/);
   assert.match(html, /\.qitem \.explain:not\(:empty\)\{display:block\}/);
 });
+
+test('placeholder text inside data does not break the page', () => {
+  const dir = tmp();
+  const out = path.join(dir, 'p.html');
+  const data = { kind: 'flashcards', title: 'Templates: {{DATA}} {{TITLE}} {{LANG}}',
+    cards: [{ front: 'What is {{DATA}}?', back: 'A placeholder, also {{TITLE}}' }] };
+  build({ data: writeJson(dir, data), out, noLogo: true });
+  const html = fs.readFileSync(out, 'utf8');
+  const parsed = embedded(html);
+  assert.equal(parsed.title, data.title);
+  assert.equal(parsed.cards[0].front, 'What is {{DATA}}?');
+  assert.match(html, /<title>Templates: \{\{DATA\}\} \{\{TITLE\}\} \{\{LANG\}\}<\/title>/);
+  assert.match(html, /<html lang="pl"/);
+});

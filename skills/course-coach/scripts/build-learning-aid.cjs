@@ -181,10 +181,13 @@ function build(options) {
 
   const lang = data.lang || (guide.language === 'en' ? 'en' : 'pl');
   const payload = Object.assign({}, rebaseSources(data, root, options.out), { lang, brand });
-  const html = fs.readFileSync(TEMPLATE, 'utf8')
-    .replace('{{LANG}}', () => lang)
-    .replace('{{TITLE}}', () => escapeHtml(data.title + (brand.course ? ` | ${brand.course}` : '')))
-    .replace('{{DATA}}', () => scriptSafeJson(payload));
+  // One pass over the original template: inserted values are never scanned for placeholders.
+  const values = {
+    LANG: lang,
+    TITLE: escapeHtml(data.title + (brand.course ? ` | ${brand.course}` : '')),
+    DATA: scriptSafeJson(payload),
+  };
+  const html = fs.readFileSync(TEMPLATE, 'utf8').replace(/\{\{(LANG|TITLE|DATA)\}\}/g, (_, key) => values[key]);
   fs.mkdirSync(path.dirname(path.resolve(options.out)), { recursive: true });
   fs.writeFileSync(options.out, html);
   return { out: path.resolve(options.out), kind: data.kind, lang, logo: logoFile };
