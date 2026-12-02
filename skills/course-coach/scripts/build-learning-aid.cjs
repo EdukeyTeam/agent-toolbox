@@ -8,7 +8,6 @@ const path = require('node:path');
 
 const SKILL_DIR = path.resolve(__dirname, '..');
 const TEMPLATE = path.join(SKILL_DIR, 'templates', 'learning-aid.html');
-const DEFAULT_LOGO = path.join(SKILL_DIR, 'assets', 'edukey-logo-white.svg');
 const KINDS = ['flashcards', 'quiz', 'cheatsheet'];
 const MAX_LOGO_BYTES = 512 * 1024;
 const MIME = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
@@ -20,7 +19,7 @@ const USAGE = `Usage: node build-learning-aid.cjs --data <aid.json> --out <aid.h
 --guide reads organizer, organizer_logo, logo_surface, trainer, course, hub and
 language from the guide's frontmatter. organizer_logo is resolved against --root
 (default: the current directory). Values in the data file's "brand" object and
-explicit flags override the guide. Without a logo the Edukey logo is used.`;
+explicit flags override the guide. Without --logo or a guide logo the page has no logo.`;
 
 function parseArgs(argv) {
   const args = {};
@@ -173,7 +172,7 @@ function build(options) {
   if (!options.noLogo) {
     if (options.logo) logoFile = path.resolve(options.logo);
     else if (guide.organizer_logo) logoFile = path.resolve(root, guide.organizer_logo);
-    else { logoFile = DEFAULT_LOGO; brand.logoSurface = 'dark'; if (!brand.organizer) brand.organizer = 'Edukey'; }
+    // No default brand: a learner's own aid must not carry another company's logo.
   }
   delete brand.logo;
   if (logoFile) brand.logo = logoDataUri(logoFile);
@@ -181,10 +180,13 @@ function build(options) {
 
   const lang = data.lang || (guide.language === 'en' ? 'en' : 'pl');
   const payload = Object.assign({}, rebaseSources(data, root, options.out), { lang, brand });
-  const html = fs.readFileSync(TEMPLATE, 'utf8')
-    .replace('{{LANG}}', () => lang)
-    .replace('{{TITLE}}', () => escapeHtml(data.title + (brand.course ? ` | ${brand.course}` : '')))
-    .replace('{{DATA}}', () => scriptSafeJson(payload));
+  // One pass over the original template: inserted values are never scanned for placeholders.
+  const values = {
+    LANG: lang,
+    TITLE: escapeHtml(data.title + (brand.course ? ` | ${brand.course}` : '')),
+    DATA: scriptSafeJson(payload),
+  };
+  const html = fs.readFileSync(TEMPLATE, 'utf8').replace(/\{\{(LANG|TITLE|DATA)\}\}/g, (_, key) => values[key]);
   fs.mkdirSync(path.dirname(path.resolve(options.out)), { recursive: true });
   fs.writeFileSync(options.out, html);
   return { out: path.resolve(options.out), kind: data.kind, lang, logo: logoFile };

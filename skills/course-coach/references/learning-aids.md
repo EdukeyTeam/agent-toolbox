@@ -55,6 +55,6 @@ Write the JSON to a temporary file, then run from the repository root (Node.js 1
 node <skill-dir>/scripts/build-learning-aid.cjs --data aid.json --out learning-aids/hooks-quiz.html --guide course-materials/COURSE-GUIDE.md
 ```
 
-`<skill-dir>` is the folder of this skill, for example `.agents/skills/course-coach` or `.claude/skills/course-coach`. The script validates the data, embeds the organizer logo from the guide (or the Edukey logo when there is no guide or logo), and writes one self-contained HTML file with light and dark themes and a print layout. Use `--logo <file> --logo-surface light|dark` for another brand, or `--no-logo`. Fix every validation error it reports rather than editing the HTML by hand.
+`<skill-dir>` is the folder of this skill, for example `.agents/skills/course-coach` or `.claude/skills/course-coach`. The script validates the data, embeds the organizer logo from the guide (no logo when there is no guide or logo; never add one the learner did not provide), and writes one self-contained HTML file with light and dark themes and a print layout. Use `--logo <file> --logo-surface light|dark` for another brand, or `--no-logo`. Fix every validation error it reports rather than editing the HTML by hand.
 
 Open the file in a browser (or give the learner its path), check that it renders, then delete the temporary JSON. Commit learning aids only to the learner's own branch or fork.
