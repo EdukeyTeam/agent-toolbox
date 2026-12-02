@@ -816,6 +816,8 @@ jobs:
       - name: Install subprocess isolation dependencies
         id: sandbox
         shell: bash
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         run: |
           set -euo pipefail
           for i in 1 2 3; do
@@ -824,10 +826,15 @@ jobs:
             sleep 5
           done
           command -v bwrap > /dev/null && command -v socat > /dev/null
-          # Relaxed only for this job: the last step restores the value if this step changed it,
-          # which matters on persistent self-hosted runners.
+          # The setting is host-wide, so it is relaxed only on a GitHub-hosted runner, whose VM is
+          # discarded after the job (the last step still restores it). A killed job on a reused
+          # self-hosted host could not restore it, so there the host must be prepared in advance.
           setting=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
           if [[ -f "$setting" && "$(cat "$setting")" != 0 ]]; then
+            if [[ "$RUNNER_KIND" != github-hosted ]]; then
+              echo '::error::This self-hosted runner restricts unprivileged user namespaces, which the Bash sandbox (bubblewrap) needs. Prepare the host once: allow them for bwrap with an AppArmor profile, or set kernel.apparmor_restrict_unprivileged_userns=0 (see docs/ai-review.md). The workflow changes this host-wide setting only on GitHub-hosted runners.' >&2
+              exit 1
+            fi
             echo "apparmor_userns_before=$(cat "$setting")" >> "$GITHUB_OUTPUT"
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi

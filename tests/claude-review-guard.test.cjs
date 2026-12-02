@@ -577,3 +577,26 @@ esac
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('PR-Agent: every /review shares one group; the automatic /improve has its own job', () => {
+  const wf = YAML.parse(fs.readFileSync(path.resolve(__dirname, '../.github/workflows/pr-agent-reusable.yml'), 'utf8'));
+  const { review, improve } = wf.jobs;
+  assert.equal(review.concurrency.group, 'pr-agent-${{ needs.validate.outputs.pr_number }}-${{ needs.validate.outputs.tool }}');
+  assert.equal(improve.concurrency.group, 'pr-agent-${{ needs.validate.outputs.pr_number }}-improve');
+  const reviewStep = review.steps.find((s) => String(s.uses || '').startsWith('docker://'));
+  assert.equal(reviewStep.env.GITHUB_ACTION_CONFIG__AUTO_IMPROVE, 'false');
+  const improveStep = improve.steps[0];
+  assert.equal(improveStep.uses, reviewStep.uses, 'both jobs use the same pinned image');
+  assert.equal(improveStep.env.GITHUB_ACTION_CONFIG__AUTO_REVIEW, 'false');
+  assert.equal(improveStep.env.GITHUB_ACTION_CONFIG__HANDLE_PUSH_TRIGGER, 'false');
+  assert.deepEqual(improve.env, review.env);
+  assert.match(improve.if, /github\.event\.action != 'synchronize'/);
+});
+
+test('Claude Review: the host-wide AppArmor setting is relaxed only on GitHub-hosted runners', () => {
+  const wf = YAML.parse(fs.readFileSync(workflowFile, 'utf8'));
+  const step = wf.jobs.review.steps.find((s) => s.id === 'sandbox');
+  assert.equal(step.env.RUNNER_KIND, '${{ runner.environment }}');
+  const guard = step.run.indexOf('"$RUNNER_KIND" != github-hosted');
+  assert.ok(guard > 0 && guard < step.run.indexOf('sudo sysctl -w'), 'self-hosted check comes before the sysctl change');
+});
