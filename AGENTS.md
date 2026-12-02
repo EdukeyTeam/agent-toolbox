@@ -15,7 +15,7 @@ The [README](README.md) is for people discovering and installing the toolbox. Ke
 
 ## Changes and checks
 
-- Work on a branch and open a pull request. Do not push skill changes directly to `main`. Get human and AI review before merging a skill change.
+- Work on a branch and open a pull request. Do not push skill changes directly to `main`. Get human and AI review before merging a skill change. Review rules for human and AI reviewers are in [REVIEW.md](REVIEW.md).
 - Every new skill is checked by the repository-wide structure test. Add focused automated tests for its scripts and other testable behavior, including regression cases for bugs. For a skill with no executable behavior, describe a realistic manual trial in the pull request.
 - Put Node tests in `tests/` with a `.test.cjs` or `.test.js` suffix. Run `npm ci` and `npm test` locally. The [Node test workflow](.github/workflows/test-skills.yml) discovers these tests automatically. Separate validation workflows use built-in `paths` filters on pull requests and pushes to `main`; update their input patterns when adding runtime/test dependencies. The legacy Python and native workflows run on Linux and Windows by default; their macOS jobs are opt-in because macOS minutes cost ten times the Linux rate: start the workflow manually with `include_macos`, or set the repository variable `TEST_MACOS` to `true` while macOS coverage is needed. See [CI scope](docs/ci.md).
 - If a new skill needs tests in another language or an extra setup step, update the workflow in the same pull request so CI actually runs them. Check the workflow result before merging.

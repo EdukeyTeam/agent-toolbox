@@ -1,0 +1,47 @@
+# PR-Agent review for this repository: calls the reusable workflow, which holds all review logic.
+# Reviews run through OpenRouter (secret OPENROUTER_API_KEY). Automatic /review and /improve when
+# a PR is opened, /review on every push; /describe and /ask on command. Setup: docs/ai-review.md.
+name: PR-Agent Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Existing open PR number in this repository
+        required: true
+        type: string
+      tool:
+        description: PR-Agent tool to run
+        required: true
+        type: choice
+        default: review
+        options: [review, improve, describe]
+
+permissions: {}
+
+jobs:
+  pr-agent:
+    # Cheap pre-filter; the reusable workflow validates again before any secret is used.
+    if: >-
+      github.event.sender.type != 'Bot' &&
+      (github.event_name != 'issue_comment' ||
+       (github.event.issue.pull_request && startsWith(github.event.comment.body, '/')))
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/pr-agent-reusable.yml
+    # From another repository, pin a full commit SHA of this repository:
+    # uses: EdukeyTeam/agent-toolbox/.github/workflows/pr-agent-reusable.yml@<full-sha> # v1
+    with:
+      # Switch the model without editing YAML: set the repository variable PR_AGENT_OPENROUTER_MODEL.
+      # An empty value keeps the default (openai/gpt-6.2-sol).
+      model: ${{ vars.PR_AGENT_OPENROUTER_MODEL }}
+      dispatch-pr-number: ${{ inputs.pr_number }}
+      dispatch-tool: ${{ inputs.tool || 'review' }}
+    secrets:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
