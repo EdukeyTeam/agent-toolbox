@@ -55,15 +55,16 @@ for (const [kind, data] of Object.entries(samples)) {
   });
 }
 
-test('falls back to the Edukey logo and Polish labels without a guide', () => {
+test('has no logo or organizer and uses Polish labels without a guide', () => {
   const dir = tmp();
   const out = path.join(dir, 'a.html');
-  build({ data: writeJson(dir, samples.quiz), out });
+  const r = build({ data: writeJson(dir, samples.quiz), out });
   const payload = embedded(fs.readFileSync(out, 'utf8'));
   assert.equal(payload.lang, 'pl');
-  assert.equal(payload.brand.organizer, 'Edukey');
-  assert.equal(payload.brand.logoSurface, 'dark');
-  assert.ok(payload.brand.logo.startsWith('data:image/svg+xml;base64,'));
+  assert.equal(payload.brand.logo, undefined);
+  assert.equal(payload.brand.organizer, undefined);
+  assert.equal(r.logo, null);
+  assert.doesNotMatch(fs.readFileSync(out, 'utf8'), /edukey/i);
 });
 
 test('--no-logo omits the logo', () => {
