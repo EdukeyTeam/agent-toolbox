@@ -826,13 +826,16 @@ jobs:
             sleep 5
           done
           command -v bwrap > /dev/null && command -v socat > /dev/null
-          # The setting is host-wide, so it is relaxed only on a GitHub-hosted runner, whose VM is
-          # discarded after the job (the last step still restores it). A killed job on a reused
-          # self-hosted host could not restore it, so there the host must be prepared in advance.
+          # Probe first: if bubblewrap can already create its namespaces (no restriction, or an
+          # AppArmor profile for bwrap), nothing changes. Otherwise the host-wide setting is
+          # relaxed only on a GitHub-hosted runner, whose VM is discarded after the job (the last
+          # step still restores it). A killed job on a reused self-hosted host could not restore
+          # it, so there the host must be prepared in advance.
           setting=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-          if [[ -f "$setting" && "$(cat "$setting")" != 0 ]]; then
+          if ! bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc --dev /dev true 2> /dev/null &&
+            [[ -f "$setting" && "$(cat "$setting")" != 0 ]]; then
             if [[ "$RUNNER_KIND" != github-hosted ]]; then
-              echo '::error::This self-hosted runner restricts unprivileged user namespaces, which the Bash sandbox (bubblewrap) needs. Prepare the host once: allow them for bwrap with an AppArmor profile, or set kernel.apparmor_restrict_unprivileged_userns=0 (see docs/ai-review.md). The workflow changes this host-wide setting only on GitHub-hosted runners.' >&2
+              echo '::error::Bubblewrap cannot create user namespaces on this self-hosted runner. Prepare the host once: an AppArmor profile that allows them for /usr/bin/bwrap, or kernel.apparmor_restrict_unprivileged_userns=0 (see docs/ai-review.md). The workflow changes this host-wide setting only on GitHub-hosted runners.' >&2
               exit 1
             fi
             echo "apparmor_userns_before=$(cat "$setting")" >> "$GITHUB_OUTPUT"

@@ -273,11 +273,14 @@ jobs:
 
   review:
     needs: validate
-    # The automatic /improve runs in its own job (below), so this job has nothing to do when a
-    # PR is opened with auto-review off.
+    # Skip disabled automatic runs here, before the job joins the `review` group: a push with
+    # review-on-push off must not cancel a running review only to do nothing. The automatic
+    # /improve runs in its own job (below).
     if: >-
       needs.validate.outputs.eligible == 'true' &&
-      (inputs.auto-review || github.event_name != 'pull_request' || github.event.action == 'synchronize')
+      (github.event_name != 'pull_request' ||
+       (github.event.action == 'synchronize' && inputs.review-on-push) ||
+       (github.event.action != 'synchronize' && inputs.auto-review))
     # One group per PR and tool. Every /review (on open, on push or by comment) shares the
     # `review` group, so a newer review cancels an older one and a slow review of an earlier
     # head can never overwrite the persistent review comment for a newer head. /ask, /describe

@@ -591,12 +591,16 @@ test('PR-Agent: every /review shares one group; the automatic /improve has its o
   assert.equal(improveStep.env.GITHUB_ACTION_CONFIG__HANDLE_PUSH_TRIGGER, 'false');
   assert.deepEqual(improve.env, review.env);
   assert.match(improve.if, /github\.event\.action != 'synchronize'/);
+  assert.match(review.if, /github\.event\.action == 'synchronize' && inputs\.review-on-push/,
+    'a disabled push review must not join (and cancel) the review group');
 });
 
 test('Claude Review: the host-wide AppArmor setting is relaxed only on GitHub-hosted runners', () => {
   const wf = YAML.parse(fs.readFileSync(workflowFile, 'utf8'));
   const step = wf.jobs.review.steps.find((s) => s.id === 'sandbox');
   assert.equal(step.env.RUNNER_KIND, '${{ runner.environment }}');
+  const probe = step.run.indexOf('! bwrap --unshare-user');
   const guard = step.run.indexOf('"$RUNNER_KIND" != github-hosted');
-  assert.ok(guard > 0 && guard < step.run.indexOf('sudo sysctl -w'), 'self-hosted check comes before the sysctl change');
+  assert.ok(probe > 0 && probe < guard, 'a working bubblewrap (e.g. AppArmor profile) is accepted first');
+  assert.ok(guard < step.run.indexOf('sudo sysctl -w'), 'self-hosted check comes before the sysctl change');
 });
