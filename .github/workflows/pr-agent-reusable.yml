@@ -273,18 +273,22 @@ jobs:
 
   review:
     needs: validate
-    if: needs.validate.outputs.eligible == 'true'
-    # One group per PR and tool: a new /review replaces a running review, but /ask or
-    # /describe does not cancel it. The automatic open/reopen/ready run (review + improve) has
-    # its own `auto` group, so a quick push (review only) cannot cancel its /improve.
+    # The automatic /improve runs in its own job (below), so this job has nothing to do when a
+    # PR is opened with auto-review off.
+    if: >-
+      needs.validate.outputs.eligible == 'true' &&
+      (inputs.auto-review || github.event_name != 'pull_request' || github.event.action == 'synchronize')
+    # One group per PR and tool. Every /review (on open, on push or by comment) shares the
+    # `review` group, so a newer review cancels an older one and a slow review of an earlier
+    # head can never overwrite the persistent review comment for a newer head. /ask, /describe
+    # and /improve have their own groups and are not cancelled by a push.
     concurrency:
-      group: pr-agent-${{ needs.validate.outputs.pr_number }}-${{ (github.event_name == 'pull_request' && github.event.action != 'synchronize') && 'auto' || needs.validate.outputs.tool }}
+      group: pr-agent-${{ needs.validate.outputs.pr_number }}-${{ needs.validate.outputs.tool }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    # An automatic run makes 3 rounds of model calls one after another: /review (its up to 4
-    # chunks run in parallel), then /improve (parallel chunk calls, then one self-reflection
-    # call). Each call may take ai-timeout (600 s) and is retried once on the same model after
-    # a timeout, so the worst case is 6 x 10 min = 60 min. A 23k-token PR took 9 min.
+    # A /review or /improve makes up to 2 rounds of model calls (/improve: parallel chunk calls,
+    # then one self-reflection call). Each call may take ai-timeout (600 s) and is retried once
+    # on the same model after a timeout, so the worst case is 4 x 10 min = 40 min.
     timeout-minutes: ${{ fromJSON(inputs.timeout-minutes) }}
     permissions:
       contents: read
@@ -305,7 +309,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENROUTER__KEY: ${{ secrets.OPENROUTER_API_KEY }}
           GITHUB_ACTION_CONFIG__AUTO_REVIEW: ${{ inputs.auto-review }}
-          GITHUB_ACTION_CONFIG__AUTO_IMPROVE: ${{ inputs.auto-improve }}
+          # The automatic /improve runs in the improve job.
+          GITHUB_ACTION_CONFIG__AUTO_IMPROVE: 'false'
           # /describe runs only on command.
           GITHUB_ACTION_CONFIG__AUTO_DESCRIBE: 'false'
           GITHUB_ACTION_CONFIG__PR_ACTIONS: '["opened","reopened","ready_for_review"]'
@@ -335,3 +340,37 @@ jobs:
             --entrypoint python \
             pragent/pr-agent:0.50.0@sha256:8978ae8f025883159ccc6f5bec51e6553347c77d14dbc5ca4bf3bb4a8726eb43 \
             -m pr_agent.cli --pr_url "$PR_URL" "$TOOL"
+
+  # The automatic /improve on open, reopen or ready for review. It is a separate job so its group
+  # differs from /review: a push right after opening cancels the stale review, not /improve.
+  improve:
+    needs: validate
+    if: >-
+      needs.validate.outputs.eligible == 'true' && inputs.auto-improve &&
+      github.event_name == 'pull_request' && github.event.action != 'synchronize'
+    concurrency:
+      group: pr-agent-${{ needs.validate.outputs.pr_number }}-improve
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(inputs.timeout-minutes) }}
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    env:
+      CONFIG__MODEL: ${{ needs.validate.outputs.model }}
+      CONFIG__FALLBACK_MODELS: ${{ needs.validate.outputs.fallback_models }}
+      CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: ${{ needs.validate.outputs.model_aliases }}
+      CONFIG__NO_TEMPERATURE_MODELS: ${{ needs.validate.outputs.model_aliases }}
+    steps:
+      # Same pinned image as the review job; no checkout or execution of PR code.
+      - name: Automatic /improve
+        uses: docker://pragent/pr-agent:0.50.0-github_action@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENROUTER__KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GITHUB_ACTION_CONFIG__AUTO_REVIEW: 'false'
+          GITHUB_ACTION_CONFIG__AUTO_IMPROVE: 'true'
+          GITHUB_ACTION_CONFIG__AUTO_DESCRIBE: 'false'
+          GITHUB_ACTION_CONFIG__PR_ACTIONS: '["opened","reopened","ready_for_review"]'
+          GITHUB_ACTION_CONFIG__HANDLE_PUSH_TRIGGER: 'false'
