@@ -33,6 +33,21 @@ class CLIAndArtifacts(unittest.TestCase):
             self.assertIn(f'{stored["summary"]["input_tokens"]:,}', md)
             self.assertNotRegex(html, r'<(?:script|link|img)[^>]+(?:src|href)=["\']https?://')
 
+    def test_context_grid_inputs_survive_import_and_share_mode(self):
+        from usage_store import normalize_import
+        context = {"id": "ctx", "agent": "claude", "session_id": "s1", "observed_at": "2026-10-14T11:00:00Z",
+                   "used_tokens": 50000, "window_tokens": 200000, "autocompact_buffer_tokens": 33000,
+                   "categories": [{"name": name, "characters": 400, "estimated_tokens": 100, "lower_tokens": 67,
+                                   "upper_tokens": 200, "quality": "estimated"}
+                                  for name in ("system_prompt", "harness_reminders", "subagent_reports")]}
+        data = normalize_import({"schema_version": 1, "contexts": [context]})
+        report = build_report(data, load_rates(), session_id="s1", share=True)
+        shared = report["contexts"][0]
+        self.assertEqual(shared["autocompact_buffer_tokens"], 33000)
+        self.assertEqual({c["name"] for c in shared["categories"]},
+                         {"system_prompt", "harness_reminders", "subagent_reports"}, "public names stay readable")
+        self.assertIn('"autocompact_buffer_tokens":33000', render_html(report))
+
     def test_html_script_breakout_and_markdown_table_injection_are_inert(self):
         report = build_report(demo_data(), load_rates())
         label = '</script><img src=x onerror="window.CANARY=1">\u2028'

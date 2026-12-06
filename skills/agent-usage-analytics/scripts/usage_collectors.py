@@ -92,6 +92,10 @@ def coalesce(rows: list[JSON]) -> list[JSON]:
     return list(unique.values())
 
 
+# Tools whose results carry another agent's report into this context.
+SUBAGENT_TOOLS = {"agent", "task", "wait", "wait_agent"}
+
+
 class Inventory:
     """Only lengths/categories survive each row; replacement histories replace all."""
     def __init__(self) -> None:
@@ -99,6 +103,8 @@ class Inventory:
         self.known = True
         self.base_hash: str | None = None
         self.base_text: str | None = None
+        # Survives compaction: only labels a repeated system prompt, never counts it.
+        self.system_text: str | None = None
         self.developer_hashes: set[str] = set()
 
     def reset(self, known: bool = True) -> None:
@@ -132,13 +138,17 @@ class Inventory:
             hashed = digest(text)
             if role == "base":
                 self.base_hash = hashed
-                self.base_text = text
+                self.base_text = self.system_text = text
                 if hashed in self.developer_hashes:
                     continue
             elif role == "developer":
                 self.developer_hashes.add(hashed)
                 if hashed == self.base_hash:
                     self.entries.pop("base", None)
+                if self.system_text and self.system_text in text:
+                    # Codex can resend its base instructions inside a developer message.
+                    totals["system_prompt"] += len(self.system_text)
+                    text = text.replace(self.system_text, "", 1)
             for name, n in classify_text(text, "system" if role == "base" else role).items():
                 totals[name] += n
         self.entries[key] = dict(totals)
@@ -229,9 +239,13 @@ class Observations:
                               pick(parsed, "skill", "name"), None, at, kind="skill")
         elif kind in ("function_call_output", "custom_tool_call_output", "tool_result"):
             output = pick(item, "output", "content")
-            self.inv.add(key, output, category="tool_results")
+            call = self.calls.get(str(pick(item, "call_id", "tool_use_id")), {})
+            self.inv.add(key, output, category="subagent_reports" if str(call.get("name", "")).lower()
+                         in SUBAGENT_TOOLS else "tool_results")
             if observe_tools:
                 self.result(pick(item, "call_id", "tool_use_id"), output)
+        elif kind == "agent_message":
+            self.inv.add(key, pick(item, "content", "text", "summary"), category="subagent_reports")
         else:
             self.inv.add(key, pick(item, "content", "text", "summary"), str(item.get("role", "user")))
 

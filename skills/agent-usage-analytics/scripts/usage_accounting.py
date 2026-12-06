@@ -565,7 +565,8 @@ def pseudonymize(report: dict[str, Any]) -> dict[str, Any]:
     salt = secrets.token_hex(24)
     public_categories = {"instructions", "skill_catalog", "loaded_skills", "tool_schemas", "user_messages",
                          "assistant_messages", "tool_results", "tool_arguments", "environment",
-                         "compaction_summary", "plugin_instructions"}
+                         "compaction_summary", "plugin_instructions", "system_prompt",
+                         "harness_reminders", "subagent_reports", "reasoning"}
     def visit(value, parent=""):
         if isinstance(value, dict):
             for key, item in value.items():

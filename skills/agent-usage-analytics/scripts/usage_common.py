@@ -118,15 +118,22 @@ def classify_text(text: str, role: str = "user") -> dict[str, int]:
     """Partition recorded text using visible injected tags, without retaining it."""
     mapping = {"skills_instructions": "skill_catalog", "plugins_instructions": "plugin_instructions",
                "user_instructions": "instructions", "INSTRUCTIONS": "instructions",
-               "environment_context": "environment", "tools": "tool_schemas"}
+               "environment_context": "environment", "tools": "tool_schemas",
+               "system-reminder": "harness_reminders", "task-notification": "subagent_reports"}
     counts: dict[str, int] = {}
     consumed = 0
     pattern = r"<(" + "|".join(mapping) + r")(?:\s[^>]*)?>[\s\S]*?</\1>"
     for match in re.finditer(pattern, text):
         key = mapping[match.group(1)]
+        if key == "harness_reminders":
+            # Harness reminders also carry memory files and the skill listing.
+            if re.search(r"Contents of [^\n]*?(?:CLAUDE|AGENTS)\.md", match.group()):
+                key = "instructions"
+            elif "skills are available" in match.group():
+                key = "skill_catalog"
         counts[key] = counts.get(key, 0) + len(match.group())
         consumed += len(match.group())
-    key = "instructions" if role in ("system", "developer") else (
+    key = "system_prompt" if role == "system" else "instructions" if role == "developer" else (
         "assistant_messages" if role == "assistant" else "user_messages")
     counts[key] = counts.get(key, 0) + len(text) - consumed
     return counts

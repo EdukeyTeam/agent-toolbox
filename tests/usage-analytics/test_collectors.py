@@ -563,6 +563,46 @@ class CollectorTests(unittest.TestCase):
                                                    "content": "prefix instructions suffix"}}, native()])
         ctx = collect("codex", path)["contexts"][0]
         self.assertEqual(sum(c["characters"] for c in ctx["categories"]), len("prefix instructions suffix"))
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(chars["system_prompt"], len("instructions"), "embedded base text is the system prompt")
+        self.assertEqual(chars["instructions"], len("prefix  suffix"))
+
+    def test_context_message_subtypes_for_the_grid(self):
+        reminder = "<system-reminder>be careful</system-reminder>"
+        memory = "<system-reminder>Contents of /repo/AGENTS.md: rules</system-reminder>"
+        skills = "<system-reminder>The following skills are available for use</system-reminder>"
+        report = "<task-notification>done</task-notification>"
+        rows = [
+            {"type": "user", "sessionId": "c1", "timestamp": T0, "uuid": "u1",
+             "message": {"role": "user", "content": "hi " + reminder + memory + skills + report}},
+            {"type": "api-request-blob", "sessionId": "c1", "timestamp": T0, "uuid": "s1",
+             "message": {"role": "system", "content": [{"type": "text", "text": "SYSTEM"}]}},
+            {"type": "assistant", "sessionId": "c1", "timestamp": T0, "uuid": "a1",
+             "message": {"role": "assistant", "content": [
+                 {"type": "tool_use", "id": "call-agent", "name": "Agent", "input": {"prompt": "x"}},
+                 {"type": "tool_use", "id": "call-read", "name": "Read", "input": {"file": "y"}}]}},
+            {"type": "user", "sessionId": "c1", "timestamp": T0, "uuid": "u2",
+             "message": {"role": "user", "content": [
+                 {"type": "tool_result", "tool_use_id": "call-agent", "content": "REPORT"},
+                 {"type": "tool_result", "tool_use_id": "call-read", "content": "FILE"}]}},
+            claude(at=T1)]
+        ctx = collect("claude", self.write("subtypes.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(chars["harness_reminders"], len(reminder))
+        self.assertEqual(chars["instructions"], len(memory))
+        self.assertEqual(chars["skill_catalog"], len(skills))
+        self.assertEqual(chars["subagent_reports"], len(report) + len("REPORT"))
+        self.assertEqual(chars["tool_results"], len("FILE"))
+        self.assertEqual(chars["system_prompt"], len("SYSTEM"))
+        self.assertEqual(chars["user_messages"], len("hi "))
+
+    def test_codex_inter_agent_messages_are_subagent_reports(self):
+        path = self.write("agents.jsonl", [meta(), turn(),
+            {"type": "response_item", "payload": {"type": "agent_message", "author": "worker",
+                "content": [{"type": "text", "text": "FINDINGS"}, {"type": "x", "encrypted_content": "zzzz"}]}},
+            native()])
+        chars = {c["name"]: c["characters"] for c in collect("codex", path)["contexts"][0]["categories"]}
+        self.assertEqual(chars, {"subagent_reports": len("FINDINGS")})
 
     def test_claude_missing_counters_stay_unknown(self):
         row = claude()
