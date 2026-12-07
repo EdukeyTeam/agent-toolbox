@@ -23,7 +23,7 @@ use tags::{ExtractError, Extractor, Kind, Tag};
 const TOOL: &str = "legacy-codebase-workflows legacy-repo-map";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// `VERSION` of the Python `repo_map.py` whose behavior this build mirrors.
-const BASELINE_CONTRACT: &str = "repo_map.py 1.2.0";
+const BASELINE_CONTRACT: &str = "repo_map.py 1.3.0";
 const ESTIMATOR: &str = "ceil(Unicode characters / 4); a size estimate, not a model tokenizer";
 const FINGERPRINT_SCOPE: &str =
     "selected readable files and skip reasons, from current bytes; ignored files and secret contents are excluded";

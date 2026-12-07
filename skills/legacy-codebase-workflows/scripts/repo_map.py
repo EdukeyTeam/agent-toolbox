@@ -21,7 +21,7 @@ VENDOR = Path(__file__).resolve().parents[1] / "vendor"
 sys.path.insert(0, str(VENDOR))
 from aider_rank import rank_tags  # noqa: E402
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 QUERY_DIR = VENDOR / "queries"
 QUERY_PATHS = {
     "java": "tree-sitter-language-pack/java-tags.scm",
