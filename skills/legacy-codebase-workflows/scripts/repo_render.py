@@ -158,15 +158,18 @@ def _span(node, data, line_starts, name_line, name=None):
         end = body.start_byte
         # A C# expression body starts with `=>`; keep either opener only on the header's line.
         opener = next((token for token in (b"{", b"=>") if data.startswith(token, end)), b"")
-        if opener and not _opener_on_own_line(data, node.start_byte, end):
+        if opener and not _opener_on_own_line(data, node, body):
             end += len(opener)
     return _range_span(start, end, data, line_starts, name_line, name)
 
 
-def _opener_on_own_line(data, start, opener):
+def _opener_on_own_line(data, node, body):
     """An opener that starts its own line (Allman `{`, wrapped `=>`) adds a map line but no information."""
-    line_start = data.rfind(b"\n", 0, opener) + 1
-    return line_start > start and all(byte in b" \t" for byte in data[line_start:opener])
+    # AST rows and byte columns avoid rescanning long (minified) lines once per definition.
+    if body.start_point.row == node.start_point.row:
+        return False
+    opener = body.start_byte
+    return all(data[index] in b" \t" for index in range(opener - body.start_point.column, opener))
 
 
 PREFIX_SKIPPED_TYPES = frozenset({"comment", "decorator"})

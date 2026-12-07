@@ -709,9 +709,15 @@ fn body(node: Node<'_>) -> Option<Node<'_>> {
     None
 }
 /// An opener that starts its own line (Allman `{`, wrapped `=>`) adds a map line but no information.
-fn opener_on_own_line(source: &str, start: usize, opener: usize) -> bool {
-    let line_start = source[..opener].rfind('\n').map_or(0, |index| index + 1);
-    line_start > start && source.as_bytes()[line_start..opener].iter().all(|byte| matches!(byte, b' ' | b'\t'))
+fn opener_on_own_line(source: &str, node: Node<'_>, body: Node<'_>) -> bool {
+    // AST rows and byte columns avoid rescanning long (minified) lines once per definition.
+    if body.start_position().row == node.start_position().row {
+        return false;
+    }
+    let opener = body.start_byte();
+    source.as_bytes()[opener - body.start_position().column..opener]
+        .iter()
+        .all(|byte| matches!(byte, b' ' | b'\t'))
 }
 fn header_end(node: Node<'_>, source: &str) -> usize {
     let Some(body) = body(node) else {
@@ -721,7 +727,7 @@ fn header_end(node: Node<'_>, source: &str) -> usize {
     // A C# expression body starts with `=>`; keep either opener only on the header's line.
     let opener = ["{", "=>"].into_iter().find(|token| rest.starts_with(token));
     if let Some(opener) = opener {
-        if opener_on_own_line(source, node.start_byte(), body.start_byte()) {
+        if opener_on_own_line(source, node, body) {
             body.start_byte()
         } else {
             body.start_byte() + opener.len()

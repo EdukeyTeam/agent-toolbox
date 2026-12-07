@@ -268,7 +268,7 @@ class RustParityTests(FixtureCase):
         for label, flags in (("allman-compact", ["--format", "compact"]), ("allman-grouped", ["--format", "grouped"])):
             with self.subTest(case=label):
                 meta, text = self.assert_same(label, [*flags, "--all-definitions", "--budget", "32768"])
-                self.assertNotRegex(text, r"(?m)^L\d+: *\{\s*$")
+                self.assertNotRegex(text, r"(?m)^L\d+:[ \t]*(?:\{|=>)[ \t]*$")
                 self.assertIn("export class AuthService {", text)
 
     def test_compact_default_and_selection_caps_match_reference(self):

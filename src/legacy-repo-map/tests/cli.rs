@@ -1351,7 +1351,7 @@ fn compact_drops_allman_brace_lines_and_keeps_decorated_export() {
     assert!(map.contains("L2: public class Handler : IHandler\nL5: public async Task Handle("), "{map}");
     assert!(map.contains("L6: string value)\nL10: public void Same() {"), "{map}");
     assert!(map.contains("L13: public int Inline() =>\nL14: public int Wrapped()\n"), "{map}");
-    assert!(!map.lines().any(|line| line.split_once(": ").is_some_and(|(_, text)| text.trim() == "{")), "{map}");
+    assert!(!map.lines().any(|line| line.split_once(": ").is_some_and(|(_, text)| matches!(text.trim(), "{" | "=>"))), "{map}");
     assert!(map.contains("L4: export class AuthService {"), "{map}");
     assert!(!map.contains('…'), "{map}");
 }

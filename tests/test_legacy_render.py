@@ -515,7 +515,7 @@ class CompactTests(unittest.TestCase):
         self.assertIn("L2: public class Handler : IHandler\nL5: public async Task Handle(", text)
         self.assertIn("L6: string value)\nL10: public void Same() {", text)
         self.assertIn("L13: public int Inline() =>\nL14: public int Wrapped()\n", text)
-        self.assertNotRegex(text, r"(?m)^L\d+: *\{\s*$")
+        self.assertNotRegex(text, r"(?m)^L\d+:[ \t]*(?:\{|=>)[ \t]*$")
         self.assertIn("L4: export class AuthService {", text)
         self.assertNotIn("…", text)
         self.assertEqual(meta["coverage"]["definitions_omitted"], 0)
