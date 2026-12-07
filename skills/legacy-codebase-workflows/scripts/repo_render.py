@@ -158,18 +158,26 @@ def _span(node, data, line_starts, name_line, name=None):
         end = body.start_byte
         # A C# expression body starts with `=>`; keep either opener only on the header's line.
         opener = next((token for token in (b"{", b"=>") if data.startswith(token, end)), b"")
-        if opener and not _opener_on_own_line(data, node, body):
-            end += len(opener)
+        if opener:
+            line_start = _own_line_start(data, node, body)
+            end = line_start if line_start is not None else end + len(opener)
     return _range_span(start, end, data, line_starts, name_line, name)
 
 
-def _opener_on_own_line(data, node, body):
-    """An opener that starts its own line (Allman `{`, wrapped `=>`) adds a map line but no information."""
+def _own_line_start(data, node, body):
+    """Line start of an opener that begins its own line (Allman `{`, wrapped `=>`), else None.
+
+    Such a line adds a map row but no information, so the header ends before it.
+    """
     # AST rows and byte columns avoid rescanning long (minified) lines once per definition.
     if body.start_point.row == node.start_point.row:
-        return False
+        return None
     opener = body.start_byte
-    return all(data[index] in b" \t" for index in range(opener - body.start_point.column, opener))
+    line_start = index = opener - body.start_point.column
+    while index < opener and data[index] in b" \t":
+        index += 1
+    # str.isspace() matches the native char::is_whitespace() plus U+001C..U+001F.
+    return line_start if index == opener or data[index:opener].decode("utf-8").isspace() else None
 
 
 PREFIX_SKIPPED_TYPES = frozenset({"comment", "decorator"})

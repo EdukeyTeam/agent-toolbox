@@ -708,16 +708,20 @@ fn body(node: Node<'_>) -> Option<Node<'_>> {
     }
     None
 }
-/// An opener that starts its own line (Allman `{`, wrapped `=>`) adds a map line but no information.
-fn opener_on_own_line(source: &str, node: Node<'_>, body: Node<'_>) -> bool {
+/// Line start of an opener that begins its own line (Allman `{`, wrapped `=>`), else None.
+/// Such a line adds a map row but no information, so the header ends before it.
+fn own_line_start(source: &str, node: Node<'_>, body: Node<'_>) -> Option<usize> {
     // AST rows and byte columns avoid rescanning long (minified) lines once per definition.
     if body.start_position().row == node.start_position().row {
-        return false;
+        return None;
     }
     let opener = body.start_byte();
-    source.as_bytes()[opener - body.start_position().column..opener]
-        .iter()
-        .all(|byte| matches!(byte, b' ' | b'\t'))
+    let line_start = opener - body.start_position().column;
+    // Same set as Python's str.isspace(), which also counts U+001C..U+001F.
+    source[line_start..opener]
+        .chars()
+        .all(|c| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
+        .then_some(line_start)
 }
 fn header_end(node: Node<'_>, source: &str) -> usize {
     let Some(body) = body(node) else {
@@ -727,11 +731,7 @@ fn header_end(node: Node<'_>, source: &str) -> usize {
     // A C# expression body starts with `=>`; keep either opener only on the header's line.
     let opener = ["{", "=>"].into_iter().find(|token| rest.starts_with(token));
     if let Some(opener) = opener {
-        if opener_on_own_line(source, node, body) {
-            body.start_byte()
-        } else {
-            body.start_byte() + opener.len()
-        }
+        own_line_start(source, node, body).unwrap_or(body.start_byte() + opener.len())
     } else {
         // Python block begins at its first statement; keep the preceding colon.
         let mut end = body.start_byte();
