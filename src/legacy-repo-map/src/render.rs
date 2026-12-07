@@ -523,12 +523,16 @@ impl<'a> SourceText<'a> {
             ) {
                 break;
             }
+            // Decorators lead a TypeScript export_statement; the prefix is the `export` keyword after them.
+            let skipped = |child: &Node<'_>| matches!(child.kind(), "comment" | "decorator");
             let mut cursor = node.walk();
-            let first = node.named_children(&mut cursor).find(|child| child.kind() != "comment");
+            let lead = node.children(&mut cursor).find(|child| !skipped(child)).unwrap_or(node);
+            let mut cursor = node.walk();
+            let first = node.named_children(&mut cursor).find(|child| !skipped(child));
             if let Some(first) = first {
-                if first.start_byte() > node.start_byte() {
+                if first.start_byte() > lead.start_byte() {
                     let prefix =
-                        self.range_header(node.start_byte(), first.start_byte(), node.start_position().row + 1);
+                        self.range_header(lead.start_byte(), first.start_byte(), lead.start_position().row + 1);
                     merge(&mut result, prefix, &self.source_lines);
                 }
             }
@@ -704,15 +708,24 @@ fn body(node: Node<'_>) -> Option<Node<'_>> {
     }
     None
 }
+/// An opener that starts its own line (Allman `{`, wrapped `=>`) adds a map line but no information.
+fn opener_on_own_line(source: &str, start: usize, opener: usize) -> bool {
+    let line_start = source[..opener].rfind('\n').map_or(0, |index| index + 1);
+    line_start > start && source.as_bytes()[line_start..opener].iter().all(|byte| matches!(byte, b' ' | b'\t'))
+}
 fn header_end(node: Node<'_>, source: &str) -> usize {
     let Some(body) = body(node) else {
         return node.end_byte();
     };
     let rest = &source[body.start_byte()..body.end_byte()];
-    if rest.starts_with('{') {
-        body.start_byte() + 1
-    } else if rest.starts_with("=>") {
-        body.start_byte() + 2
+    // A C# expression body starts with `=>`; keep either opener only on the header's line.
+    let opener = ["{", "=>"].into_iter().find(|token| rest.starts_with(token));
+    if let Some(opener) = opener {
+        if opener_on_own_line(source, node.start_byte(), body.start_byte()) {
+            body.start_byte()
+        } else {
+            body.start_byte() + opener.len()
+        }
     } else {
         // Python block begins at its first statement; keep the preceding colon.
         let mut end = body.start_byte();

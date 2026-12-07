@@ -155,8 +155,21 @@ def _span(node, data, line_starts, name_line, name=None):
     body = _body(node)
     end = node.end_byte
     if body is not None:
-        end = body.start_byte + 1 if data[body.start_byte:body.start_byte + 1] == b"{" else body.start_byte
+        end = body.start_byte
+        # A C# expression body starts with `=>`; keep either opener only on the header's line.
+        opener = next((token for token in (b"{", b"=>") if data.startswith(token, end)), b"")
+        if opener and not _opener_on_own_line(data, node.start_byte, end):
+            end += len(opener)
     return _range_span(start, end, data, line_starts, name_line, name)
+
+
+def _opener_on_own_line(data, start, opener):
+    """An opener that starts its own line (Allman `{`, wrapped `=>`) adds a map line but no information."""
+    line_start = data.rfind(b"\n", 0, opener) + 1
+    return line_start > start and all(byte in b" \t" for byte in data[line_start:opener])
+
+
+PREFIX_SKIPPED_TYPES = frozenset({"comment", "decorator"})
 
 
 def _prefixes(owner, data, line_starts):
@@ -165,9 +178,11 @@ def _prefixes(owner, data, line_starts):
     child = owner
     parent = owner.parent
     while parent is not None and parent.type in {"lexical_declaration", "variable_declaration", "export_statement", "type_declaration", "var_declaration", "const_declaration"}:
-        first = next((node for node in parent.named_children if node.type != "comment"), child)
-        if first.start_byte > parent.start_byte:
-            result.append(_range_span(parent.start_byte, first.start_byte, data, line_starts, parent.start_point.row + 1))
+        # Decorators lead a TypeScript export_statement; the prefix is the `export` keyword after them.
+        lead = next((node for node in parent.children if node.type not in PREFIX_SKIPPED_TYPES), parent)
+        first = next((node for node in parent.named_children if node.type not in PREFIX_SKIPPED_TYPES), child)
+        if first.start_byte > lead.start_byte:
+            result.append(_range_span(lead.start_byte, first.start_byte, data, line_starts, lead.start_point.row + 1))
         child, parent = parent, parent.parent
     return result
 
