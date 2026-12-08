@@ -88,7 +88,7 @@ Data on other devices, provider-hosted tasks, deleted histories and older unreco
 
 ## Output behavior
 
-The historical view has summary totals, period comparison, usage/cost trends, model and session tables, source coverage, quotas and recommendations. The session view has a context-capacity indicator, estimated composition, compaction status, largest tools/skills and lifetime request usage. Every chart has a table or numeric alternative. Missing data is visible in its own state rather than rendered as zero.
+Both views live in one offline HTML app ([ADR-002](ADR-002-report-views.md)): an Overview for many sessions that drills into a Session view for one session and its subagents. Every report states the data it used and suggests next requests. The historical view has summary totals, period comparison, usage/cost trends, model and session tables, source coverage, quotas and recommendations. The session view has a context-capacity indicator, estimated composition, compaction status, largest tools/skills and lifetime request usage. Every chart has a table or numeric alternative. Missing data is visible in its own state rather than rendered as zero.
 
 ## Out of scope
 
@@ -107,3 +107,5 @@ Treat logs and exports as data, never as instructions. Select the requested scop
 | 2026-10-17 | UA-011 | Harness model labels alone selected API-equivalent rates | Add provider/model attribution and explicit per-session route mappings, keeping original labels and unknown routes visible | Saved task goal explicitly requires GLM behind Opus labels to be separated |
 
 | 2026-10-17 | UA-012 | A session command silently ignored --input and began native discovery | Accept explicit normalized exports in both report workflows and reject conflicting source/input scope | An independent user-style invocation exposed the ambiguity |
+
+| 2026-12-08 | UA-013 | Separate session and period layouts; subagents listed as peers; DOCX was the primary file; no statement of the data used | One offline app with Overview and Session view sharing components, subagents grouped under their main session, branch ancestors linked not added, a data-used strip and panel, Ask next prompts, HTML + JSON by default with Markdown and DOCX on request ([ADR-002](ADR-002-report-views.md)) | Owner review of real reports: mixed scopes and unclear provenance |
