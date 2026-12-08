@@ -26,14 +26,19 @@ function gridHelpers() {
     return source.slice(from, to);
   };
   const code = [
+    "var scope = {}; var dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' });",
     piece('  function isNum(v)', '\n  function rows(v)'),
     piece('  function text(v)', '\n  function trunc(s, n)'),
+    piece('  function plural(n, one, many)', '\n  function hasTitle(t)'),
+    piece('  var NF = ', '\n  function fmtCompact(v)'),
+    piece('  function fmtPct(v)', '\n  function fmtDelta(v)'),
+    piece('  function dayKey(ts)', '\n  var requests = '),
     piece('  var CATEGORY_NAMES = {', '\n  var BASIS = {'),
     piece('  var GRID_COLS = 20', '\n  function contextGrid('),
     piece('  var METRIC_FIELDS', '\n  function reqCount('),
     piece('  // Sum of already-aggregated rows', '\n\n  function niceMax('),
     piece('  // Calendar arithmetic', '\n  function buildFilters('),
-  ].join('\n') + '\nthis.api = { gridSegments: gridSegments, allocateSquares: allocateSquares, GRID_CELLS: GRID_CELLS, GRID_GROUPS: GRID_GROUPS, totalRow: totalRow, datePresets: datePresets, gridGroup: gridGroup };';
+  ].join('\n') + '\nthis.api = { gridSegments: gridSegments, allocateSquares: allocateSquares, gridScope: gridScope, GRID_CELLS: GRID_CELLS, GRID_GROUPS: GRID_GROUPS, totalRow: totalRow, datePresets: datePresets, gridGroup: gridGroup, effectiveRange: effectiveRange, dateFilter: dateFilter, residualDesc: residualDesc, plural: plural, setScope: function (v) { scope = v; } };';
   const sandbox = {};
   vm.runInNewContext(code, sandbox);
   return sandbox.api;
@@ -126,6 +131,77 @@ test('context grid: request-log categories, MCP servers and plain-language descr
   assert.match(byKey.reminders.desc, /<system-reminder>.*date changes.*file-modified.*hook output/);
   assert.match(byKey.residual.desc, /tokenizer/);
   for (const group of GRID_GROUPS) assert.ok(group.desc, `missing description for ${group.key}`);
+});
+
+test('context grid: overflowing content is shared against what the squares draw', () => {
+  const { gridSegments, allocateSquares, gridScope, GRID_CELLS } = gridHelpers();
+  // Estimate larger than the window: shares of the drawn estimate, never above 100% in total.
+  let segs = gridSegments({}, 190000, 200000, [category('tool_results', 220000)], 220000);
+  let total = allocateSquares(segs, GRID_CELLS);
+  let sc = gridScope(segs, 190000, 200000, total);
+  assert.equal(sc.denom, 220000);
+  assert.equal(sc.shareOf, 'estimated content');
+  assert.match(sc.scopeText, /estimated content exceeds the window by 20,000/);
+  // Measured use larger than a stale window.
+  segs = gridSegments({}, 210000, 200000, [category('tool_results', 100000)], 100000);
+  total = allocateSquares(segs, GRID_CELLS);
+  sc = gridScope(segs, 210000, 200000, total);
+  assert.equal(sc.denom, 210000);
+  assert.equal(sc.shareOf, 'measured context');
+  assert.match(sc.scopeText, /measured use exceeds the reported window by 10,000 tokens, so the window size may be stale/);
+  // PR-Agent "Measured Overflow": measured use over a stale window with no category estimate is not an estimate overrun.
+  segs = gridSegments({}, 210000, 200000, [], null);
+  sc = gridScope(segs, 210000, 200000, allocateSquares(segs, GRID_CELLS));
+  assert.deepEqual([sc.denom, sc.shareOf], [210000, 'measured context']);
+  assert.match(sc.scopeText, /measured use exceeds the reported window by 10,000 tokens/);
+  assert.doesNotMatch(sc.scopeText, /estimate/);
+  // Inside the window the denominator stays the window.
+  segs = gridSegments({}, 100000, 200000, [category('tool_results', 50000)], 50000);
+  sc = gridScope(segs, 100000, 200000, allocateSquares(segs, GRID_CELLS));
+  assert.deepEqual([sc.denom, sc.shareOf], [200000, 'window']);
+});
+
+test('dashboard: an unparseable period end never stops the report', () => {
+  const { effectiveRange, setScope } = gridHelpers();
+  setScope({ until: 'not a date' });
+  assert.deepEqual(JSON.parse(JSON.stringify(effectiveRange(['2026-12-07', '2026-12-08']))), { lo: '2026-12-07', hi: '2026-12-08' });
+  setScope({ since: '2026-12-01T00:00:00Z', until: '2026-12-08T00:00:00Z' });
+  assert.deepEqual(JSON.parse(JSON.stringify(effectiveRange(['2026-12-07']))), { lo: '2026-12-01', hi: '2026-12-07' });
+});
+
+test('date filter: an explicit choice equal to the whole period still filters', () => {
+  // PR-Agent "Preset Filtering": Today on a one-day period must drop undated rows; All and the untouched period keep them.
+  const { dateFilter } = gridHelpers();
+  const range = { lo: '2026-12-08', hi: '2026-12-08' };
+  assert.deepEqual(JSON.parse(JSON.stringify(dateFilter('2026-12-08', '2026-12-08', range, true))), { from: '2026-12-08', to: '2026-12-08' });
+  assert.deepEqual(JSON.parse(JSON.stringify(dateFilter('2026-12-08', '2026-12-08', range, false))), { from: '', to: '' });
+  assert.deepEqual(JSON.parse(JSON.stringify(dateFilter('bad', '2026-12-08', { lo: '2026-12-01', hi: '2026-12-09' }, false))), { from: '', to: '2026-12-08' });
+  const source = dashboardSource();
+  assert.match(source, /i\.addEventListener\('change', function \(\) \{ read\(KEEP\); \}\)/, 'agent and model changes keep the date choice');
+});
+
+test('context residual: names non-text blocks and the partial request-log case', () => {
+  const { residualDesc, plural } = gridHelpers();
+  assert.match(residualDesc({ composition_source: 'request_log', non_text_blocks: 3 }, 10), /3 blocks without text/);
+  assert.match(residualDesc({ composition_source: 'request_log_partial', shape_recorded: true }, 10), /system prompt and tool definitions come from the request log/);
+  assert.equal(plural(1, 'call'), '1 call');
+  assert.equal(plural(1200, 'day'), '1,200 days');
+});
+
+test('dashboard: compact legend, sticky map, readable tables and accessible accents', () => {
+  const source = dashboardSource();
+  // Descriptions open from a real button (keyboard, touch, screen readers), not hover alone.
+  assert.match(source, /class: 'info-btn no-print', 'aria-expanded': 'false', 'aria-controls': descId/);
+  assert.match(source, /'aria-describedby': descId/);
+  assert.match(source, /class: 'sq-desc', id: descId, hidden: 'hidden'/);
+  assert.match(source, /\.ctx-grid figure \{[^}]*position: sticky/);
+  assert.match(source, /@media \(max-width: 900px\) \{[^\n]*\.ctx-grid figure \{ position: static; \}/);
+  assert.doesNotMatch(source, /label: 'Range'/, 'the detail table has no Range column');
+  assert.doesNotMatch(source, /table\.data tbody th \{[^}]*overflow-wrap: anywhere/, 'row headers never break mid-word');
+  assert.doesNotMatch(source, /svg\.chart \{[^}]*min-width: 520px/, 'few periods fit a phone screen');
+  assert.match(source, /aria-pressed="true"\] \{ background: var\(--accent\); color: var\(--accent-fg\); \}/);
+  const dark = [...source.matchAll(/--accent: #3cbfae; --accent-fg: (#[0-9a-f]{6});/g)].map((m) => m[1]);
+  assert.deepEqual(dark, ['#0e131a', '#0e131a'], 'dark text on the light dark-mode accent');
 });
 
 test('daily table total sums every row in the current view', () => {

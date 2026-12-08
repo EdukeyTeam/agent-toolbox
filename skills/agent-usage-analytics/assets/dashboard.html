@@ -10,7 +10,7 @@
 <style>
 :root {
   --bg: #f5f6f8; --surface: #ffffff; --surface-2: #eef1f4; --border: #dce1e7; --text: #18212d;
-  --muted: #566173; --faint: #8b94a3; --accent: #0f766e;
+  --muted: #566173; --faint: #8b94a3; --accent: #0f766e; --accent-fg: #ffffff;
   --c1: #0f766e; --c2: #5fb3a9; --c3: #6d4fc2; --c4: #a993e0; --c5: #d4604b; --c6: #eea493; --c7: #7c8796; --c8: #b9dcd6;
   --track: #e6eaef; --hatch: #8b94a3;
   --g-system: #7a8494; --g-tools: #2f6fd6; --g-skills: #e8c100; --g-memory: #f07a1a; --g-user: #1e8a2e; --g-assistant: #9b2fc9; --g-toolio: #14b8a6; --g-subagent: #f7a6cb; --g-reminders: #c8283c; --g-other: #6b4423; --g-mcp: #4338ca; --g-compact: #7cb518; --g-buffer: #8c3420;
@@ -22,7 +22,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0e131a; --surface: #151c25; --surface-2: #1c2530; --border: #2a3441; --text: #e5e9ef;
-    --muted: #a2acba; --faint: #76808f; --accent: #3cbfae;
+    --muted: #a2acba; --faint: #76808f; --accent: #3cbfae; --accent-fg: #0e131a;
     --c1: #33b5a5; --c2: #1f7c72; --c3: #a28be6; --c4: #6650b0; --c5: #f08a73; --c6: #a5513f; --c7: #8b95a5; --c8: #24524c;
     --track: #232d39; --hatch: #76808f;
     --g-system: #a7afbb; --g-tools: #4f8ff0; --g-skills: #efd84e; --g-memory: #f5953a; --g-user: #2f9e44; --g-assistant: #c46be6; --g-toolio: #5fe3d3; --g-subagent: #ffc2dc; --g-reminders: #e0405e; --g-other: #8a6440; --g-mcp: #9a9cf5; --g-compact: #b5e05a; --g-buffer: #f6b5a5;
@@ -33,7 +33,7 @@
 }
 :root[data-theme="dark"] {
   --bg: #0e131a; --surface: #151c25; --surface-2: #1c2530; --border: #2a3441; --text: #e5e9ef;
-  --muted: #a2acba; --faint: #76808f; --accent: #3cbfae;
+  --muted: #a2acba; --faint: #76808f; --accent: #3cbfae; --accent-fg: #0e131a;
   --c1: #33b5a5; --c2: #1f7c72; --c3: #a28be6; --c4: #6650b0; --c5: #f08a73; --c6: #a5513f; --c7: #8b95a5; --c8: #24524c;
   --track: #232d39; --hatch: #76808f;
   --g-system: #a7afbb; --g-tools: #4f8ff0; --g-skills: #efd84e; --g-memory: #f5953a; --g-user: #2f9e44; --g-assistant: #c46be6; --g-toolio: #5fe3d3; --g-subagent: #ffc2dc; --g-reminders: #e0405e; --g-other: #8a6440; --g-mcp: #9a9cf5; --g-compact: #b5e05a; --g-buffer: #f6b5a5;
@@ -106,10 +106,10 @@ main:focus { outline: none; }
 .empty strong { display: block; color: var(--text); margin-bottom: 4px; }
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .segmented button { font: inherit; font-size: .82rem; border: 0; background: var(--surface); color: var(--muted); padding: 5px 12px; cursor: pointer; }
-.segmented button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.segmented button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
 .chart-title { font-size: .9rem; font-weight: 620; }
 .chart-wrap { overflow-x: auto; }
-svg.chart { display: block; width: 100%; min-width: 520px; height: auto; }
+svg.chart { display: block; width: 100%; height: auto; }
 .chart .grid { stroke: var(--border); stroke-width: 1; }
 .chart .axis { stroke: var(--faint); stroke-width: 1; }
 .chart .tick { fill: var(--muted); font-size: 11px; font-family: inherit; }
@@ -136,8 +136,8 @@ svg.chart { display: block; width: 100%; min-width: 520px; height: auto; }
 .gx-buffer { background: repeating-linear-gradient(135deg, var(--track), var(--track) 3px, var(--g-buffer) 3px, var(--g-buffer) 5px); }
 .ctx-grid { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 16px 24px; align-items: start; }
 .ctx-grid > * { min-width: 0; }
-.ctx-grid figure { margin: 0; max-width: 520px; }
-@media (max-width: 900px) { .ctx-grid { grid-template-columns: minmax(0, 1fr); } }
+.ctx-grid figure { margin: 0; max-width: 520px; position: sticky; top: var(--sticky-top, 12px); }
+@media (max-width: 900px) { .ctx-grid { grid-template-columns: minmax(0, 1fr); } .ctx-grid figure { position: static; } }
 .ctx-grid figcaption { font-size: .8rem; color: var(--muted); margin-top: 8px; }
 svg.sq-grid { display: block; width: 100%; height: auto; }
 svg.sq-grid g { transition: opacity .15s; }
@@ -145,17 +145,22 @@ svg.sq-grid.focus g:not(.on) { opacity: .2; }
 table.ctx-legend tbody tr { cursor: default; }
 table.ctx-legend tbody tr.on { background: var(--surface-2); }
 table.ctx-legend tbody th { overflow-wrap: break-word; min-width: 9.5rem; }
+table.ctx-legend th, table.ctx-legend td { padding-top: 5px; padding-bottom: 5px; }
 .lg-name { display: flex; gap: 8px; align-items: baseline; }
 .lg-name .swatch { transform: translateY(1px); }
+.lg-label { flex: 1 1 auto; min-width: 0; }
 .sq-sub { display: block; font-size: .74rem; font-weight: 400; color: var(--muted); }
-.sq-desc { display: block; font-size: .76rem; font-weight: 400; color: var(--text); opacity: .86; margin-top: 1px; }
+.sq-desc { display: block; font-size: .76rem; font-weight: 400; color: var(--text); margin-top: 3px; }
+.sq-desc[hidden] { display: none; }
+.info-btn { flex: none; font: inherit; font-size: .72rem; font-weight: 650; line-height: 1; width: 1.35rem; height: 1.35rem; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; padding: 0; }
+.info-btn:hover, .info-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
 .session-id { color: var(--muted); font-weight: 400; font-size: .85em; }
 table.data th.name-cell, table.data td.name-cell { overflow-wrap: normal; word-break: normal; min-width: 11rem; max-width: 26rem; }
-table.data th.nowrap { white-space: nowrap; }
+table.data th.nowrap, table.data td.nowrap { white-space: nowrap; }
 table.data tfoot th, table.data tfoot td { border-top: 2px solid var(--border); font-weight: 650; background: var(--surface-2); }
 .presets { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; font-size: .8rem; color: var(--muted); }
 .presets .btn { font-size: .78rem; padding: 3px 9px; }
-.presets .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.presets .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .presets .btn:disabled { opacity: .45; cursor: not-allowed; }
 .two-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .two-col > * { min-width: 0; }
@@ -187,7 +192,7 @@ table.data { border-collapse: collapse; width: 100%; font-size: .84rem; }
 table.data caption { text-align: left; font-weight: 620; font-size: .85rem; padding: 10px 12px 6px; color: var(--text); }
 table.data th, table.data td { padding: 7px 12px; border-top: 1px solid var(--border); text-align: left; vertical-align: top; }
 table.data thead th { background: var(--surface-2); color: var(--muted); font-weight: 600; font-size: .78rem; white-space: nowrap; }
-table.data tbody th { font-weight: 560; overflow-wrap: anywhere; max-width: 22rem; }
+table.data tbody th { font-weight: 560; overflow-wrap: break-word; word-break: normal; min-width: 7.5rem; max-width: 22rem; }
 table.data .num { text-align: right; white-space: nowrap; }
 .method { margin: 0; padding-left: 1.1rem; font-size: .88rem; }
 .method li + li { margin-top: 4px; }
@@ -211,7 +216,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
 @media print {
   :root, :root[data-theme="dark"], :root:not([data-theme="light"]) {
     --bg: #ffffff; --surface: #ffffff; --surface-2: #f1f3f5; --border: #cfd5dc; --text: #111111; --muted: #444c58; --faint: #6b7380;
-    --accent: #0f766e; --c1: #0f766e; --c2: #5fb3a9; --c3: #6d4fc2; --c4: #a993e0; --c5: #d4604b; --c6: #eea493; --c7: #7c8796; --c8: #b9dcd6;
+    --accent: #0f766e; --accent-fg: #ffffff; --c1: #0f766e; --c2: #5fb3a9; --c3: #6d4fc2; --c4: #a993e0; --c5: #d4604b; --c6: #eea493; --c7: #7c8796; --c8: #b9dcd6;
     --track: #e6eaef; --hatch: #8b94a3;
     --g-system: #7a8494; --g-tools: #2f6fd6; --g-skills: #e8c100; --g-memory: #f07a1a; --g-user: #1e8a2e; --g-assistant: #9b2fc9; --g-toolio: #14b8a6; --g-subagent: #f7a6cb; --g-reminders: #c8283c; --g-other: #6b4423; --g-mcp: #4338ca; --g-compact: #7cb518; --g-buffer: #8c3420;
     --info-bg: #f3f8f7; --info-border: #b8dbd6; --warn-bg: #fdf1ec; --warn-border: #efb9aa; --warn-text: #8c3420;
@@ -305,10 +310,11 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   function trunc(s, n) { return s.length > n ? s.slice(0, n - 3) + '...' : s; }
   // Session titles are user or model text: always inert text, with the short ID as secondary data.
   function shortId(v) {
-    var s = text(v), i = s.lastIndexOf(':');
+    var s = text(v), i = s.indexOf(':');
     var head = i >= 0 ? s.slice(0, i + 1) : '', id = i >= 0 ? s.slice(i + 1) : s;
     return head + (id.length > 12 ? id.slice(0, 8) : id);
   }
+  function plural(n, one, many) { return fmtInt(n) + ' ' + (n === 1 ? one : (many || one + 's')); }
   function hasTitle(t) { return typeof t === 'string' && t.trim() !== ''; }
   function sessionText(title, id, n) { return hasTitle(title) ? trunc(text(title), n || 60) + ' (' + shortId(id) + ')' : trunc(text(id), n || 60); }
   // Long identifiers wrap only after __, -, _, ., / or : and keep the full name as a tooltip.
@@ -376,7 +382,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     mcp_instructions: 'MCP server instructions', deferred_tool_list: 'Deferred tool list',
     assistant_messages: 'Assistant messages', tool_arguments: 'Tool calls', tool_calls: 'Tool calls',
     tool_results: 'Tool results', subagent_reports: 'Subagent reports', harness_reminders: 'Harness reminders',
-    reasoning: 'Reasoning summaries', compaction_summary: 'Compaction summary'
+    reasoning: 'Thinking and reasoning', compaction_summary: 'Compaction summary'
   };
   function prettyCategory(name) {
     var s = text(name);
@@ -647,7 +653,11 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
         node.appendChild(sv('text', { x: (x + bw / 2).toFixed(2), y: H - mb + 18, class: 'tick', 'text-anchor': 'middle', text: shortLabel(text(r.label)) }));
       }
     });
-    return el('div', { class: 'chart-wrap' }, node);
+    // Few periods scale to the screen; many keep a readable bar width and scroll, starting at the latest period.
+    if (list.length > 8) node.style.minWidth = Math.min(1600, 120 + list.length * 24) + 'px';
+    var wrap = el('div', { class: 'chart-wrap' }, node);
+    setTimeout(function () { wrap.scrollLeft = wrap.scrollWidth; }, 0);
+    return wrap;
   }
   function barList(items, title, valueFmt, cls) {
     var peak = items.reduce(function (a, it) { return isNum(it.value) ? Math.max(a, it.value) : a; }, 0);
@@ -676,7 +686,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     { key: 'memory', name: 'Memory and instructions (AGENTS.md, CLAUDE.md)', members: ['instructions', 'environment'],
       desc: 'Files you maintain (CLAUDE.md, AGENTS.md and their imports), the output style and environment details.' },
     { key: 'user', name: 'User prompts', members: ['user_messages'], desc: 'What you typed, plus files you attached.' },
-    { key: 'assistant', name: 'Assistant replies', members: ['assistant_messages', 'reasoning'], desc: 'The model\'s visible replies.' },
+    { key: 'assistant', name: 'Assistant replies', members: ['assistant_messages', 'reasoning'],
+      desc: 'The model\'s visible replies and its thinking text. The API can drop thinking from older turns, so thinking may overstate what the model still sees.' },
     { key: 'toolio', name: 'Tool calls and results', members: ['tool_arguments', 'tool_calls', 'tool_results'],
       desc: 'Arguments sent to tools and the output returned: file reads, command output, searches.' },
     { key: 'subagent', name: 'Subagent reports', members: ['subagent_reports'], desc: 'Final reports returned by subagents and task notifications.' },
@@ -688,8 +699,14 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   var BASIS_BY_QUALITY = { reported: 'Reported', reconstructed: 'From request log', estimated: 'Estimated' };
   function residualDesc(c, plotted) {
     if (!(plotted > 0)) return 'No category estimate for this observation.';
+    var nontext = isNum(c.non_text_blocks) && c.non_text_blocks > 0
+      ? plural(c.non_text_blocks, 'block') + ' without text (images, documents, encrypted thinking or search results)'
+      : 'content without text';
     if (c.composition_source === 'request_log') {
-      return 'The request text is reconstructed exactly, so this is mostly the gap between the character-based token estimate and the model tokenizer, plus content without text: thinking signatures, images, message framing.';
+      return 'The request text is reconstructed exactly, so this is mostly the gap between the character-based token estimate and the model tokenizer, plus ' + nontext + ' and message framing.';
+    }
+    if (c.composition_source === 'request_log_partial' && c.shape_recorded) {
+      return 'The system prompt and tool definitions come from the request log; the rest is messages that did not resolve, ' + nontext + ', message framing and estimation error.';
     }
     return 'Content not visible in the transcript: hidden system prompt, tool and MCP schemas, non-text payloads, plus estimation error.';
   }
@@ -763,6 +780,29 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     }
     return segs;
   }
+  // What the squares and the legend shares are measured against, and the caption that says so.
+  function gridScope(segs, used, win, total) {
+    var hasWindow = used !== null && win !== null;
+    var estimateOverrun = !hasWindow && used !== null && total > used;
+    var drawnContent = segs.reduce(function (a, s) { return s.key === 'free' || s.key === 'buffer' ? a : a + s.drawn; }, 0);
+    var windowOverflow = hasWindow && drawnContent > win;
+    // When the content does not fit the window, squares and shares both use the drawn content.
+    var denom = windowOverflow ? total : (hasWindow ? win : (used !== null && !estimateOverrun ? used : total));
+    var shareOf = windowOverflow ? (total > used ? 'estimated content' : 'measured context')
+      : (hasWindow ? 'window' : (used !== null && !estimateOverrun ? 'measured context' : 'estimated content'));
+    var scopeText = hasWindow
+      ? 'Measured ' + fmtInt(used) + ' of ' + fmtInt(win) + ' tokens (' + fmtPct(100 * used / win) + ').' +
+        (windowOverflow ? (used > win
+          ? ' The measured use exceeds the reported window by ' + fmtInt(used - win) + ' tokens, so the window size may be stale; the grid maps the ' + (total > used ? 'estimate' : 'measured content') + ', not the window.'
+          : ' The estimated content exceeds the window by ' + fmtInt(drawnContent - win) + ' tokens, so the grid maps the estimate, not the window.') : '')
+      : (estimateOverrun
+        ? 'Context window size unknown: the grid shows ' + fmtInt(total) + ' estimated tokens, more than the measured ' +
+          fmtInt(used) + '; free space is unknown.'
+        : (used !== null
+          ? 'Context window size unknown: the grid shows only the measured ' + fmtInt(used) + ' tokens; free space is unknown.'
+          : 'Measured context unknown: the grid shows only the estimated visible content; free space is unknown.'));
+    return { denom: denom, shareOf: shareOf, scopeText: scopeText };
+  }
   function contextGrid(c, used, win, cats, visible) {
     var hasWindow = used !== null && win !== null;
     var segs = gridSegments(c, used, win, cats, visible);
@@ -770,21 +810,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     if (!total) return null;
     var perSquare = total / GRID_CELLS;
     var perLabel = '1 square ' + (Math.abs(perSquare - Math.round(perSquare)) < 1e-9 ? '= ' : '≈ ') + fmtInt(perSquare) + ' tokens';
-    var estimateOverrun = !hasWindow && used !== null && total > used;
-    var drawnContent = segs.reduce(function (a, s) { return s.key === 'free' || s.key === 'buffer' ? a : a + s.drawn; }, 0);
-    var windowOverflow = hasWindow && drawnContent > win;
-    var denom = hasWindow ? win : (used !== null && !estimateOverrun ? used : total);
-    var shareOf = hasWindow ? 'window' : (used !== null && !estimateOverrun ? 'measured context' : 'estimated content');
-    var scopeText = hasWindow
-      ? 'Measured ' + fmtInt(used) + ' of ' + fmtInt(win) + ' tokens (' + fmtPct(100 * used / win) + ').' +
-        (windowOverflow ? ' The estimated content exceeds the window by ' + fmtInt(drawnContent - win) +
-          ' tokens, so the grid maps the estimate, not the window.' : '')
-      : (estimateOverrun
-        ? 'Context window size unknown: the grid shows ' + fmtInt(total) + ' estimated tokens, more than the measured ' +
-          fmtInt(used) + '; free space is unknown.'
-        : (used !== null
-          ? 'Context window size unknown: the grid shows only the measured ' + fmtInt(used) + ' tokens; free space is unknown.'
-          : 'Measured context unknown: the grid shows only the estimated visible content; free space is unknown.'));
+    var sc = gridScope(segs, used, win, total), denom = sc.denom, shareOf = sc.shareOf, scopeText = sc.scopeText;
     var ranked = segs.filter(function (s) { return s.key !== 'free'; }).sort(function (a, b) { return b.tokens - a.tokens; }).slice(0, 3);
     var summary = 'Context window grid, ' + GRID_COLS + ' by ' + GRID_ROWS + ' squares, ' + perLabel + '. ' + scopeText +
       ' Largest: ' + ranked.map(function (s) { return s.name + ' ' + fmtInt(s.tokens) + ' tokens'; }).join('; ') + '.' +
@@ -820,19 +846,32 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       Array.prototype.forEach.call(tbody.children, function (tr) { tr.classList.toggle('on', on && tr.getAttribute('data-key') === key); });
     }
     segs.forEach(function (s) {
-      var detail = [s.basis].concat(s.sub ? [s.sub] : [], s.squares ? [] : ['less than one square']).join(' \u00b7 ');
-      var label = el('span', null, s.name, s.desc ? el('span', { class: 'sq-desc', text: s.desc }) : null, el('span', { class: 'sq-sub', text: detail }));
+      // Compact row: swatch, name, parts. The description and basis open from the info button (keyboard, touch and
+      // screen readers alike); a pointer also gets them as the row tooltip.
+      var parts = (s.sub ? [s.sub] : []).concat(s.squares ? [] : ['less than one square']).join(' \u00b7 ');
+      var about = [s.desc, 'Basis: ' + s.basis + '.'].filter(Boolean).join(' ');
+      var descId = 'legend-desc-' + (uid += 1);
+      var desc = el('span', { class: 'sq-desc', id: descId, hidden: 'hidden', text: about });
+      var info = el('button', { type: 'button', class: 'info-btn no-print', 'aria-expanded': 'false', 'aria-controls': descId,
+        'aria-label': 'About ' + s.name, 'aria-describedby': descId, text: 'i' });
+      info.addEventListener('click', function () {
+        var open = info.getAttribute('aria-expanded') !== 'true';
+        info.setAttribute('aria-expanded', String(open));
+        if (open) desc.removeAttribute('hidden'); else desc.setAttribute('hidden', 'hidden');
+      });
+      var label = el('span', { class: 'lg-label' }, s.name, parts ? el('span', { class: 'sq-sub', text: parts }) : null, desc);
       var swatch = el('span', { class: 'swatch ' + s.cls, 'aria-hidden': 'true' });
-      var tr = el('tr', { 'data-key': s.key, tabindex: '0' },
-        el('th', { scope: 'row' }, el('div', { class: 'lg-name' }, swatch, label)),
+      var tr = el('tr', { 'data-key': s.key, title: about },
+        el('th', { scope: 'row' }, el('div', { class: 'lg-name' }, swatch, label, info)),
         el('td', { class: 'num', text: fmtInt(s.tokens) }),
         el('td', { class: 'num', text: denom > 0 ? fmtPct(100 * s.tokens / denom) : 'Unknown' }));
-      ['mouseenter', 'focus'].forEach(function (ev) { tr.addEventListener(ev, function () { highlight(s.key, true); }); });
-      ['mouseleave', 'blur'].forEach(function (ev) { tr.addEventListener(ev, function () { highlight(s.key, false); }); });
+      [['mouseenter', true], ['mouseleave', false], ['focusin', true], ['focusout', false]].forEach(function (ev) {
+        tr.addEventListener(ev[0], function () { highlight(s.key, ev[1]); });
+      });
       tbody.appendChild(tr);
     });
     var table = el('table', { class: 'data ctx-legend' }, el('caption', { text: 'Context window composition (share of ' + shareOf + ')' }),
-      el('thead', null, el('tr', null, ['Category and basis', 'Tokens', 'Share'].map(function (h, i) {
+      el('thead', null, el('tr', null, ['Category', 'Tokens', 'Share'].map(function (h, i) {
         return el('th', { scope: 'col', class: i === 1 || i === 2 ? 'num' : null, text: h });
       }))), tbody);
     return el('div', { class: 'ctx-grid' },
@@ -949,7 +988,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       body.appendChild(notice('warn', 'Counter anomaly', 'Some periods report cache tokens larger than input. The chart omits the negative ordinary-input part; the table shows the recorded values.'));
     }
     body.appendChild(dataTable((trendMode === 'monthly' ? 'Monthly' : 'Daily') + ' usage', metricColumns([{ label: period, cls: 'nowrap', value: function (r) { return text(r.label); } }]), list.slice().reverse(), 31,
-      totalRow(list, 'Total (' + fmtInt(list.length) + (trendMode === 'monthly' ? ' months' : ' days') + ')')));
+      totalRow(list, 'Total (' + plural(list.length, trendMode === 'monthly' ? 'month' : 'day') + ')')));
   }
 
   function renderModels(sec, v) {
@@ -973,8 +1012,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
         var t = hasTitle(r.title) ? r.title : titles[text(r.label)];
         return hasTitle(t) ? [text(t), ' ', el('span', { class: 'session-id', title: text(r.label), text: shortId(r.label) })] : breakable(r.label);
       } },
-      { label: 'Agent', value: function (r) { return text(r.agent); } },
-      { label: 'Model', value: function (r) { return text(r.model); } }
+      { label: 'Agent', cls: 'nowrap', value: function (r) { return text(r.agent); } },
+      { label: 'Model', cls: 'nowrap', value: function (r) { return text(r.model); } }
     ]), v.sessions, 20));
   }
 
@@ -991,16 +1030,26 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     var block = el('div');
     if (!sorted.length) { block.appendChild(empty('No ' + kind + ' observed in this selection.')); return block; }
     block.appendChild(barList(sorted.slice(0, 10).map(function (r) {
-      return { label: text(r.name), value: r.estimated_tokens, note: fmtInt(r.calls) + ' calls - ' + text(r.agent) };
+      return { label: text(r.name), value: r.estimated_tokens, note: plural(r.calls, 'call') + ' - ' + text(r.agent) +
+        (kind === 'skills' && isNum(r.loaded_chars) ? ' - loaded text ' + fmtInt(r.loaded_chars) + ' characters' : '') };
     }), title + ' by estimated visible tokens', fmtCompact, kind === 'tools' ? 'c3' : 'c2'));
-    block.appendChild(dataTable(title + ' (visible content proxies)', [
+    var columns = [
       { label: 'Name', cls: 'name-cell', value: function (r) { return breakable(r.name); } },
       { label: 'Agent', value: function (r) { return text(r.agent); } },
-      { label: 'Calls', num: true, value: function (r) { return fmtInt(r.calls); } },
+      { label: 'Calls', num: true, value: function (r) { return fmtInt(r.calls); } }
+    ].concat(kind === 'skills' ? [
+      { label: 'Loaded skill text chars', num: true, value: function (r) { return fmtInt(r.loaded_chars); } },
+      { label: 'Tool result chars', num: true, value: function (r) { return fmtInt(r.result_chars); } },
+      { label: 'Est. tokens', num: true, value: function (r) { return fmtInt(r.estimated_tokens); } }
+    ] : [
       { label: 'Argument chars', num: true, value: function (r) { return fmtInt(r.argument_chars); } },
       { label: 'Result chars', num: true, value: function (r) { return fmtInt(r.result_chars); } },
       { label: 'Est. visible tokens', num: true, value: function (r) { return fmtInt(r.estimated_tokens); } }
-    ], sorted, 15));
+    ]);
+    block.appendChild(dataTable(title + ' (visible content proxies)', columns, sorted, 15));
+    if (kind === 'skills') {
+      block.appendChild(note('Loaded skill text is the skill\'s text in the latest context, from the Claude Code request log. Unknown means it was not measured: the estimate then covers only the skill tool\'s own output, often a short acknowledgement, not the skill\'s size.'));
+    }
     return block;
   }
   function renderContributors(sec, v, kind) {
@@ -1054,14 +1103,18 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     holder.appendChild(el('div', { class: 'cards' },
       card('Measured context', fmtInt(used), basisLabel(c.basis), { accent: 'teal' }),
       card('Context window', fmtInt(win), occupancy),
-      card('Free space', used !== null && win !== null ? fmtInt(win - used) : 'Unknown', 'Window minus measured context'),
+      card('Free space', used !== null && win !== null ? fmtInt(Math.max(0, win - used)) : 'Unknown',
+        used !== null && win !== null && used > win ? 'Measured use exceeds the window by ' + fmtInt(used - win) + '; the window size may be stale' : 'Window minus measured context'),
       card('Compactions', fmtInt(compactions), 'Retention: ' + text(c.retention_status), { accent: 'purple' })));
     if (hasTitle(c.title)) holder.appendChild(el('h3', { class: 'session-title', text: text(c.title) }));
     holder.appendChild(el('p', { class: 'meta', text: 'Session ' + text(c.session_id) + ' - ' + text(c.agent) + ', ' + text(c.model) +
       ' - observed ' + fmtTime(c.observed_at) + ' - quality ' + text(c.quality) }));
     if (c.composition_source === 'request_log' || c.composition_source === 'request_log_partial') {
+      var gaps = [];
+      if (isNum(c.request_log_unresolved_messages) && c.request_log_unresolved_messages > 0) gaps.push(plural(c.request_log_unresolved_messages, 'message') + ' did not resolve, so conversation categories use visible rows where those are larger');
+      if (c.shape_recorded === false) gaps.push('the request shape was not recorded, so the system prompt and tool definitions are missing and fall into the unattributed residual');
       holder.appendChild(note('Composition from the Claude Code request log of this request: the exact system prompt, tool definitions and injected messages' +
-        (c.composition_source === 'request_log_partial' ? '; ' + fmtInt(c.request_log_unresolved_messages) + ' messages did not resolve, so conversation categories use visible rows' : '') +
+        (gaps.length ? '; ' + gaps.join('; ') : '') +
         '. Tokens are estimated from characters.' + (isNum(c.deferred_tools) && c.deferred_tools > 0
           ? ' ' + fmtInt(c.deferred_tools) + ' deferred tools (' + fmtInt(c.deferred_tool_characters) + ' characters of schemas) are not in context until loaded.' : '')));
     }
@@ -1080,10 +1133,10 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       holder.appendChild(notice('info', 'No visible category estimate', 'The retained visible history could not be reconstructed for this observation. Hidden prompts, tool schemas and other overhead are not invented.'));
       return;
     }
-    var lower = sumKnown(cats, function (x) { return x.lower_tokens; });
-    var upper = sumKnown(cats, function (x) { return x.upper_tokens; });
-    holder.appendChild(note('Visible content estimate: ' + fmtInt(visible) + ' tokens (range ' + fmtInt(lower) + ' to ' + fmtInt(upper) +
-      '). Categories marked estimated come from recorded visible text; the grid never rescales them to fit the measurement.'));
+    var anyEstimated = cats.some(function (x) { return x.quality !== 'reconstructed' && x.quality !== 'reported'; });
+    holder.appendChild(note('Visible content estimate: ' + fmtInt(visible) + ' tokens' +
+      (anyEstimated ? '. Categories marked visible text are estimated from the recorded transcript' : '') +
+      '; the grid never rescales categories to fit the measurement. Methodology explains the estimation error.'));
     if (residual !== null && residual >= 0) {
       holder.appendChild(note('Unattributed residual: ' + fmtInt(residual) + ' tokens. ' + residualDesc(c, visible)));
     } else if (residual !== null) {
@@ -1096,7 +1149,6 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       { label: 'Text from', value: function (r) { return r.quality === 'reconstructed' ? 'Request log' : (r.quality === 'reported' ? 'Reported' : 'Visible text'); } },
       { label: 'Characters', num: true, value: function (r) { return fmtInt(r.characters); } },
       { label: 'Estimated tokens', num: true, value: function (r) { return fmtInt(r.estimated_tokens); } },
-      { label: 'Range', num: true, value: function (r) { return fmtInt(r.lower_tokens) + ' to ' + fmtInt(r.upper_tokens); } },
       { label: 'Share of measured', num: true, value: function (r) { return used ? fmtPct(isNum(r.estimated_tokens) ? 100 * r.estimated_tokens / used : null) : 'Unknown'; } }
     ], cats));
     if (c.estimation_method) holder.appendChild(note('Method: ' + text(c.estimation_method) + '. A diagnostic size estimate, not provider tokenization.'));
@@ -1263,6 +1315,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       'Missing values appear as Unknown, never as zero. Totals are known lower bounds when some requests lack counts.',
       'Repeated snapshots and overlapping sources are reconciled before aggregation, so the same activity counts once.',
       'Context is anchored to the latest measured request. Category sizes are character-based estimates of recorded visible content; the unattributed residual is kept separate and categories are never rescaled.',
+      'Token estimates divide characters by 3.1 for Claude 4.7+ and 5-family models and by 4 for other models, in context categories and in the tool and skill tables alike. The true count of a category can lie anywhere between characters / 6 and characters / 2: dense English prose needs fewer tokens per character, code, JSON and non-English text more. The JSON keeps these bounds per category (lower_tokens, upper_tokens); the unattributed residual shows how far the estimate is from the measured total.',
       'For Claude Code sessions with a request log, the anchored request is rebuilt from that log: the exact system prompt and tool definitions of that request, with each message counted once. Deferred tool schemas count only after they are loaded.',
       'Harness reminders are <system-reminder> blocks the harness injects (date changes, file-modified notices, hook output, task reminders). Memory and instructions are files you maintain (CLAUDE.md, AGENTS.md); skills are the catalog and the skills you load.',
       'Tool and skill figures are visible content sizes and invocation counts, not causal charges.',
@@ -1303,9 +1356,18 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   }
   // Report period as inclusive local days: since, and the day before the exclusive until; data days when unbounded.
   function effectiveRange(days) {
-    var lo = scope.since ? dayKey(scope.since) : days[0];
-    var hi = scope.until ? dayKey(new Date(Date.parse(scope.until) - 1).toISOString()) : days[days.length - 1];
+    var until = typeof scope.until === 'string' ? Date.parse(scope.until) : NaN;
+    var lo = (scope.since && dayKey(scope.since)) || days[0];
+    var hi = Number.isNaN(until) ? days[days.length - 1] : dayKey(new Date(until - 1).toISOString());
     return { lo: lo || null, hi: hi || null };
+  }
+  // An explicit date choice (a preset other than All, or an edited date) is a filter even when it equals the whole
+  // period, so undated rows leave the totals; the untouched period and All/Reset keep every row.
+  function dateFilter(f, t, range, explicit) {
+    var day = /^\d{4}-\d{2}-\d{2}$/;
+    f = day.test(f) ? f : '';
+    t = day.test(t) ? t : '';
+    return { from: f && (explicit || !range.lo || f > range.lo) ? f : '', to: t && (explicit || !range.hi || t < range.hi) ? t : '' };
   }
   // Presets clamp to the collected period and never extend it; a preset outside it is disabled.
   function datePresets(anchor, range) {
@@ -1351,15 +1413,17 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     var from = dateField('filter-from', 'From', range.lo);
     var to = dateField('filter-to', 'To, inclusive', range.hi);
     var reset = el('button', { type: 'button', class: 'btn', text: 'Reset filters' });
-    var presetButtons = [], chosen = 'All';
+    var presetButtons = [], chosen = 'All', explicit = false, KEEP = {};
+    // read(KEEP) keeps the date choice (agent or model change); read('All') clears it; anything else sets it.
     function read(preset) {
-      chosen = typeof preset === 'string' ? preset : null;
+      if (preset !== KEEP) {
+        explicit = preset !== 'All';
+        chosen = typeof preset === 'string' ? preset : null;
+      }
       state.agent = agent.input.value; state.model = model.input.value;
-      var f = /^\d{4}-\d{2}-\d{2}$/.test(from.input.value) ? from.input.value : '';
-      var t = /^\d{4}-\d{2}-\d{2}$/.test(to.input.value) ? to.input.value : '';
-      state.from = f && (!range.lo || f > range.lo) ? f : '';
-      state.to = t && (!range.hi || t < range.hi) ? t : '';
-      markPresets(f || range.lo, t || range.hi);
+      var dates = dateFilter(from.input.value, to.input.value, range, explicit);
+      state.from = dates.from; state.to = dates.to;
+      markPresets(from.input.value || range.lo, to.input.value || range.hi);
       onChange();
     }
     // Only the chosen preset is pressed, even when several clamp to the same days.
@@ -1368,7 +1432,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
         b.node.setAttribute('aria-pressed', String(b.name === chosen && Boolean(b.range) && b.range[0] === f && b.range[1] === t));
       });
     }
-    [agent.input, model.input].forEach(function (i) { i.addEventListener('change', function () { read(chosen); }); });
+    [agent.input, model.input].forEach(function (i) { i.addEventListener('change', function () { read(KEEP); }); });
     [from.input, to.input].forEach(function (i) { i.addEventListener('change', read); i.addEventListener('input', read); });
     reset.addEventListener('click', function () { agent.input.value = ''; model.input.value = ''; from.input.value = range.lo || ''; to.input.value = range.hi || ''; read('All'); });
     var anchor = dayKey(report.generated_at) || range.hi;
@@ -1444,6 +1508,13 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       toc.appendChild(el('a', { href: '#' + secs[key].id, text: secs[key].title }));
     });
 
+    // The context map sticks below the filter bar when that bar sits above it.
+    function stickyOffset() {
+      var bar = !isSession && getComputedStyle(filters.node).position === 'sticky' ? filters.node.offsetHeight : 0;
+      document.documentElement.style.setProperty('--sticky-top', (bar + 12) + 'px');
+    }
+    stickyOffset();
+    window.addEventListener('resize', stickyOffset);
     renderContext(secs.context);
     renderInsights(secs.insights);
     renderQuotas(secs.quotas);

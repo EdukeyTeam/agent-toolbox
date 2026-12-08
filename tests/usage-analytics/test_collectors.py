@@ -701,14 +701,33 @@ class CollectorTests(unittest.TestCase):
 
     def test_claude_unresolved_request_message_falls_back_to_visible_rows(self):
         rows = self.request_log_rows()
-        rows[6]["tail"].append("0" * 64)
+        # The "again" message does not resolve (for example a hash from another Claude Code version).
+        again = api_hash("user", [{"type": "text", "text": "again"}])
+        rows[6]["tail"] = ["0" * 64 if h == again else h for h in rows[6]["tail"]]
+        rows[8] = blob("user", [{"type": "text", "text": "unrelated"}])
         ctx = collect("claude", self.write("partial.jsonl", rows))["contexts"][0]
         by_name = {c["name"]: c for c in ctx["categories"]}
         self.assertEqual(ctx["composition_source"], "request_log_partial")
         self.assertEqual(ctx["request_log_unresolved_messages"], 1)
         self.assertEqual(by_name["system_prompt"]["quality"], "reconstructed")
-        self.assertEqual(by_name["user_messages"]["quality"], "estimated")
+        self.assertEqual(by_name["user_messages"]["quality"], "estimated", "visible rows exceed the resolved text")
         self.assertEqual(by_name["user_messages"]["characters"], len("hello") + len("again"), "rows, not blob copies")
+        self.assertEqual(by_name["instructions"]["quality"], "reconstructed")
+        self.assertEqual(ctx["deferred_tools"], 0, "a reference in a resolved message still loads its tool")
+        self.assertIn("mcp_tools:web", by_name)
+
+    def test_claude_partial_request_log_never_counts_one_text_twice(self):
+        # PR #40 review 1.2: the same memory file in a system blob and in a visible reminder row.
+        memory = "Contents of /repo/CLAUDE.md: rules"
+        system = [{"type": "text", "text": memory}]
+        reminder = "<system-reminder>" + memory + "</system-reminder>"
+        rows = [user_row(reminder, "u1"),
+                api_request("R1", [api_hash("system", system), "f" * 64]), blob("system", system),
+                claude(rid="q1", requestRef="R1")]
+        ctx = collect("claude", self.write("overlap.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(ctx["composition_source"], "request_log_partial")
+        self.assertEqual(chars["instructions"], len(reminder), "the larger source, never the sum")
 
     def test_claude_system_text_sections(self):
         text = ("Note: /a was read before the last conversation was summarized.\n\n"
@@ -827,6 +846,177 @@ class CollectorTests(unittest.TestCase):
         self.write("sessions/renamed.jsonl", [meta(), turn(), native()])
         self.assertEqual(len(collect("codex", self.root, session="child")["usage"]), 1)
         self.assertEqual(collect("codex", self.root, session="other")["usage"], [])
+
+
+    # ------------------------------------------------------------ PR #40 review regressions
+
+    def test_claude_thinking_server_tools_and_non_text_blocks(self):
+        # Review 1.3: thinking text is counted as reasoning; blocks without text are counted, not sized.
+        content = [{"type": "thinking", "thinking": "WEIGH OPTIONS", "signature": "s" * 50},
+                   {"type": "redacted_thinking", "data": "z" * 40},
+                   {"type": "server_tool_use", "id": "srv1", "name": "web_search", "input": {"query": "ab"}},
+                   {"type": "web_search_tool_result", "tool_use_id": "srv1",
+                    "content": [{"type": "web_search_result", "url": "u", "encrypted_content": "e" * 30}]},
+                   {"type": "text", "text": "ANSWER"}]
+        reply = claude(rid="q1", requestRef="R1")
+        reply["message"]["content"] = content
+        image = [{"type": "text", "text": "look"}, {"type": "image", "source": {"type": "base64", "data": "AAAA"}}]
+        rows = [{"type": "api-request-shape", "sessionId": "c1", "shapeHash": "S", "shape": {"system": [], "tools": []}},
+                {"type": "user", "sessionId": "c1", "timestamp": T0, "uuid": "u1", "message": {"role": "user", "content": image}},
+                api_request("R1", [api_hash("user", image)]), reply,
+                {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u2", "message": {"role": "user", "content": "next"}},
+                api_request("R2", [api_hash("assistant", content), api_hash("user", [{"type": "text", "text": "next"}])],
+                            base="R1", keep=1),
+                claude("m2", "q2", at=T3, requestRef="R2")]
+        ctx = collect("claude", self.write("thinking.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(ctx["composition_source"], "request_log")
+        self.assertEqual(chars["reasoning"], len("WEIGH OPTIONS"))
+        self.assertEqual(chars["tool_arguments"], len('{"query":"ab"}'))
+        self.assertEqual(chars["assistant_messages"], len("ANSWER"))
+        self.assertEqual(chars["user_messages"], len("look") + len("next"))
+        self.assertEqual(ctx["non_text_blocks"], 3, "image, redacted thinking and an encrypted search result")
+        visible = collect("claude", self.write("thinking-visible.jsonl", [r for r in rows if r["type"] != "api-request"]))
+        self.assertEqual({c["name"]: c["characters"] for c in visible["contexts"][0]["categories"]}["reasoning"],
+                         len("WEIGH OPTIONS"), "the visible-row estimate counts thinking text too")
+
+    def test_claude_request_log_version_drift_degrades_without_crashing(self):
+        # Review 1.4: string system prompt, integer IDs, float arguments, a final chunk without requestRef.
+        args = {"timeout": 1.0, "path": "/tmp/x"}
+        first = claude(rid="q1", requestRef=1)
+        first["message"]["content"] = [{"type": "tool_use", "id": "t1", "name": "Bash", "input": args}]
+        chunk = claude(rid="q1", requestRef=1, uuid="b2")
+        chunk["message"]["content"] = [{"type": "text", "text": "done"}]
+        result = [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]
+        reply = json.loads(json.dumps(first["message"]["content"]).replace("1.0", "1")) + chunk["message"]["content"]
+        rows = [{"type": "api-request-shape", "sessionId": "c1", "shapeHash": "S", "shape": {"system": "PLAIN SYSTEM", "tools": []}},
+                user_row("go", "u1"), api_request(1, [api_hash("user", [{"type": "text", "text": "go"}])]),
+                dict(first, uuid="b1"),
+                # An auxiliary request is logged while the response is still streaming.
+                api_request(99, []),
+                chunk, {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u2",
+                        "message": {"role": "user", "content": result}},
+                api_request(2, [api_hash("assistant", reply), api_hash("user", result)], base=1, keep=1),
+                claude("m2", "q2", at=T3, requestRef=2), claude("m2", "q2", at=T3, uuid="last")]
+        ctx = collect("claude", self.write("drift.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(ctx["composition_source"], "request_log", "every message resolves")
+        self.assertEqual(chars["system_prompt"], len("PLAIN SYSTEM"))
+        self.assertEqual(chars["tool_results"], len("ok"))
+        broken = rows[:1] + [{"type": "api-request", "sessionId": "c1", "id": "x", "tail": 5}] + rows[1:]
+        data = collect("claude", self.write("broken.jsonl", broken))
+        self.assertNotIn("composition_source", data["contexts"][0], "the visible-row estimate is kept")
+        self.assertIn("request_log_unsupported", self.codes(data))
+
+    def test_claude_partial_fallback_uses_the_inventory_at_the_measured_request(self):
+        # PR-Agent "Unanchored Fallback": rows written after the anchored request never enter its estimate.
+        rows = [user_row("hello", "u1"), api_request("R1", ["f" * 64]), claude(rid="q1", requestRef="R1"),
+                user_row("written after the measured request " * 20, "u2")]
+        ctx = collect("claude", self.write("anchored.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(ctx["composition_source"], "request_log_partial")
+        self.assertEqual(chars["user_messages"], len("hello"))
+
+    def test_claude_missing_shape_is_partial_and_named(self):
+        # PR-Agent "Missing Shape": every message resolves, but the system prompt and tools were never logged.
+        from usage_accounting import build_report, load_rates
+        from usage_render import render_markdown
+        rows = [user_row("hello", "u1"), api_request("R1", [api_hash("user", [{"type": "text", "text": "hello"}])], shape="absent"),
+                claude(rid="q1", requestRef="R1")]
+        data = collect("claude", self.write("noshape.jsonl", rows))
+        ctx = data["contexts"][0]
+        self.assertEqual((ctx["composition_source"], ctx["shape_recorded"], ctx["request_log_unresolved_messages"]),
+                         ("request_log_partial", False, 0))
+        self.assertIn("the request shape was not recorded", render_markdown(build_report(data, load_rates())))
+
+    def test_claude_invalid_request_links_fall_back_to_the_transcript(self):
+        # PR-Agent "Invalid Request": a dict base, a string tail or a boolean id is not guessed at.
+        for bad in ({"base": {"id": "R0"}}, {"tail": "abc"}, {"id": True}, {"keep": "2"}):
+            row = dict(api_request("R1", [api_hash("user", [{"type": "text", "text": "hello"}])]), **bad)
+            data = collect("claude", self.write("invalid.jsonl", [user_row("hello", "u1"), row, claude(rid="q1", requestRef="R1")]))
+            self.assertNotIn("composition_source", data["contexts"][0], bad)
+            self.assertIn("request_log_unsupported", self.codes(data), bad)
+
+    def test_claude_missing_base_messages_count_as_unresolved(self):
+        rows = [user_row("hello", "u1"), api_request("R1", [api_hash("user", [{"type": "text", "text": "hello"}])]),
+                api_request("R2", [], base="R1", keep=3), claude(rid="q1", requestRef="R2")]
+        ctx = collect("claude", self.write("keep.jsonl", rows))["contexts"][0]
+        self.assertEqual((ctx["composition_source"], ctx["request_log_unresolved_messages"]), ("request_log_partial", 2))
+
+    def test_claude_compaction_summary_flag_and_retention(self):
+        # Review 1.4.6 and 1.11: the structured flag marks the summary; retention is unknown until it is recorded.
+        boundary = {"type": "system", "sessionId": "c1", "timestamp": T2, "subtype": "compact_boundary"}
+        ctx = collect("claude", self.write("bound.jsonl", [claude(), boundary]))["contexts"][0]
+        self.assertEqual(ctx["retention_status"], "unknown-after-compaction")
+        summary = {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u9", "isCompactSummary": True,
+                   "message": {"role": "user", "content": "Summary in another wording"}}
+        rows = [claude(), boundary, summary, api_request("R1", [api_hash("user", [{"type": "text", "text": "Summary in another wording"}])]),
+                claude("m2", "q2", at=T3, requestRef="R1")]
+        ctx = collect("claude", self.write("summary.jsonl", rows))["contexts"][0]
+        self.assertEqual(ctx["retention_status"], "recorded-visible-history")
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(chars["compaction_summary"], len("Summary in another wording"))
+        self.assertNotIn("user_messages", chars)
+
+    def test_claude_loaded_skill_text_is_sized_per_skill(self):
+        # Review 3.2: a skill body injected as a user row or a system blob is a loaded skill, sized by name.
+        body = "Base directory for this skill: /home/u/.claude/skills/write-prd\n\n# PRD\n\nsteps"
+        system = [{"type": "text", "text": "### Skill: deploy\n\nBase directory for this skill: /s/deploy\n\nbody"}]
+        rows = [user_row(body, "u1"), api_request("R1", [api_hash("user", [{"type": "text", "text": body}]),
+                                                         api_hash("system", system)]),
+                blob("system", system), claude(rid="q1", requestRef="R1")]
+        ctx = collect("claude", self.write("skills.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(chars["loaded_skills"], len(body) + len(system[0]["text"]))
+        self.assertNotIn("user_messages", chars)
+        sizes = {s["name"]: s["characters"] for s in ctx["loaded_skill_sizes"]}
+        self.assertEqual(sizes, {"write-prd": len(body), "deploy": len(system[0]["text"])})
+
+    def test_old_layout_sidechain_file_is_a_subagent(self):
+        # Review 1.4.8: an agent-*.jsonl beside the parent keeps the parent's sessionId in every row.
+        row = claude(mid="s", rid="s", isSidechain=True)
+        data = collect("claude", self.write("projects/p/agent-abc.jsonl", [row]))
+        self.assertEqual((data["sessions"][0]["session_id"], data["sessions"][0]["parent_session_id"]), ("agent-abc", "c1"))
+
+    def test_non_ascii_tool_arguments_are_measured_as_sent(self):
+        # Review 1.6: compact UTF-8 JSON, not ASCII escapes.
+        args = {"prompt": "Zażółć gęślą jaźń"}
+        use = claude()
+        use["message"]["content"] = [{"type": "tool_use", "id": "t1", "name": "Agent", "input": args}]
+        data = collect("claude", self.write("utf8.jsonl", [use]))
+        chars = {c["name"]: c["characters"] for c in data["contexts"][0]["categories"]}
+        expected = len(json.dumps(args, ensure_ascii=False, separators=(",", ":")))
+        self.assertEqual(chars["tool_arguments"], expected)
+        self.assertEqual(data["tools"][0]["argument_chars"], expected)
+
+    def test_titles_redact_credentials_and_keep_one_precedence_rule(self):
+        # Review 1.5 and 1.10.
+        from usage_common import clean_title, prefer_title, safe_name
+        for secret in ("sk-ant-api03-abcdefghijkl1234", "ghp_1234567890abcdef1234567890abcdef",
+                       "github_pat_11ABCDEFG0123456789_abcdefghij", "AKIAIOSFODNN7EXAMPLE",
+                       "xoxb-1234567890-abcdef", "Bearer abcdef1234567890xyz"):
+            title = clean_title(f"Debug {secret} now")
+            self.assertEqual(title, "Debug [redacted] now", secret)
+            if " " not in secret:
+                self.assertEqual(safe_name(secret), "unknown", secret)
+        self.assertIsNone(clean_title("sk-proj-abcdefghijklmnop"))
+        self.assertEqual(clean_title("Fix bearer token refresh"), "Fix bearer token refresh")
+        ai_late = {"title": "Generated", "title_source": "ai", "end": "2026-10-02T00:00:00.000Z"}
+        custom_early = {"title": "Mine", "title_source": "custom", "end": "2026-10-01T00:00:00.000Z"}
+        self.assertTrue(prefer_title(ai_late, custom_early), "a rename outranks a later generated title")
+        self.assertFalse(prefer_title(custom_early, ai_late))
+        self.write("projects/p/c1.jsonl", [{"type": "ai-title", "sessionId": "c1", "aiTitle": "Generated"}, claude()])
+        self.write("projects/p/copy/c1.jsonl", [{"type": "custom-title", "sessionId": "c1", "customTitle": "Mine"},
+                                               claude(mid="m0", rid="q0", at=T0)])
+        session = collect("claude", self.root)["sessions"][0]
+        self.assertEqual((session["title"], session["title_source"]), ("Mine", "custom"))
+
+    def test_codex_thread_name_compares_update_times(self):
+        self.write("sessions/2026/10/17/rollout-child.jsonl", [meta(), turn(), native()])
+        self.write("session_index.jsonl", [
+            {"id": "child", "thread_name": "Earlier", "updated_at": "2026-10-17T11:30:00+02:00"},
+            {"id": "child", "thread_name": "Later", "updated_at": "2026-10-17T10:00:00Z"}])
+        self.assertEqual(collect("codex", self.root)["sessions"][0]["title"], "Later", "09:30Z is before 10:00Z")
 
 
 if __name__ == "__main__":

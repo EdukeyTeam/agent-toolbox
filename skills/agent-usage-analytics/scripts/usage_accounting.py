@@ -12,13 +12,18 @@ from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from usage_common import COUNTS, LISTS, copilot_preference, dataset, digest, number, safe_name, timestamp
+from usage_common import (COUNTS, ESTIMATION_NOTE, LISTS, copilot_preference, dataset, digest, estimate_tokens,
+                          number, prefer_title, safe_name, timestamp)
 from usage_attribution import attribution_rank
 
 
-# Measurements and the values derived from them are replaced together, never mixed across copies.
+# Measurements, the values derived from them and the description of how the categories were composed are
+# replaced together, never mixed across copies.
 CONTEXT_MEASUREMENT_FIELDS = {"used_tokens", "window_tokens", "provider_percent", "computed_percent", "categories",
-                              "visible_estimated_tokens", "unattributed_tokens", "quality", "capacity_basis"}
+                              "visible_estimated_tokens", "unattributed_tokens", "quality", "capacity_basis",
+                              "composition_source", "request_log_messages", "request_log_unresolved_messages",
+                              "deferred_tools", "deferred_tool_characters", "shape_recorded", "estimation_method",
+                              "retention_status", "non_text_blocks", "loaded_skill_sizes"}
 ATTRIBUTION_FIELDS = ("model", "reported_model", "provider", "model_attribution", "speed", "inference_geo", "service_tier")
 
 
@@ -112,12 +117,12 @@ def merge(*datasets: dict[str, Any]) -> dict[str, Any]:
                 elif kind == "sources":
                     records[key] = deepcopy(record)
                 elif kind == "sessions":
+                    retitle = prefer_title(old, record)
                     starts = [v for v in (old.get("start"), record.get("start")) if v]
                     ends = [v for v in (old.get("end"), record.get("end")) if v]
                     old.update(start=min(starts) if starts else None, end=max(ends) if ends else None,
                                compactions=max(old.get("compactions") or 0, record.get("compactions") or 0))
-                    if record.get("title"):
-                        # The later collection reflects a rename.
+                    if retitle:
                         old.update(title=record["title"], title_source=record.get("title_source"))
         result[kind] = list(records.values())
     # Alternative accounting sources must reconcile across files AND ledger runs.
@@ -458,20 +463,13 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
         when = row.get("timestamp")
         return datetime.fromisoformat(when.replace("Z", "+00:00")).astimezone(tz).isoformat()[:length] if when else "undated"
     tools = [r for r in data["tools"] if in_scope(r)]
-    ranked: dict[str, list[dict[str, Any]]] = {"tools": [], "skills": []}
-    for kind in ("tool", "skill"):
-        grouped: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
-        for row in tools:
-            if row.get("kind", "tool") == kind:
-                grouped[(row.get("agent"), row.get("name", "unknown"))].append(row)
-        for (agent, name), items in grouped.items():
-            args = sum(i["argument_chars"] for i in items if i.get("argument_chars") is not None) if any(i.get("argument_chars") is not None for i in items) else None
-            results = sum(i["result_chars"] for i in items if i.get("result_chars") is not None) if any(i.get("result_chars") is not None for i in items) else None
-            ranked["skills" if kind == "skill" else "tools"].append({"agent": agent, "name": name, "calls": len(items),
-                "argument_chars": args, "result_chars": results, "estimated_tokens": round(((args or 0) + (results or 0)) / 4) if args is not None or results is not None else None,
-                "quality": "estimated visible content; not causal cost"})
-    for values in ranked.values():
-        values.sort(key=lambda r: r["estimated_tokens"] or 0, reverse=True)
+    # Tool sizes use the same character estimate as the context, with each session's own model.
+    session_models: dict[tuple, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for r in all_rows:
+        session_models[(r.get("agent"), r.get("session_id"))][r.get("model") or "unknown"] += 1
+    def tool_model(row):
+        counts = session_models.get((row.get("agent"), row.get("session_id")))
+        return max(counts, key=counts.get) if counts else None
     contexts_by_session = {}
     for context in data["contexts"]:
         if not in_scope(context, "observed_at"):
@@ -481,6 +479,40 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
         if prior is None or (context.get("observed_at") or "") >= (prior.get("observed_at") or ""):
             contexts_by_session[key] = context
     contexts = list(contexts_by_session.values())
+    # A loaded skill's text, measured in the latest context of each session in scope.
+    loaded_skills: dict[tuple, int] = defaultdict(int)
+    for context in contexts:
+        for item in context.get("loaded_skill_sizes") or []:
+            if isinstance(item, dict) and isinstance(item.get("name"), str) and number(item.get("characters")) is not None:
+                loaded_skills[(context.get("agent"), item["name"])] += item["characters"]
+    ranked: dict[str, list[dict[str, Any]]] = {"tools": [], "skills": []}
+    for kind in ("tool", "skill"):
+        grouped: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
+        for row in tools:
+            if row.get("kind", "tool") == kind:
+                grouped[(row.get("agent"), row.get("name", "unknown"))].append(row)
+        for (agent, name), items in grouped.items():
+            def total(field):
+                known = [i[field] for i in items if i.get(field) is not None]
+                return sum(known) if known else None
+            args, results = total("argument_chars"), total("result_chars")
+            sized = [i for i in items if i.get("argument_chars") is not None or i.get("result_chars") is not None]
+            tokens = sum(estimate_tokens((i.get("argument_chars") or 0) + (i.get("result_chars") or 0), tool_model(i))
+                         for i in sized) if sized else None
+            entry = {"agent": agent, "name": name, "calls": len(items), "argument_chars": args, "result_chars": results,
+                     "estimated_tokens": tokens, "quality": "estimated visible content; not causal cost"}
+            if kind == "skill":
+                # Claude Code injects a skill's text separately from the Skill tool's short acknowledgement.
+                short = str(name).rsplit(":", 1)[-1]
+                loaded = loaded_skills.get((agent, name), loaded_skills.get((agent, short)))
+                entry["loaded_chars"] = loaded
+                if loaded is not None:
+                    model = next((tool_model(i) for i in items if tool_model(i)), None)
+                    entry["estimated_tokens"] = (tokens or 0) + estimate_tokens(loaded, model)
+                    entry["quality"] = "loaded skill text in the latest context plus visible tool content; not causal cost"
+            ranked["skills" if kind == "skill" else "tools"].append(entry)
+    for values in ranked.values():
+        values.sort(key=lambda r: r["estimated_tokens"] or 0, reverse=True)
     titles = {(s.get("agent"), s.get("session_id")): s["title"] for s in data["sessions"] if s.get("title")}
     for context in contexts:
         context["title"] = titles.get((context.get("agent"), context.get("session_id")))
@@ -514,17 +546,17 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
                                              if previous["cost_lower_usd"] else None)}
     insights = []
     if summary["unverified_model_requests"]:
-        insights.append({"title": "Confirm historical model routes", "evidence": f'{summary["unverified_model_requests"]} requests use reported model labels without confirmed provider attribution.',
+        insights.append({"title": "Confirm historical model routes", "evidence": f'{plural(summary["unverified_model_requests"], "request uses", "requests use")} reported model labels without confirmed provider attribution.',
                          "action": "If GLM or another proxy served an Opus-labeled session, supply a confirmed attribution map before interpreting its API-equivalent cost."})
     if ranked["tools"]:
         top = ranked["tools"][0]
-        insights.append({"title": "Largest observed tool content", "evidence": f'{top["name"]}: {top["result_chars"] if top["result_chars"] is not None else "unknown"} result characters across {top["calls"]} calls.',
+        insights.append({"title": "Largest observed tool content", "evidence": f'{top["name"]}: {format(top["result_chars"], ",") if top["result_chars"] is not None else "unknown"} result characters across {plural(top["calls"], "call")}.',
                          "action": "Narrow repeated reads or bound result sizes. This measures visible text, not the tool's full causal token cost."})
     if summary["unpriced_requests"]:
-        insights.append({"title": "Pricing coverage is incomplete", "evidence": f'{summary["unpriced_requests"]} requests have unknown models or billing dimensions.',
+        insights.append({"title": "Pricing coverage is incomplete", "evidence": f'{plural(summary["unpriced_requests"], "request has", "requests have")} unknown models or billing dimensions.',
                          "action": "Supply a verified rate card or retain these requests as unpriced; the displayed cost covers only priced work."})
     if any(c.get("compactions", 0) for c in contexts):
-        insights.append({"title": "Compaction affects context interpretation", "evidence": f'{sum(c.get("compactions", 0) for c in contexts)} recorded compactions in selected sessions.',
+        insights.append({"title": "Compaction affects context interpretation", "evidence": f'{plural(sum(c.get("compactions", 0) for c in contexts), "recorded compaction")} in selected sessions.',
                          "action": "Use the latest measured request and retained-history estimates; lifetime usage is a separate total."})
     if any(c.get("unattributed_tokens") is not None and c["unattributed_tokens"] < 0 for c in contexts):
         insights.append({"title": "Visible estimate exceeds its measured anchor", "evidence": "At least one context estimate has a negative residual.",
@@ -550,7 +582,8 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
         group["model"] = next(iter(models)) if len(models) == 1 else "mixed models"
     report = {"schema_version": 1, "generated_at": generated, "mode": "session" if session_id else "usage",
               "scope": {"since": start, "until": end, "timezone": tz_name, "session_id": session_id, "share": share,
-                        "session_title": next((t for (_, sid), t in titles.items() if session_id and sid == session_id), None)},
+                        "session_title": next((t for (_, sid), t in sorted(titles.items(), key=lambda item: str(item[0][0]))
+                                               if session_id and sid == session_id), None)},
               "summary": summary, "requests": rows, "daily": _groups(rows, lambda r: date_key(r, 10)),
               "monthly": _groups(rows, lambda r: date_key(r, 7)), "models": _groups(rows, lambda r: r.get("model") or "unknown"),
               "sessions": session_groups,
@@ -569,10 +602,16 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
               "methodology": ["Historical totals include measured/reconstructed request counters only; no character estimates.",
                               "Accounting-gap warnings cover selected source history and can extend outside the report period.",
                               "Context categories estimate visible text. Claude Code request logs supply the exact system prompt, tool definitions and injected messages of the anchored request; elsewhere hidden schemas, prompts and multimodal content are unknown.",
+                              ESTIMATION_NOTE,
                               "Local rolling usage is distinct from provider-defined quotas and can omit other devices/cloud work.",
                               "API-equivalent cost uses per-request reference rates, excludes unrecorded tool fees and is not a subscription bill."]}
     report["methodology"].append("Harness labels can hide proxy routes. Reported/unverified models are reference comparisons; use an explicit attribution map for GLM or other routed sessions. Known provider mismatches are unpriced.")
     return pseudonymize(report) if share else report
+
+
+def plural(n: int | float, singular: str, many: str | None = None) -> str:
+    """A count with its noun: '1 call', '2 calls'."""
+    return f"{n:,} {singular if n == 1 else many or singular + 's'}"
 
 
 def pseudonymize(report: dict[str, Any]) -> dict[str, Any]:
@@ -597,6 +636,10 @@ def pseudonymize(report: dict[str, Any]) -> dict[str, Any]:
                     value[key] = "mcp_tools:" + names.setdefault(item, "item-" + digest(salt, item)[:10])
                 elif key in sensitive and isinstance(item, str):
                     value[key] = names.setdefault(item, "item-" + digest(salt, item)[:10])
+                elif key == "label" and parent == "sessions" and isinstance(item, str) and ":" in item:
+                    # "agent:session" keeps its agent and reuses the session's pseudonym, as Current context shows it.
+                    agent, _, sid = item.partition(":")
+                    value[key] = agent + ":" + names.setdefault(sid, "item-" + digest(salt, sid)[:10])
                 elif key == "label" and parent in ("sessions", "tasks", "attribution") and isinstance(item, str):
                     value[key] = names.setdefault(item, "item-" + digest(salt, item)[:10])
                 else:

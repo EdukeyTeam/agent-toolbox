@@ -11,6 +11,7 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "agent-usage-analytic
 sys.path.insert(0, str(SCRIPTS))
 from usage_common import dataset, context_observation
 from usage_accounting import build_report, load_rates, merge, price, quota_analysis
+from usage_render import render_markdown, short_id
 from usage_store import Ledger, normalize_import
 from agent_usage import native_snapshot
 
@@ -201,6 +202,77 @@ class Aggregation(unittest.TestCase):
         self.assertEqual(merge(d, {"sessions": [renamed]})["sessions"][0]["title"], "Renamed")
         stored = normalize_import({"schema_version": 1, "sessions": [dict(renamed, title="A\u2028title\x00")]})
         self.assertEqual(stored["sessions"][0]["title"], "A title")
+
+    def test_merge_moves_composition_metadata_with_its_categories(self):
+        # Review 1.1: a later copy without a request log must not inherit the request-log labels.
+        at = "2026-10-01T12:00:00.000Z"
+        logged, snapshot = dataset(), dataset()
+        logged["contexts"] = [context_observation("claude", "s1", at, {"system_prompt": 900}, 10000, None,
+                                                  qualities={"system_prompt": "reconstructed"},
+                                                  composition_source="request_log", deferred_tools=5,
+                                                  non_text_blocks=2, autocompact_buffer_tokens=33000)]
+        snapshot["contexts"] = [context_observation("claude", "s1", at, {}, 10000, 200000)]
+        ctx = merge(logged, snapshot)["contexts"][0]
+        self.assertEqual(ctx["categories"], [])
+        for field in ("composition_source", "deferred_tools", "non_text_blocks"):
+            self.assertNotIn(field, ctx)
+        self.assertEqual(ctx["autocompact_buffer_tokens"], 33000, "orthogonal metadata still survives")
+        equal = dataset()
+        equal["contexts"] = [dict(logged["contexts"][0], window_tokens=200000)]
+        kept = merge(snapshot, equal)["contexts"][0]
+        self.assertEqual((kept["composition_source"], kept["deferred_tools"], len(kept["categories"])), ("request_log", 5, 1))
+
+    def test_share_mode_session_labels_match_context_pseudonyms(self):
+        # Review 1.9.
+        d = dataset()
+        d["usage"] = [request(session_id="s1")]
+        d["contexts"] = [context_observation("claude", "s1", None, {"instructions": 100}, 100, 200000)]
+        shared = build_report(d, load_rates(), session_id="s1", share=True)
+        sid = shared["contexts"][0]["session_id"]
+        self.assertEqual(shared["sessions"][0]["label"], "claude:" + sid)
+        self.assertEqual(shared["scope"]["session_id"], sid)
+
+    def test_tools_and_skills_use_the_context_estimate_and_loaded_skill_text(self):
+        # Review 3.2: one estimate everywhere; a skill's loaded text replaces the acknowledgement-only size.
+        d = dataset()
+        d["usage"] = [request(session_id="s1", model="claude-opus-5-5")]
+        d["tools"] = [{"id": "t1", "agent": "claude", "session_id": "s1", "name": "Bash", "kind": "tool",
+                       "argument_chars": 100, "result_chars": 210},
+                      {"id": "k1", "agent": "claude", "session_id": "s1", "name": "plugin:write-prd", "kind": "skill",
+                       "argument_chars": None, "result_chars": 52},
+                      {"id": "k2", "agent": "claude", "session_id": "s1", "name": "other", "kind": "skill",
+                       "argument_chars": None, "result_chars": 40}]
+        d["contexts"] = [context_observation("claude", "s1", None, {"loaded_skills": 3100}, 5000, None,
+                                             model="claude-opus-5-5",
+                                             loaded_skill_sizes=[{"name": "write-prd", "characters": 3100}])]
+        report = build_report(d, load_rates(), session_id="s1")
+        self.assertEqual(report["tools"][0]["estimated_tokens"], 100, "310 characters / 3.1, as in the context")
+        skills = {r["name"]: r for r in report["skills"]}
+        self.assertEqual(skills["plugin:write-prd"]["loaded_chars"], 3100)
+        self.assertEqual(skills["plugin:write-prd"]["estimated_tokens"], round(52 / 3.1) + 1000)
+        self.assertIsNone(skills["other"]["loaded_chars"])
+        text = render_markdown(report)
+        self.assertIn("Loaded skill text characters", text)
+        self.assertIn("Token estimates divide characters by 3.1", text)
+
+    def test_markdown_context_table_and_edge_strings(self):
+        # Lucas: no Range column; review 1.7, 1.12: clamped free space, blank titles, first-colon IDs, plurals.
+        d = dataset()
+        d["usage"] = [request(session_id="s1")]
+        d["contexts"] = [context_observation("claude", "s1", None, {"instructions": 4000}, 210000, 200000, compactions=1)]
+        d["sessions"] = [{"id": "x", "agent": "claude", "session_id": "s1", "start": None, "end": None,
+                          "compactions": 1, "title": "   ", "title_source": "custom"}]
+        report = build_report(d, load_rates(), session_id="s1")
+        text = render_markdown(report)
+        self.assertNotIn("| Range |", text)
+        self.assertIn("| Estimated tokens |", text)
+        self.assertNotIn("range ", text.split("## Current context")[1].split("## ")[0])
+        self.assertIn("Free space: 0 tokens; the measured use exceeds the reported window by 10,000", text)
+        self.assertNotIn("-10,000", text)
+        self.assertIn("### Session s1", text, "a blank title falls back to the ID")
+        self.assertIn("1 recorded compaction in", json.dumps(report["insights"]))
+        self.assertEqual(short_id("copilot:a:b"), "copilot:a:b")
+        self.assertEqual(short_id("claude:" + "x" * 36), "claude:" + "x" * 8)
 
     def test_share_keeps_mcp_category_kind_but_hides_server_name(self):
         d = dataset()
