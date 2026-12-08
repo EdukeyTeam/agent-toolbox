@@ -131,8 +131,13 @@ class Inventory:
                     if field in part:
                         visit(part[field])
         visit(value)
-        if role == "developer" and self.base_text and self.base_text in "".join(strings):
+        joined = "".join(strings)
+        if role == "developer" and self.base_text and self.base_text in joined:
             self.entries.pop("base", None)
+        if (role == "developer" and self.system_text and self.system_text in joined
+                and not any(self.system_text in text for text in strings)):
+            # A base prompt split across parts is matched on the joined text, as deduplication does.
+            strings = [joined]
         totals: dict[str, int] = defaultdict(int)
         for text in strings:
             hashed = digest(text)
@@ -146,8 +151,10 @@ class Inventory:
                 if hashed == self.base_hash:
                     self.entries.pop("base", None)
                 if self.system_text and self.system_text in text:
-                    # Codex can resend its base instructions inside a developer message.
-                    totals["system_prompt"] += len(self.system_text)
+                    # Codex can resend its base instructions inside a developer message;
+                    # classify them as the base prompt so embedded tags keep their category.
+                    for name, n in classify_text(self.system_text, "system").items():
+                        totals[name] += n
                     text = text.replace(self.system_text, "", 1)
             for name, n in classify_text(text, "system" if role == "base" else role).items():
                 totals[name] += n

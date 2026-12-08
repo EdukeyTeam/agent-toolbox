@@ -56,7 +56,19 @@ test('context grid: squares sum to the window and keep measured free space and r
   assert.equal(byKey.buffer.squares, 33);
   assert.equal(byKey.subagent.squares, 0, 'tiny categories are not inflated');
   assert.equal(byKey.system.basis, 'Estimated');
-  assert.equal(byKey.free.basis, 'Window minus measured');
+  assert.equal(byKey.free.basis, 'Window minus measured and buffer');
+  assert.equal(byKey.free.name, 'Free before autocompact', 'differs from the raw free-space card, so it is named apart');
+});
+
+test('context grid: measured use without category estimates is drawn as occupied', () => {
+  const { gridSegments, allocateSquares, GRID_CELLS } = gridHelpers();
+  const segs = gridSegments({}, 80000, 200000, [], undefined);
+  allocateSquares(segs, GRID_CELLS);
+  const byKey = Object.fromEntries(segs.map((s) => [s.key, s]));
+  assert.equal(byKey.residual.squares, 80);
+  assert.equal(byKey.residual.basis, 'Measured');
+  assert.equal(byKey.free.squares, 120);
+  assert.equal(byKey.free.name, 'Free space');
 });
 
 test('context grid: unknown window draws only measured content and never invents free space', () => {

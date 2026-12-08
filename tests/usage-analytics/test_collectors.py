@@ -567,14 +567,49 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(chars["system_prompt"], len("instructions"), "embedded base text is the system prompt")
         self.assertEqual(chars["instructions"], len("prefix  suffix"))
 
+    def test_codex_base_instructions_survive_compaction(self):
+        replacement = [{"type": "message", "role": "developer", "content": "pre BASE post"}]
+        path = self.write("base-compact.jsonl", [meta(base_instructions={"text": "BASE"}), turn(), native(),
+            compact(replacement_history=replacement), native("r2", at=T3)])
+        chars = {c["name"]: c["characters"] for c in collect("codex", path)["contexts"][0]["categories"]}
+        self.assertEqual(chars["system_prompt"], len("BASE"), "base prompt is still recognized after compaction")
+        self.assertEqual(chars["instructions"], len("pre  post"))
+
+    def test_codex_embedded_base_keeps_its_tag_categories(self):
+        base = "BASE<tools>schema</tools>"
+        path = self.write("base-tools.jsonl", [meta(base_instructions=base), turn(),
+            {"type": "response_item", "payload": {"type": "message", "role": "developer",
+                                                   "content": "pre " + base}}, native()])
+        chars = {c["name"]: c["characters"] for c in collect("codex", path)["contexts"][0]["categories"]}
+        self.assertEqual(chars["tool_schemas"], len("<tools>schema</tools>"))
+        self.assertEqual(chars["system_prompt"], len("BASE"))
+        self.assertEqual(chars["instructions"], len("pre "))
+
+    def test_codex_base_split_across_parts_stays_system_prompt(self):
+        path = self.write("base-split.jsonl", [meta(base_instructions="Read files before editing."), turn(),
+            {"type": "response_item", "payload": {"type": "message", "role": "developer", "content": [
+                {"type": "input_text", "text": "Read files "}, {"type": "input_text", "text": "before editing."}]}},
+            native()])
+        chars = {c["name"]: c["characters"] for c in collect("codex", path)["contexts"][0]["categories"]}
+        self.assertEqual(chars, {"system_prompt": len("Read files before editing.")})
+
+    def test_assistant_reply_quoting_a_tag_stays_a_reply(self):
+        reply = "Example: <task-notification>done</task-notification>"
+        rows = [{"type": "assistant", "sessionId": "c1", "timestamp": T0, "uuid": "a1",
+                 "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}}, claude(at=T1)]
+        chars = {c["name"]: c["characters"] for c in collect("claude", self.write("quote.jsonl", rows))["contexts"][0]["categories"]}
+        self.assertNotIn("subagent_reports", chars)
+        self.assertGreaterEqual(chars["assistant_messages"], len(reply))
+
     def test_context_message_subtypes_for_the_grid(self):
         reminder = "<system-reminder>be careful</system-reminder>"
         memory = "<system-reminder>Contents of /repo/AGENTS.md: rules</system-reminder>"
+        local = "<system-reminder>Contents of /repo/CLAUDE.local.md (private): mine</system-reminder>"
         skills = "<system-reminder>The following skills are available for use</system-reminder>"
         report = "<task-notification>done</task-notification>"
         rows = [
             {"type": "user", "sessionId": "c1", "timestamp": T0, "uuid": "u1",
-             "message": {"role": "user", "content": "hi " + reminder + memory + skills + report}},
+             "message": {"role": "user", "content": "hi " + reminder + memory + local + skills + report}},
             {"type": "api-request-blob", "sessionId": "c1", "timestamp": T0, "uuid": "s1",
              "message": {"role": "system", "content": [{"type": "text", "text": "SYSTEM"}]}},
             {"type": "assistant", "sessionId": "c1", "timestamp": T0, "uuid": "a1",
@@ -589,7 +624,7 @@ class CollectorTests(unittest.TestCase):
         ctx = collect("claude", self.write("subtypes.jsonl", rows))["contexts"][0]
         chars = {c["name"]: c["characters"] for c in ctx["categories"]}
         self.assertEqual(chars["harness_reminders"], len(reminder))
-        self.assertEqual(chars["instructions"], len(memory))
+        self.assertEqual(chars["instructions"], len(memory) + len(local), "any memory file, not only AGENTS/CLAUDE.md")
         self.assertEqual(chars["skill_catalog"], len(skills))
         self.assertEqual(chars["subagent_reports"], len(report) + len("REPORT"))
         self.assertEqual(chars["tool_results"], len("FILE"))

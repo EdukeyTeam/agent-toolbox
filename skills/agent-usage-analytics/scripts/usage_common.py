@@ -123,11 +123,12 @@ def classify_text(text: str, role: str = "user") -> dict[str, int]:
     counts: dict[str, int] = {}
     consumed = 0
     pattern = r"<(" + "|".join(mapping) + r")(?:\s[^>]*)?>[\s\S]*?</\1>"
-    for match in re.finditer(pattern, text):
+    # Harnesses inject these tags into input; a reply that quotes one is still a reply.
+    for match in (() if role == "assistant" else re.finditer(pattern, text)):
         key = mapping[match.group(1)]
         if key == "harness_reminders":
             # Harness reminders also carry memory files and the skill listing.
-            if re.search(r"Contents of [^\n]*?(?:CLAUDE|AGENTS)\.md", match.group()):
+            if re.search(r"Contents of [^\n]*?\.md\b", match.group()):
                 key = "instructions"
             elif "skills are available" in match.group():
                 key = "skill_catalog"

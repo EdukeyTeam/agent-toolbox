@@ -670,10 +670,14 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       s.basis = s.measured ? 'Reported' : 'Estimated';
       if (s.key === 'other' || s.parts.length > 1) s.sub = s.parts.join(', ');
     });
-    if (used !== null && isNum(visible) && used > visible) {
-      segs.push({ key: 'residual', cls: 'residual', pattern: 'residual', tokens: used - visible, drawn: used - visible,
-        name: 'Not attributed', sub: 'Hidden system prompt, tool and MCP schemas, non-text payloads and estimation error',
-        basis: 'Measured minus estimate' });
+    // The residual comes from what is plotted, so a missing visible estimate still shows measured use as occupied.
+    var plotted = segs.reduce(function (sum, s) { return sum + s.tokens; }, 0);
+    if (used !== null && used > plotted) {
+      segs.push({ key: 'residual', cls: 'residual', pattern: 'residual', tokens: used - plotted, drawn: used - plotted,
+        name: 'Not attributed',
+        sub: plotted > 0 ? 'Hidden system prompt, tool and MCP schemas, non-text payloads and estimation error'
+          : 'No visible category estimate for this observation',
+        basis: plotted > 0 ? 'Measured minus estimate' : 'Measured' });
     }
     if (used !== null && win !== null) {
       var buffer = isNum(c.autocompact_buffer_tokens) && c.autocompact_buffer_tokens > 0 ? c.autocompact_buffer_tokens : 0;
@@ -681,8 +685,10 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
         segs.push({ key: 'buffer', cls: 'gx-buffer', pattern: 'buffer', tokens: buffer, drawn: buffer,
           name: 'Autocompact buffer', sub: 'Reserved; compaction starts before it is used', basis: 'Reported' });
       }
-      var drawnUsed = Math.max(used, isNum(visible) ? visible : 0);
-      segs.push({ key: 'free', cls: 'gx-free', name: 'Free space', basis: 'Window minus measured',
+      var drawnUsed = Math.max(used, plotted);
+      // With a buffer this is the room left before autocompaction, not the card's raw free space.
+      segs.push({ key: 'free', cls: 'gx-free', name: buffer ? 'Free before autocompact' : 'Free space',
+        basis: buffer ? 'Window minus measured and buffer' : 'Window minus measured',
         tokens: Math.max(0, win - used - buffer), drawn: Math.max(0, win - drawnUsed - buffer) });
     }
     return segs;
@@ -694,17 +700,24 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     if (!total) return null;
     var perSquare = total / GRID_CELLS;
     var perLabel = '1 square ' + (Math.abs(perSquare - Math.round(perSquare)) < 1e-9 ? '= ' : '≈ ') + fmtInt(perSquare) + ' tokens';
-    var denom = hasWindow ? win : (used !== null ? used : total);
-    var shareOf = hasWindow ? 'window' : (used !== null ? 'measured context' : 'estimated content');
+    var estimateOverrun = !hasWindow && used !== null && total > used;
+    var windowOverflow = hasWindow && total > win;
+    var denom = hasWindow ? win : (used !== null && !estimateOverrun ? used : total);
+    var shareOf = hasWindow ? 'window' : (used !== null && !estimateOverrun ? 'measured context' : 'estimated content');
     var scopeText = hasWindow
-      ? 'Measured ' + fmtInt(used) + ' of ' + fmtInt(win) + ' tokens (' + fmtPct(100 * used / win) + ').'
-      : (used !== null
-        ? 'Context window size unknown: the grid shows only the measured ' + fmtInt(used) + ' tokens; free space is unknown.'
-        : 'Measured context unknown: the grid shows only the estimated visible content; free space is unknown.');
+      ? 'Measured ' + fmtInt(used) + ' of ' + fmtInt(win) + ' tokens (' + fmtPct(100 * used / win) + ').' +
+        (windowOverflow ? ' The estimated content exceeds the window by ' + fmtInt(total - win) +
+          ' tokens, so the grid maps the estimate, not the window.' : '')
+      : (estimateOverrun
+        ? 'Context window size unknown: the grid shows ' + fmtInt(total) + ' estimated tokens, more than the measured ' +
+          fmtInt(used) + '; free space is unknown.'
+        : (used !== null
+          ? 'Context window size unknown: the grid shows only the measured ' + fmtInt(used) + ' tokens; free space is unknown.'
+          : 'Measured context unknown: the grid shows only the estimated visible content; free space is unknown.'));
     var ranked = segs.filter(function (s) { return s.key !== 'free'; }).sort(function (a, b) { return b.tokens - a.tokens; }).slice(0, 3);
     var summary = 'Context window grid, ' + GRID_COLS + ' by ' + GRID_ROWS + ' squares, ' + perLabel + '. ' + scopeText +
       ' Largest: ' + ranked.map(function (s) { return s.name + ' ' + fmtInt(s.tokens) + ' tokens'; }).join('; ') + '.' +
-      (hasWindow ? ' Free space ' + fmtInt(segs[segs.length - 1].tokens) + ' tokens.' : '') + ' The table that follows lists every category.';
+      (hasWindow ? ' ' + segs[segs.length - 1].name + ' ' + fmtInt(segs[segs.length - 1].tokens) + ' tokens.' : '') + ' The table that follows lists every category.';
 
     var size = 10, gap = 2, step = size + gap;
     var ids = { residual: 'grid-residual-' + (uid += 1), buffer: 'grid-buffer-' + (uid += 1) };
