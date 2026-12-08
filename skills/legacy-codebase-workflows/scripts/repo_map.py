@@ -21,7 +21,7 @@ VENDOR = Path(__file__).resolve().parents[1] / "vendor"
 sys.path.insert(0, str(VENDOR))
 from aider_rank import rank_tags  # noqa: E402
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 QUERY_DIR = VENDOR / "queries"
 QUERY_PATHS = {
     "java": "tree-sitter-language-pack/java-tags.scm",
@@ -313,7 +313,7 @@ def generate(root: str | Path, output_dir: str | Path, *, budget: int = 16_384, 
             "unsupported_languages": sorted({entry["path"] for entry in inventory["files"] if entry["language"] is None and entry["kind"] == "other" and Path(entry["path"]).suffix}),
             "descriptors": sorted(entry["path"] for entry in inventory["files"] if entry["kind"] == "descriptor"),
             "truncated": bool(clipping) or len(included) < len(ranked) or any(item["path"] == "*" for item in inventory["skipped"]),
-            "estimated_tokens": math.ceil(len(map_text) / 4), "estimator": "ceil(Unicode characters / 4); a size estimate, not a model tokenizer",
+            "estimated_tokens": math.ceil(len(map_text) / 4), "estimator": "ceil(Unicode characters / 4); a size estimate, not a model tokenizer; 1.4% to 12% above or below o200k_base counts in measured maps",
             "map_sha256": hashlib.sha256(map_text.encode("utf-8")).hexdigest(),
             "dependencies": _packages(),
             "rendering": rendering_metadata(map_format, clipping),

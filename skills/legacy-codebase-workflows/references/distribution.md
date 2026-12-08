@@ -4,7 +4,7 @@ The native Rust mapper is the default repository-map path. Read this for deliver
 
 ## What is available now
 
-This skill installation includes source/scripts, a pinned `tool-distribution.json` and the standard-library `scripts/setup_native.py` installer, not executables. The policy names release `legacy-tools-v0.3.2` in `EdukeyTeam/agent-toolbox`, native version 0.3.2 and reference contract `repo_map.py 1.2.0`. The installer reads the policy immediately; agents do not need release discovery or a “latest” search. Local status does not check GitHub publication: a missing package calls for the pinned prebuilt install, which requires no Rust compiler.
+This skill installation includes source/scripts, a pinned `tool-distribution.json` and the standard-library `scripts/setup_native.py` installer, not executables. The policy names release `legacy-tools-v0.4.0` in `EdukeyTeam/agent-toolbox`, native version 0.4.0 and reference contract `repo_map.py 1.3.0`. The installer reads the policy immediately; agents do not need release discovery or a “latest” search. Local status does not check GitHub publication: a missing package calls for the pinned prebuilt install, which requires no Rust compiler.
 
 The [native test workflow](https://github.com/EdukeyTeam/agent-toolbox/actions/workflows/test-native.yml) builds both programs and retains platform artifacts for 14 days. Updated artifacts also contain a per-platform `legacy-tools-release.json` with source commit, archive/file hashes and notices. See [native setup](setup.md#native-binary) for `status`, release `install`, `--from-ci` and local artifact commands. Historical 0.1.0 artifacts cannot satisfy this new contract. A CI run's source SHA must be supplied explicitly and its success is checked before download.
 
@@ -67,6 +67,18 @@ This is scoped corpus evidence, not a language certification. Python navigation 
 
 ## Token estimates
 
-Retain the named `ceil(Unicode characters / 4)` heuristic as the default budget/statistic. It is a size estimate, not a claim about a model's tokenizer. Exported reports distinguish raw map estimates from whole-report estimates including their headers.
+Retain the named `ceil(Unicode characters / 4)` heuristic as the default budget/statistic. It is a size estimate, not a claim about a model's tokenizer. Exported reports distinguish raw map estimates from whole-report estimates including their headers, and their estimator label states the measured error.
+
+**Measured accuracy.** Maps were counted locally with `tiktoken` 0.9.0 (`o200k_base` and `cl100k_base`) and compared with the heuristic:
+
+| Map | chars/4 | o200k_base | cl100k_base | chars/4 error vs o200k |
+| --- | ---: | ---: | ---: | ---: |
+| .NET + Angular app, compact, with Allman `{` rows | 8713 | 8838 | 8678 | -1.4% |
+| Same app, compact, without `{` rows | 8283 | 7758 | 7598 | +6.8% |
+| Same app, grouped | 9303 | 9140 | 8980 | +1.8% |
+| This repository (Python, Rust, JavaScript), compact | 32765 | 36943 | 36493 | -11.3% |
+| This repository, grouped | 32768 | 37233 | 36849 | -12.0% |
+
+The heuristic differed from `o200k_base` by 1.4% to 12%, in either direction, never more: it undercounts symbol-dense Python/Rust code and overcounts sparse C# headers. The two measured dictionaries agree within 2% on these maps; that does not show how other tokenizers, including Claude's, split identifiers. A regex word/punctuation count was worse (up to +30%). Counting is cheap (`o200k_base` encoded a 131,000-character map in about 33 ms), but adopting it would change selection and both implementations' contract. That error was judged acceptable for context planning, so the heuristic was kept. Claude's tokenizer is not published; its exact count needs Anthropic's online `count_tokens` API, so every offline count, including these, is a proxy. Reopen this only with new measurements, for example a calibration of these maps against `count_tokens`.
 
 GitHub's [`bpe-openai`](https://github.com/github/rust-gems/tree/main/crates/bpe-openai) provides efficient offline counts for named `cl100k_base` and `o200k_base` dictionaries; see [GitHub's introduction](https://github.blog/ai-and-ml/llms/so-many-tokens-so-little-time-introducing-a-faster-more-flexible-byte-pair-tokenizer/). It is a candidate for an optional exact-tokenizer statistic. Do not change selection budgets or claim a binary-size/startup cost without before/after builds and parity checks. A named-tokenizer count still excludes other tokenizers and request-envelope overhead. No tokenizer dependency is added; both implementations retain the same named character-based estimator.

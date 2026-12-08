@@ -262,6 +262,23 @@ class RustParityTests(FixtureCase):
         self.assertIn("L7: class Second {", text)
         self.assertNotIn("BODY_MUST_NOT_LEAK", text)
 
+    def test_allman_braces_and_decorated_exports_match_reference(self):
+        self.write("src/app/Handler.cs", "namespace Demo;\npublic class Handler : IHandler\n{\n    public int Size { get; set; }\n    public async Task Handle(\n        string value)\n    {\n        return;\n    }\n    public void Same() {\n        return;\n    }\n    public int Inline() => 1;\n    public int Wrapped()\n        => 2;\n}\n".encode("utf-8"))
+        self.write("src/app/Controls.cs", b"class Nb\n\x0b{\n    void Run()\n\x0c {\n    }\n    int Get()\n\x0b=> 1;\n}\n")
+        self.write("src/app/auth.service.ts", "@Injectable({\n  providedIn: \"root\"\n})\nexport class AuthService {\n  login(): void {\n  }\n}\n".encode("utf-8"))
+        for label, flags in (("allman-compact", ["--format", "compact"]), ("allman-grouped", ["--format", "grouped"])):
+            with self.subTest(case=label):
+                meta, text = self.assert_same(label, [*flags, "--all-definitions", "--budget", "32768"])
+                self.assertNotRegex(text, r"(?m)^L\d+:[^\S\n]*(?:\{|=>)[^\S\n]*$")
+                self.assertIn("export class AuthService {", text)
+                self.assertIn("class Nb\n", text)
+                self.assertEqual(meta["coverage"]["definitions_omitted"], 0)
+        # Unicode spaces are not parse-clean for these grammars, so map them in ranked mode.
+        self.write("src/app/Unicode.ts", "export class Wide\n\u00a0{\n  run(): void\n\u3000{\n  }\n}\n".encode("utf-8"))
+        meta, text = self.assert_same("allman-unicode", ["--format", "grouped", "--budget", "32768"])
+        self.assertIn("export class Wide\n", text)
+        self.assertNotRegex(text, r"(?m)^L\d+:[^\S\n]*(?:\{|=>)?[^\S\n]*$")
+
     def test_compact_default_and_selection_caps_match_reference(self):
         for label, args in (
             ("compact", ["--format", "compact"]),

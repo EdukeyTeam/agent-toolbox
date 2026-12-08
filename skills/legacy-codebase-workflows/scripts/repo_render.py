@@ -155,8 +155,32 @@ def _span(node, data, line_starts, name_line, name=None):
     body = _body(node)
     end = node.end_byte
     if body is not None:
-        end = body.start_byte + 1 if data[body.start_byte:body.start_byte + 1] == b"{" else body.start_byte
+        end = body.start_byte
+        # A C# expression body starts with `=>`; keep either opener only on the header's line.
+        opener = next((token for token in (b"{", b"=>") if data.startswith(token, end)), b"")
+        if opener:
+            line_start = _own_line_start(data, node, body)
+            end = line_start if line_start is not None else end + len(opener)
     return _range_span(start, end, data, line_starts, name_line, name)
+
+
+def _own_line_start(data, node, body):
+    """Line start of an opener that begins its own line (Allman `{`, wrapped `=>`), else None.
+
+    Such a line adds a map row but no information, so the header ends before it.
+    """
+    # AST rows and byte columns avoid rescanning long (minified) lines once per definition.
+    if body.start_point.row == node.start_point.row:
+        return None
+    opener = body.start_byte
+    line_start = index = opener - body.start_point.column
+    while index < opener and data[index] in b" \t":
+        index += 1
+    # str.isspace() matches the native char::is_whitespace() plus U+001C..U+001F.
+    return line_start if index == opener or data[index:opener].decode("utf-8").isspace() else None
+
+
+PREFIX_SKIPPED_TYPES = frozenset({"comment", "decorator"})
 
 
 def _prefixes(owner, data, line_starts):
@@ -165,9 +189,11 @@ def _prefixes(owner, data, line_starts):
     child = owner
     parent = owner.parent
     while parent is not None and parent.type in {"lexical_declaration", "variable_declaration", "export_statement", "type_declaration", "var_declaration", "const_declaration"}:
-        first = next((node for node in parent.named_children if node.type != "comment"), child)
-        if first.start_byte > parent.start_byte:
-            result.append(_range_span(parent.start_byte, first.start_byte, data, line_starts, parent.start_point.row + 1))
+        # Decorators lead a TypeScript export_statement; the prefix is the `export` keyword after them.
+        lead = next((node for node in parent.children if node.type not in PREFIX_SKIPPED_TYPES), parent)
+        first = next((node for node in parent.named_children if node.type not in PREFIX_SKIPPED_TYPES), child)
+        if first.start_byte > lead.start_byte:
+            result.append(_range_span(lead.start_byte, first.start_byte, data, line_starts, lead.start_point.row + 1))
         child, parent = parent, parent.parent
     return result
 

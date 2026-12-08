@@ -1334,10 +1334,26 @@ fn grouped_rust_keeps_impl_context_and_multiline_where_clause() {
         "{map}"
     );
     assert!(
-        map.contains("L7:     ) -> &'a T\nL8:     where\nL9:         T: Clone,\nL10:     {\n"),
+        map.contains("L7:     ) -> &'a T\nL8:     where\nL9:         T: Clone,\n"),
         "{map}"
     );
+    assert!(!map.contains("L10:"), "{map}");
     assert!(!map.contains("&self.0"), "{map}");
+}
+
+#[test]
+fn compact_drops_allman_brace_lines_and_keeps_decorated_export() {
+    let fixture = Fixture::new();
+    fixture.write("Handler.cs", "namespace Demo;\npublic class Handler : IHandler\n{\n    public int Size { get; set; }\n    public async Task Handle(\n        string value)\n    {\n        return;\n    }\n    public void Same() {\n        return;\n    }\n    public int Inline() => 1;\n    public int Wrapped()\n        => 2;\n}\n");
+    fixture.write("auth.service.ts", "@Injectable({\n  providedIn: \"root\"\n})\nexport class AuthService {\n  login(): void {\n  }\n}\n");
+    native_ok(&fixture, &["--all-definitions"]);
+    let map = fixture.map_text();
+    assert!(map.contains("L2: public class Handler : IHandler\nL5: public async Task Handle("), "{map}");
+    assert!(map.contains("L6: string value)\nL10: public void Same() {"), "{map}");
+    assert!(map.contains("L13: public int Inline() =>\nL14: public int Wrapped()\n"), "{map}");
+    assert!(!map.lines().any(|line| line.split_once(": ").is_some_and(|(_, text)| matches!(text.trim(), "{" | "=>"))), "{map}");
+    assert!(map.contains("L4: export class AuthService {"), "{map}");
+    assert!(!map.contains('…'), "{map}");
 }
 
 #[test]

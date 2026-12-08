@@ -508,6 +508,18 @@ class CompactTests(unittest.TestCase):
         self.assertNotIn("HIDDEN_BODY", text)
         self.assertEqual(meta["coverage"]["definitions_in_map"], 3)
 
+    def test_allman_brace_lines_are_dropped_and_decorated_exports_keep_export(self):
+        self.write("Handler.cs", "namespace Demo;\npublic class Handler : IHandler\n{\n    public int Size { get; set; }\n    public async Task Handle(\n        string value)\n    {\n        return;\n    }\n    public void Same() {\n        return;\n    }\n    public int Inline() => 1;\n    public int Wrapped()\n        => 2;\n}\n")
+        self.write("auth.service.ts", "@Injectable({\n  providedIn: \"root\"\n})\nexport class AuthService {\n  login(): void {\n  }\n}\n")
+        meta, text = self.map(all_definitions=True, map_format="compact")
+        self.assertIn("L2: public class Handler : IHandler\nL5: public async Task Handle(", text)
+        self.assertIn("L6: string value)\nL10: public void Same() {", text)
+        self.assertIn("L13: public int Inline() =>\nL14: public int Wrapped()\n", text)
+        self.assertNotRegex(text, r"(?m)^L\d+:[^\S\n]*(?:\{|=>)[^\S\n]*$")
+        self.assertIn("L4: export class AuthService {", text)
+        self.assertNotIn("…", text)
+        self.assertEqual(meta["coverage"]["definitions_omitted"], 0)
+
     def test_compact_normalizes_whitespace_only_inline_gaps_but_keeps_elision(self):
         self.write("inline.java", 'class A { void first() { secret(); }' + ' ' * 50000 + 'void second(@Named("keep  two") String s) { hidden(); } }\n')
         meta, text = self.map(budget=256)

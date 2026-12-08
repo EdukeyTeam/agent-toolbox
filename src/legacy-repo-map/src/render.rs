@@ -523,12 +523,16 @@ impl<'a> SourceText<'a> {
             ) {
                 break;
             }
+            // Decorators lead a TypeScript export_statement; the prefix is the `export` keyword after them.
+            let skipped = |child: &Node<'_>| matches!(child.kind(), "comment" | "decorator");
             let mut cursor = node.walk();
-            let first = node.named_children(&mut cursor).find(|child| child.kind() != "comment");
+            let lead = node.children(&mut cursor).find(|child| !skipped(child)).unwrap_or(node);
+            let mut cursor = node.walk();
+            let first = node.named_children(&mut cursor).find(|child| !skipped(child));
             if let Some(first) = first {
-                if first.start_byte() > node.start_byte() {
+                if first.start_byte() > lead.start_byte() {
                     let prefix =
-                        self.range_header(node.start_byte(), first.start_byte(), node.start_position().row + 1);
+                        self.range_header(lead.start_byte(), first.start_byte(), lead.start_position().row + 1);
                     merge(&mut result, prefix, &self.source_lines);
                 }
             }
@@ -704,15 +708,30 @@ fn body(node: Node<'_>) -> Option<Node<'_>> {
     }
     None
 }
+/// Line start of an opener that begins its own line (Allman `{`, wrapped `=>`), else None.
+/// Such a line adds a map row but no information, so the header ends before it.
+fn own_line_start(source: &str, node: Node<'_>, body: Node<'_>) -> Option<usize> {
+    // AST rows and byte columns avoid rescanning long (minified) lines once per definition.
+    if body.start_position().row == node.start_position().row {
+        return None;
+    }
+    let opener = body.start_byte();
+    let line_start = opener - body.start_position().column;
+    // Same set as Python's str.isspace(), which also counts U+001C..U+001F.
+    source[line_start..opener]
+        .chars()
+        .all(|c| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
+        .then_some(line_start)
+}
 fn header_end(node: Node<'_>, source: &str) -> usize {
     let Some(body) = body(node) else {
         return node.end_byte();
     };
     let rest = &source[body.start_byte()..body.end_byte()];
-    if rest.starts_with('{') {
-        body.start_byte() + 1
-    } else if rest.starts_with("=>") {
-        body.start_byte() + 2
+    // A C# expression body starts with `=>`; keep either opener only on the header's line.
+    let opener = ["{", "=>"].into_iter().find(|token| rest.starts_with(token));
+    if let Some(opener) = opener {
+        own_line_start(source, node, body).unwrap_or(body.start_byte() + opener.len())
     } else {
         // Python block begins at its first statement; keep the preceding colon.
         let mut end = body.start_byte();

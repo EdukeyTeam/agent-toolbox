@@ -43,14 +43,14 @@ class SetupTests(unittest.TestCase):
                      "version": f"legacy-repo-map {self.policy['native_version']} (experimental)"}
         (self.package / "BUILD-INFO.json").write_text(json.dumps(self.info))
         self.manifest = {"schema_version": 1, "repository": self.policy["repository"], "release_tag": self.policy["release_tag"],
-                         "native_version": self.policy["native_version"], "source_contract": "repo_map.py 1.2.0", "source_commit": "a" * 40,
+                         "native_version": self.policy["native_version"], "source_contract": self.policy["source_contract"], "source_commit": "a" * 40,
                          "source_dirty": False, "platforms": {}}
         self.refresh()
         self.real_detect = setup.detect_platform
         self.detect = patch.object(setup, "detect_platform", return_value=self.platform)
         self.detect.start()
         self.addCleanup(self.detect.stop)
-        self.probe = patch.object(setup, "_probe_binary", return_value={"version": self.policy["native_version"], "source_contract": "repo_map.py 1.2.0"})
+        self.probe = patch.object(setup, "_probe_binary", return_value={"version": self.policy["native_version"], "source_contract": self.policy["source_contract"]})
         self.mock_probe = self.probe.start()
         self.addCleanup(self.probe.stop)
 
@@ -265,7 +265,7 @@ class SetupTests(unittest.TestCase):
         receipt["source_contract"] = "repo_map.py 1.0.0"
         receipt_file.write_text(json.dumps(receipt))
         self.assertEqual(setup.status(cache_dir=self.cache)["state"], "needs-setup")
-        receipt["source_contract"] = "repo_map.py 1.2.0"
+        receipt["source_contract"] = self.policy["source_contract"]
         receipt_file.write_text(json.dumps(receipt))
         self.mock_probe.side_effect = setup.SetupError("native version mismatch")
         self.assertEqual(setup.status(cache_dir=self.cache)["state"], "needs-setup")
