@@ -13,7 +13,7 @@
   --muted: #566173; --faint: #8b94a3; --accent: #0f766e;
   --c1: #0f766e; --c2: #5fb3a9; --c3: #6d4fc2; --c4: #a993e0; --c5: #d4604b; --c6: #eea493; --c7: #7c8796; --c8: #b9dcd6;
   --track: #e6eaef; --hatch: #8b94a3;
-  --g-system: #7a8494; --g-tools: #2f6fd6; --g-skills: #e8c100; --g-memory: #f07a1a; --g-user: #1e8a2e; --g-assistant: #9b2fc9; --g-toolio: #14b8a6; --g-subagent: #f7a6cb; --g-reminders: #c8283c; --g-other: #6b4423; --g-buffer: #8c3420;
+  --g-system: #7a8494; --g-tools: #2f6fd6; --g-skills: #e8c100; --g-memory: #f07a1a; --g-user: #1e8a2e; --g-assistant: #9b2fc9; --g-toolio: #14b8a6; --g-subagent: #f7a6cb; --g-reminders: #c8283c; --g-other: #6b4423; --g-mcp: #4338ca; --g-compact: #7cb518; --g-buffer: #8c3420;
   --info-bg: #eef6f5; --info-border: #b8dbd6; --warn-bg: #fdf1ec; --warn-border: #efb9aa; --warn-text: #8c3420;
   --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 2px 6px rgba(16, 24, 40, .05);
   --focus: #6d4fc2; --radius: 12px;
@@ -25,7 +25,7 @@
     --muted: #a2acba; --faint: #76808f; --accent: #3cbfae;
     --c1: #33b5a5; --c2: #1f7c72; --c3: #a28be6; --c4: #6650b0; --c5: #f08a73; --c6: #a5513f; --c7: #8b95a5; --c8: #24524c;
     --track: #232d39; --hatch: #76808f;
-    --g-system: #a7afbb; --g-tools: #4f8ff0; --g-skills: #efd84e; --g-memory: #f5953a; --g-user: #2f9e44; --g-assistant: #c46be6; --g-toolio: #5fe3d3; --g-subagent: #ffc2dc; --g-reminders: #e0405e; --g-other: #8a6440; --g-buffer: #f6b5a5;
+    --g-system: #a7afbb; --g-tools: #4f8ff0; --g-skills: #efd84e; --g-memory: #f5953a; --g-user: #2f9e44; --g-assistant: #c46be6; --g-toolio: #5fe3d3; --g-subagent: #ffc2dc; --g-reminders: #e0405e; --g-other: #8a6440; --g-mcp: #9a9cf5; --g-compact: #b5e05a; --g-buffer: #f6b5a5;
     --info-bg: #142a29; --info-border: #24524c; --warn-bg: #33201b; --warn-border: #7a3a2b; --warn-text: #f6b5a5;
     --shadow: none; --focus: #a993e6;
     color-scheme: dark;
@@ -36,7 +36,7 @@
   --muted: #a2acba; --faint: #76808f; --accent: #3cbfae;
   --c1: #33b5a5; --c2: #1f7c72; --c3: #a28be6; --c4: #6650b0; --c5: #f08a73; --c6: #a5513f; --c7: #8b95a5; --c8: #24524c;
   --track: #232d39; --hatch: #76808f;
-  --g-system: #a7afbb; --g-tools: #4f8ff0; --g-skills: #efd84e; --g-memory: #f5953a; --g-user: #2f9e44; --g-assistant: #c46be6; --g-toolio: #5fe3d3; --g-subagent: #ffc2dc; --g-reminders: #e0405e; --g-other: #8a6440; --g-buffer: #f6b5a5;
+  --g-system: #a7afbb; --g-tools: #4f8ff0; --g-skills: #efd84e; --g-memory: #f5953a; --g-user: #2f9e44; --g-assistant: #c46be6; --g-toolio: #5fe3d3; --g-subagent: #ffc2dc; --g-reminders: #e0405e; --g-other: #8a6440; --g-mcp: #9a9cf5; --g-compact: #b5e05a; --g-buffer: #f6b5a5;
   --info-bg: #142a29; --info-border: #24524c; --warn-bg: #33201b; --warn-border: #7a3a2b; --warn-text: #f6b5a5;
   --shadow: none; --focus: #a993e6;
   color-scheme: dark;
@@ -72,7 +72,8 @@ p { margin: 0; }
 .toc { display: flex; gap: 4px 14px; flex-wrap: wrap; padding-bottom: 12px; font-size: .85rem; }
 .toc a { color: var(--muted); text-decoration: none; }
 .toc a:hover { color: var(--accent); text-decoration: underline; }
-main { padding-top: 18px; padding-bottom: 48px; }
+/* main.wrap outranks .wrap, whose padding shorthand would otherwise remove the top gap. */
+main.wrap { padding-top: 28px; padding-bottom: 48px; }
 main:focus { outline: none; }
 .section { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px 22px; margin-bottom: 18px; scroll-margin-top: 150px; }
 .section-head { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
@@ -130,6 +131,7 @@ svg.chart { display: block; width: 100%; min-width: 520px; height: auto; }
 .gx-user { fill: var(--g-user); background: var(--g-user); } .gx-assistant { fill: var(--g-assistant); background: var(--g-assistant); }
 .gx-toolio { fill: var(--g-toolio); background: var(--g-toolio); } .gx-subagent { fill: var(--g-subagent); background: var(--g-subagent); }
 .gx-reminders { fill: var(--g-reminders); background: var(--g-reminders); } .gx-other { fill: var(--g-other); background: var(--g-other); }
+.gx-mcp { fill: var(--g-mcp); background: var(--g-mcp); } .gx-compact { fill: var(--g-compact); background: var(--g-compact); }
 .gx-free { fill: var(--surface-2); stroke: var(--faint); stroke-width: .5; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--faint); }
 .gx-buffer { background: repeating-linear-gradient(135deg, var(--track), var(--track) 3px, var(--g-buffer) 3px, var(--g-buffer) 5px); }
 .ctx-grid { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 16px 24px; align-items: start; }
@@ -146,6 +148,15 @@ table.ctx-legend tbody th { overflow-wrap: break-word; min-width: 9.5rem; }
 .lg-name { display: flex; gap: 8px; align-items: baseline; }
 .lg-name .swatch { transform: translateY(1px); }
 .sq-sub { display: block; font-size: .74rem; font-weight: 400; color: var(--muted); }
+.sq-desc { display: block; font-size: .76rem; font-weight: 400; color: var(--text); opacity: .86; margin-top: 1px; }
+.session-id { color: var(--muted); font-weight: 400; font-size: .85em; }
+table.data th.name-cell, table.data td.name-cell { overflow-wrap: normal; word-break: normal; min-width: 11rem; max-width: 26rem; }
+table.data th.nowrap { white-space: nowrap; }
+table.data tfoot th, table.data tfoot td { border-top: 2px solid var(--border); font-weight: 650; background: var(--surface-2); }
+.presets { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; font-size: .8rem; color: var(--muted); }
+.presets .btn { font-size: .78rem; padding: 3px 9px; }
+.presets .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.presets .btn:disabled { opacity: .45; cursor: not-allowed; }
 .two-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .two-col > * { min-width: 0; }
 @media (min-width: 900px) { .two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -194,6 +205,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   .barlist li svg.bar-svg { grid-column: 1 / -1; grid-row: 2; }
   .bl-note { grid-column: 1 / -1; grid-row: 3; margin-top: 0; }
   .field select, .field input { min-width: 0; width: 100%; }
+  table.data th.name-cell, table.data td.name-cell { min-width: 8.5rem; }
   .filter-row .field { flex: 1 1 140px; }
 }
 @media print {
@@ -201,7 +213,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     --bg: #ffffff; --surface: #ffffff; --surface-2: #f1f3f5; --border: #cfd5dc; --text: #111111; --muted: #444c58; --faint: #6b7380;
     --accent: #0f766e; --c1: #0f766e; --c2: #5fb3a9; --c3: #6d4fc2; --c4: #a993e0; --c5: #d4604b; --c6: #eea493; --c7: #7c8796; --c8: #b9dcd6;
     --track: #e6eaef; --hatch: #8b94a3;
-    --g-system: #7a8494; --g-tools: #2f6fd6; --g-skills: #e8c100; --g-memory: #f07a1a; --g-user: #1e8a2e; --g-assistant: #9b2fc9; --g-toolio: #14b8a6; --g-subagent: #f7a6cb; --g-reminders: #c8283c; --g-other: #6b4423; --g-buffer: #8c3420;
+    --g-system: #7a8494; --g-tools: #2f6fd6; --g-skills: #e8c100; --g-memory: #f07a1a; --g-user: #1e8a2e; --g-assistant: #9b2fc9; --g-toolio: #14b8a6; --g-subagent: #f7a6cb; --g-reminders: #c8283c; --g-other: #6b4423; --g-mcp: #4338ca; --g-compact: #7cb518; --g-buffer: #8c3420;
     --info-bg: #f3f8f7; --info-border: #b8dbd6; --warn-bg: #fdf1ec; --warn-border: #efb9aa; --warn-text: #8c3420;
     --shadow: none; color-scheme: light;
   }
@@ -291,6 +303,24 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     return s || 'Unknown';
   }
   function trunc(s, n) { return s.length > n ? s.slice(0, n - 3) + '...' : s; }
+  // Session titles are user or model text: always inert text, with the short ID as secondary data.
+  function shortId(v) {
+    var s = text(v), i = s.lastIndexOf(':');
+    var head = i >= 0 ? s.slice(0, i + 1) : '', id = i >= 0 ? s.slice(i + 1) : s;
+    return head + (id.length > 12 ? id.slice(0, 8) : id);
+  }
+  function hasTitle(t) { return typeof t === 'string' && t.trim() !== ''; }
+  function sessionText(title, id, n) { return hasTitle(title) ? trunc(text(title), n || 60) + ' (' + shortId(id) + ')' : trunc(text(id), n || 60); }
+  // Long identifiers wrap only after __, -, _, ., / or : and keep the full name as a tooltip.
+  function breakable(name) {
+    var s = text(name), parts = [], re = /(__|[-_.\/:])/g, last = 0, m;
+    while ((m = re.exec(s)) !== null) {
+      parts.push(s.slice(last, m.index + m[0].length), document.createElement('wbr'));
+      last = m.index + m[0].length;
+    }
+    parts.push(s.slice(last));
+    return el('span', { title: s }, parts);
+  }
   function sumKnown(list, fn) {
     var total = null;
     list.forEach(function (r) { var v = fn(r); if (isNum(v)) total = (total || 0) + v; });
@@ -342,13 +372,15 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   var CATEGORY_NAMES = {
     system_prompt: 'System prompt', skill_catalog: 'Skill catalog', loaded_skills: 'Loaded skills',
     plugin_instructions: 'Plugin instructions', instructions: 'Instructions and memory files',
-    environment: 'Environment', tool_schemas: 'Tool schemas (visible)', user_messages: 'User messages',
+    environment: 'Environment', tool_schemas: 'Built-in tool definitions', user_messages: 'User messages',
+    mcp_instructions: 'MCP server instructions', deferred_tool_list: 'Deferred tool list',
     assistant_messages: 'Assistant messages', tool_arguments: 'Tool calls', tool_calls: 'Tool calls',
     tool_results: 'Tool results', subagent_reports: 'Subagent reports', harness_reminders: 'Harness reminders',
     reasoning: 'Reasoning summaries', compaction_summary: 'Compaction summary'
   };
   function prettyCategory(name) {
     var s = text(name);
+    if (s.indexOf('mcp_tools:') === 0) return 'MCP tools: ' + s.slice(10);
     if (Object.prototype.hasOwnProperty.call(CATEGORY_NAMES, s)) return CATEGORY_NAMES[s];
     s = s.replace(/_/g, ' ');
     return s.charAt(0).toUpperCase() + s.slice(1);
@@ -515,13 +547,13 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       return el('li', null, el('span', { class: 'swatch ' + it.cls, 'aria-hidden': 'true' }), it.name);
     }));
   }
-  function dataTable(caption, columns, list, limit) {
+  function dataTable(caption, columns, list, limit, footer) {
     var tbody = el('tbody');
     function render(all) {
       tbody.textContent = '';
       (all || !limit ? list : list.slice(0, limit)).forEach(function (r) {
         tbody.appendChild(el('tr', null, columns.map(function (c, i) {
-          var attrs = { class: c.num ? 'num' : null };
+          var attrs = { class: c.num ? 'num' : (c.cls || null) };
           if (i === 0) attrs.scope = 'row';
           return el(i === 0 ? 'th' : 'td', attrs, c.value(r));
         })));
@@ -530,8 +562,11 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     render(false);
     var table = el('table', { class: 'data' }, el('caption', { text: caption }),
       el('thead', null, el('tr', null, columns.map(function (c) {
-        return el('th', { scope: 'col', class: c.num ? 'num' : null, text: c.label });
-      }))), tbody);
+        return el('th', { scope: 'col', class: c.num ? 'num' : (c.cls || null), text: c.label });
+      }))), tbody,
+      footer ? el('tfoot', null, el('tr', null, columns.map(function (c, i) {
+        return el(i === 0 ? 'th' : 'td', { scope: i === 0 ? 'row' : null, class: c.num ? 'num' : (c.cls || null) }, c.value(footer));
+      }))) : null);
     var block = el('div', { class: 'table-block' }, el('div', { class: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': caption }, table));
     if (limit && list.length > limit) {
       var all = false;
@@ -559,6 +594,16 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     ]);
   }
   function labelColumn(name) { return { label: name, value: function (r) { return text(r.label); } }; }
+  // Sum of already-aggregated rows; a field stays Unknown only when every row lacks it.
+  function totalRow(list, label) {
+    var t = { label: label, requests: 0 };
+    METRIC_FIELDS.forEach(function (f) { t[f] = null; });
+    list.forEach(function (r) {
+      if (isNum(r.requests)) t.requests += r.requests;
+      METRIC_FIELDS.forEach(function (f) { var v = f === 'total_tokens' ? rowTotal(r) : r[f]; if (isNum(v)) t[f] = (t[f] || 0) + v; });
+    });
+    return t;
+  }
 
   function niceMax(v) {
     var p = Math.pow(10, Math.floor(Math.log10(v)));
@@ -618,19 +663,38 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   }
   // Context window grid: a /context-style map of one session's window.
   var GRID_COLS = 20, GRID_ROWS = 10, GRID_CELLS = GRID_COLS * GRID_ROWS;
+  // desc: one plain-language line per legend row (also the tooltip and the screen-reader table text).
   var GRID_GROUPS = [
-    { key: 'system', name: 'System prompt', members: ['system_prompt'] },
-    { key: 'tools', name: 'Tool definitions (visible schemas)', members: ['tool_schemas'] },
-    { key: 'skills', name: 'Skills and plugins', members: ['skill_catalog', 'loaded_skills', 'plugin_instructions'] },
-    { key: 'memory', name: 'Memory and instructions (AGENTS.md, CLAUDE.md)', members: ['instructions', 'environment'] },
-    { key: 'user', name: 'User prompts', members: ['user_messages'] },
-    { key: 'assistant', name: 'Assistant replies', members: ['assistant_messages', 'reasoning'] },
-    { key: 'toolio', name: 'Tool calls and results', members: ['tool_arguments', 'tool_calls', 'tool_results'] },
-    { key: 'subagent', name: 'Subagent reports', members: ['subagent_reports'] },
-    { key: 'reminders', name: 'Harness reminders', members: ['harness_reminders'] },
-    { key: 'other', name: 'Other recorded content', members: null }
+    { key: 'system', name: 'System prompt', members: ['system_prompt'],
+      desc: 'Fixed instructions the harness sends at the top of every request.' },
+    { key: 'tools', name: 'Built-in tool definitions', members: ['tool_schemas', 'deferred_tool_list'],
+      desc: 'Name, description and input schema of each tool the model can call, plus the names of deferred tools it can load on demand.' },
+    { key: 'mcp', name: 'MCP tools and instructions', members: ['mcp_instructions'], prefix: 'mcp_tools:',
+      desc: 'Tool schemas and usage notes from connected MCP servers (mcp__server__tool). Deferred MCP tools count only once loaded.' },
+    { key: 'skills', name: 'Skills and plugins', members: ['skill_catalog', 'loaded_skills', 'plugin_instructions'],
+      desc: 'The skill catalog (one line per available skill) and the full text of skills loaded in this session.' },
+    { key: 'memory', name: 'Memory and instructions (AGENTS.md, CLAUDE.md)', members: ['instructions', 'environment'],
+      desc: 'Files you maintain (CLAUDE.md, AGENTS.md and their imports), the output style and environment details.' },
+    { key: 'user', name: 'User prompts', members: ['user_messages'], desc: 'What you typed, plus files you attached.' },
+    { key: 'assistant', name: 'Assistant replies', members: ['assistant_messages', 'reasoning'], desc: 'The model\'s visible replies.' },
+    { key: 'toolio', name: 'Tool calls and results', members: ['tool_arguments', 'tool_calls', 'tool_results'],
+      desc: 'Arguments sent to tools and the output returned: file reads, command output, searches.' },
+    { key: 'subagent', name: 'Subagent reports', members: ['subagent_reports'], desc: 'Final reports returned by subagents and task notifications.' },
+    { key: 'reminders', name: 'Harness reminders', members: ['harness_reminders'],
+      desc: '<system-reminder> blocks the harness (for example Claude Code) injects into messages and tool results: date changes, file-modified notices, hook output, task reminders. Generated by the harness, not files you maintain (memory) or skills you load.' },
+    { key: 'compact', name: 'Compaction summary', members: ['compaction_summary'], desc: 'The summary that replaced earlier messages when the session compacted.' },
+    { key: 'other', name: 'Other recorded content', members: null, desc: 'Recorded content without a more specific category.' }
   ];
+  var BASIS_BY_QUALITY = { reported: 'Reported', reconstructed: 'From request log', estimated: 'Estimated' };
+  function residualDesc(c, plotted) {
+    if (!(plotted > 0)) return 'No category estimate for this observation.';
+    if (c.composition_source === 'request_log') {
+      return 'The request text is reconstructed exactly, so this is mostly the gap between the character-based token estimate and the model tokenizer, plus content without text: thinking signatures, images, message framing.';
+    }
+    return 'Content not visible in the transcript: hidden system prompt, tool and MCP schemas, non-text payloads, plus estimation error.';
+  }
   function gridGroup(name) {
+    if (typeof name === 'string' && name.indexOf('mcp_tools:') === 0) return GRID_GROUPS.filter(function (g) { return g.key === 'mcp'; })[0];
     for (var i = 0; i < GRID_GROUPS.length; i += 1) {
       if (GRID_GROUPS[i].members && GRID_GROUPS[i].members.indexOf(name) >= 0) return GRID_GROUPS[i];
     }
@@ -657,39 +721,45 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       var g = gridGroup(text(x.name));
       var seg = byKey[g.key];
       if (!seg) {
-        seg = byKey[g.key] = { key: g.key, cls: 'gx-' + g.key, name: g.name, tokens: 0, parts: [], measured: true, order: GRID_GROUPS.indexOf(g) };
+        seg = byKey[g.key] = { key: g.key, cls: 'gx-' + g.key, name: g.name, desc: g.desc, tokens: 0, parts: [], qualities: {}, order: GRID_GROUPS.indexOf(g) };
         segs.push(seg);
       }
       seg.tokens += x.estimated_tokens;
       seg.parts.push(prettyCategory(x.name));
-      if (x.quality !== 'reported') seg.measured = false;
+      seg.qualities[BASIS_BY_QUALITY[x.quality] ? x.quality : 'estimated'] = true;
     });
     segs.sort(function (a, b) { return a.order - b.order; });
     segs.forEach(function (s) {
       s.drawn = s.tokens;
-      s.basis = s.measured ? 'Reported' : 'Estimated';
+      var kinds = Object.keys(s.qualities);
+      s.basis = kinds.length === 1 ? BASIS_BY_QUALITY[kinds[0]] : (s.qualities.reconstructed ? 'Partly from request log' : 'Estimated');
       if (s.key === 'other' || s.parts.length > 1) s.sub = s.parts.join(', ');
     });
     // The residual comes from what is plotted, so a missing visible estimate still shows measured use as occupied.
     var plotted = segs.reduce(function (sum, s) { return sum + s.tokens; }, 0);
     if (used !== null && used > plotted) {
       segs.push({ key: 'residual', cls: 'residual', pattern: 'residual', tokens: used - plotted, drawn: used - plotted,
-        name: 'Not attributed',
-        sub: plotted > 0 ? 'Hidden system prompt, tool and MCP schemas, non-text payloads and estimation error'
-          : 'No visible category estimate for this observation',
+        name: 'Not attributed', desc: residualDesc(c, plotted),
         basis: plotted > 0 ? 'Measured minus estimate' : 'Measured' });
     }
     if (used !== null && win !== null) {
       var buffer = isNum(c.autocompact_buffer_tokens) && c.autocompact_buffer_tokens > 0 ? c.autocompact_buffer_tokens : 0;
-      if (buffer) {
-        segs.push({ key: 'buffer', cls: 'gx-buffer', pattern: 'buffer', tokens: buffer, drawn: buffer,
-          name: 'Autocompact buffer', sub: 'Reserved; compaction starts before it is used', basis: 'Reported' });
-      }
       var drawnUsed = Math.max(used, plotted);
-      // With a buffer this is the room left before autocompaction, not the card's raw free space.
+      // Only the part of the buffer that fits in the window is drawn; the legend keeps the reported size.
+      var bufferDrawn = Math.min(buffer, Math.max(0, win - drawnUsed));
+      if (buffer) {
+        segs.push({ key: 'buffer', cls: 'gx-buffer', pattern: 'buffer', tokens: buffer, drawn: bufferDrawn,
+          name: 'Autocompact buffer', desc: 'Reserved room; compaction starts before it is used.', basis: 'Reported' });
+      }
+      var overrun = plotted > used;
+      var remainder = Math.max(0, win - drawnUsed - bufferDrawn);
+      // With a buffer this is the room left before autocompaction, not the card's raw free space. When the estimate
+      // exceeds the measurement, the legend shows the drawn remainder so squares and numbers agree.
       segs.push({ key: 'free', cls: 'gx-free', name: buffer ? 'Free before autocompact' : 'Free space',
-        basis: buffer ? 'Window minus measured and buffer' : 'Window minus measured',
-        tokens: Math.max(0, win - used - buffer), drawn: Math.max(0, win - drawnUsed - buffer) });
+        desc: overrun ? 'The estimate exceeds the measured use, so this is the window minus the estimate; the card above keeps the measured free space.'
+          : 'Unused room in the context window.',
+        basis: (overrun ? 'Window minus estimate' : 'Window minus measured') + (buffer ? ' and buffer' : ''),
+        tokens: overrun ? remainder : Math.max(0, win - used - buffer), drawn: remainder });
     }
     return segs;
   }
@@ -701,12 +771,13 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     var perSquare = total / GRID_CELLS;
     var perLabel = '1 square ' + (Math.abs(perSquare - Math.round(perSquare)) < 1e-9 ? '= ' : '≈ ') + fmtInt(perSquare) + ' tokens';
     var estimateOverrun = !hasWindow && used !== null && total > used;
-    var windowOverflow = hasWindow && total > win;
+    var drawnContent = segs.reduce(function (a, s) { return s.key === 'free' || s.key === 'buffer' ? a : a + s.drawn; }, 0);
+    var windowOverflow = hasWindow && drawnContent > win;
     var denom = hasWindow ? win : (used !== null && !estimateOverrun ? used : total);
     var shareOf = hasWindow ? 'window' : (used !== null && !estimateOverrun ? 'measured context' : 'estimated content');
     var scopeText = hasWindow
       ? 'Measured ' + fmtInt(used) + ' of ' + fmtInt(win) + ' tokens (' + fmtPct(100 * used / win) + ').' +
-        (windowOverflow ? ' The estimated content exceeds the window by ' + fmtInt(total - win) +
+        (windowOverflow ? ' The estimated content exceeds the window by ' + fmtInt(drawnContent - win) +
           ' tokens, so the grid maps the estimate, not the window.' : '')
       : (estimateOverrun
         ? 'Context window size unknown: the grid shows ' + fmtInt(total) + ' estimated tokens, more than the measured ' +
@@ -732,7 +803,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     segs.forEach(function (s) {
       if (!s.squares) return;
       var share = denom > 0 ? ' (' + fmtPct(100 * s.tokens / denom) + ')' : '';
-      var g = sv('g', { 'data-key': s.key }, sv('title', { text: s.name + ': ' + fmtInt(s.tokens) + ' tokens' + share + ', ' + s.basis.toLowerCase() }));
+      var g = sv('g', { 'data-key': s.key }, sv('title', { text: s.name + ': ' + fmtInt(s.tokens) + ' tokens' + share + ', ' + s.basis.toLowerCase() + (s.desc ? '. ' + s.desc : '') }));
       for (var k = 0; k < s.squares; k += 1, cell += 1) {
         var rect = sv('rect', { x: (cell % GRID_COLS) * step, y: Math.floor(cell / GRID_COLS) * step, width: size, height: size, rx: 2, class: s.cls });
         if (s.pattern) rect.style.fill = 'url(#' + ids[s.pattern] + ')';
@@ -750,7 +821,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     }
     segs.forEach(function (s) {
       var detail = [s.basis].concat(s.sub ? [s.sub] : [], s.squares ? [] : ['less than one square']).join(' \u00b7 ');
-      var label = el('span', null, s.name, el('span', { class: 'sq-sub', text: detail }));
+      var label = el('span', null, s.name, s.desc ? el('span', { class: 'sq-desc', text: s.desc }) : null, el('span', { class: 'sq-sub', text: detail }));
       var swatch = el('span', { class: 'swatch ' + s.cls, 'aria-hidden': 'true' });
       var tr = el('tr', { 'data-key': s.key, tabindex: '0' },
         el('th', { scope: 'row' }, el('div', { class: 'lg-name' }, swatch, label)),
@@ -791,7 +862,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     document.getElementById('report-title').textContent = isSession ? 'Session usage report' : 'Agent usage report';
     document.title = isSession ? 'Session usage report' : 'Agent usage report';
     var parts = [];
-    if (isSession && scope.session_id) parts.push('Session ' + trunc(text(scope.session_id), 60));
+    if (isSession && scope.session_id) parts.push('Session ' + sessionText(scope.session_title, scope.session_id, 80));
     parts.push('Period ' + (scope.since ? text(scope.since) : 'not set') + ' to ' + (scope.until ? text(scope.until) : 'not set'));
     parts.push('Calendar ' + tzName);
     parts.push('Generated ' + fmtTime(report.generated_at));
@@ -828,7 +899,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       card('Input tokens', fmtInt(s.input_tokens), 'Cache read ' + fmtInt(s.cache_read_tokens) + share(s.cache_read_tokens, s.input_tokens) +
         ', cache write ' + fmtInt(s.cache_write_tokens)),
       card('Output tokens', fmtInt(s.output_tokens), 'Includes reasoning ' + fmtInt(s.reasoning_tokens)),
-      card('Usage coverage', fmtInt(s.priced_requests) + ' priced', fmtInt(unpriced) + ' unpriced, ' + fmtInt(missing) + ' missing usage counts')));
+      card('Usage coverage', fmtInt(s.priced_requests) + ' of ' + fmtInt(s.requests) + ' requests priced', fmtInt(unpriced) + ' unpriced, ' + fmtInt(missing) + ' missing usage counts')));
     if (missing) body.appendChild(note('Token totals are known lower bounds: ' + fmtInt(missing) + ' requests had no usage counts.'));
     if (s.accounting_gap_observations) body.appendChild(note('Selected source history has ' + fmtInt(s.accounting_gap_observations) + ' accounting-gap observations. Excluded or unattributable activity is not zero usage; these gaps may extend outside the selected period.'));
     if (cmp) {
@@ -877,7 +948,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     if (list.some(function (r) { var o = ordinaryInput(r); return isNum(o) && o < 0; })) {
       body.appendChild(notice('warn', 'Counter anomaly', 'Some periods report cache tokens larger than input. The chart omits the negative ordinary-input part; the table shows the recorded values.'));
     }
-    body.appendChild(dataTable((trendMode === 'monthly' ? 'Monthly' : 'Daily') + ' usage', metricColumns([labelColumn(period)]), list.slice().reverse(), 31));
+    body.appendChild(dataTable((trendMode === 'monthly' ? 'Monthly' : 'Daily') + ' usage', metricColumns([{ label: period, cls: 'nowrap', value: function (r) { return text(r.label); } }]), list.slice().reverse(), 31,
+      totalRow(list, 'Total (' + fmtInt(list.length) + (trendMode === 'monthly' ? ' months' : ' days') + ')')));
   }
 
   function renderModels(sec, v) {
@@ -894,8 +966,13 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     var body = sec.body;
     body.textContent = '';
     if (!v.sessions.length) { body.appendChild(empty('No session usage in this selection.')); return; }
+    var titles = {};
+    rows(report.sessions).forEach(function (r) { if (hasTitle(r.title)) titles[text(r.label)] = r.title; });
     body.appendChild(dataTable('Sessions ranked by total tokens', metricColumns([
-      labelColumn('Session'),
+      { label: 'Session', cls: 'name-cell', value: function (r) {
+        var t = hasTitle(r.title) ? r.title : titles[text(r.label)];
+        return hasTitle(t) ? [text(t), ' ', el('span', { class: 'session-id', title: text(r.label), text: shortId(r.label) })] : breakable(r.label);
+      } },
       { label: 'Agent', value: function (r) { return text(r.agent); } },
       { label: 'Model', value: function (r) { return text(r.model); } }
     ]), v.sessions, 20));
@@ -911,13 +988,13 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
 
   function contributorBlock(title, list, kind) {
     var sorted = list.slice().sort(byField('estimated_tokens'));
-    var block = el('div', null, el('h3', { text: title }));
+    var block = el('div');
     if (!sorted.length) { block.appendChild(empty('No ' + kind + ' observed in this selection.')); return block; }
     block.appendChild(barList(sorted.slice(0, 10).map(function (r) {
       return { label: text(r.name), value: r.estimated_tokens, note: fmtInt(r.calls) + ' calls - ' + text(r.agent) };
     }), title + ' by estimated visible tokens', fmtCompact, kind === 'tools' ? 'c3' : 'c2'));
     block.appendChild(dataTable(title + ' (visible content proxies)', [
-      { label: 'Name', value: function (r) { return text(r.name); } },
+      { label: 'Name', cls: 'name-cell', value: function (r) { return breakable(r.name); } },
       { label: 'Agent', value: function (r) { return text(r.agent); } },
       { label: 'Calls', num: true, value: function (r) { return fmtInt(r.calls); } },
       { label: 'Argument chars', num: true, value: function (r) { return fmtInt(r.argument_chars); } },
@@ -926,11 +1003,11 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     ], sorted, 15));
     return block;
   }
-  function renderContributors(sec, v) {
+  function renderContributors(sec, v, kind) {
     var body = sec.body;
     body.textContent = '';
     if (isFiltered() && (state.model || state.from || state.to)) body.appendChild(note('Tools and skills follow the agent filter only; model and date filters do not apply to them.'));
-    body.appendChild(el('div', { class: 'two-col' }, contributorBlock('Tools', v.tools, 'tools'), contributorBlock('Skills', v.skills, 'skills')));
+    body.appendChild(kind === 'tools' ? contributorBlock('Tools', v.tools, 'tools') : contributorBlock('Skills', v.skills, 'skills'));
   }
 
   function renderContext(sec) {
@@ -950,7 +1027,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     if (ctxs.length > 1) {
       var select = el('select', { id: 'context-select' });
       ctxs.forEach(function (c, i) {
-        var option = el('option', { value: String(i), text: trunc(text(c.session_id), 40) + ' - ' + text(c.agent) + ' - ' + fmtTime(c.observed_at) });
+        var option = el('option', { value: String(i), text: sessionText(c.title, c.session_id, 50) + ' - ' + text(c.agent) + ' - ' + fmtTime(c.observed_at) });
         if (i === index) option.selected = true;
         select.appendChild(option);
       });
@@ -979,8 +1056,15 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       card('Context window', fmtInt(win), occupancy),
       card('Free space', used !== null && win !== null ? fmtInt(win - used) : 'Unknown', 'Window minus measured context'),
       card('Compactions', fmtInt(compactions), 'Retention: ' + text(c.retention_status), { accent: 'purple' })));
+    if (hasTitle(c.title)) holder.appendChild(el('h3', { class: 'session-title', text: text(c.title) }));
     holder.appendChild(el('p', { class: 'meta', text: 'Session ' + text(c.session_id) + ' - ' + text(c.agent) + ', ' + text(c.model) +
       ' - observed ' + fmtTime(c.observed_at) + ' - quality ' + text(c.quality) }));
+    if (c.composition_source === 'request_log' || c.composition_source === 'request_log_partial') {
+      holder.appendChild(note('Composition from the Claude Code request log of this request: the exact system prompt, tool definitions and injected messages' +
+        (c.composition_source === 'request_log_partial' ? '; ' + fmtInt(c.request_log_unresolved_messages) + ' messages did not resolve, so conversation categories use visible rows' : '') +
+        '. Tokens are estimated from characters.' + (isNum(c.deferred_tools) && c.deferred_tools > 0
+          ? ' ' + fmtInt(c.deferred_tools) + ' deferred tools (' + fmtInt(c.deferred_tool_characters) + ' characters of schemas) are not in context until loaded.' : '')));
+    }
 
     if (used === null) {
       holder.appendChild(notice('info', 'Current context is unknown', compactions
@@ -1001,14 +1085,15 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     holder.appendChild(note('Visible content estimate: ' + fmtInt(visible) + ' tokens (range ' + fmtInt(lower) + ' to ' + fmtInt(upper) +
       '). Categories marked estimated come from recorded visible text; the grid never rescales them to fit the measurement.'));
     if (residual !== null && residual >= 0) {
-      holder.appendChild(note('Unattributed residual: ' + fmtInt(residual) + ' tokens of measured context not explained by visible text, such as hidden system prompts, tool schemas, non-text payloads and estimation error.'));
+      holder.appendChild(note('Unattributed residual: ' + fmtInt(residual) + ' tokens. ' + residualDesc(c, visible)));
     } else if (residual !== null) {
       holder.appendChild(notice('warn', 'Estimate overrun', 'The visible estimate exceeds the measured total by ' + fmtInt(-residual) +
         ' tokens. The heuristic overestimates here; categories are shown unscaled rather than forced to fit' +
         (used !== null && win !== null ? ', so free space in the grid looks smaller than the measured free space in the table.' : '.')));
     }
-    holder.appendChild(dataTable('Estimated context categories (detail)', [
+    holder.appendChild(dataTable('Context categories (detail)', [
       { label: 'Category', value: function (r) { return prettyCategory(r.name); } },
+      { label: 'Text from', value: function (r) { return r.quality === 'reconstructed' ? 'Request log' : (r.quality === 'reported' ? 'Reported' : 'Visible text'); } },
       { label: 'Characters', num: true, value: function (r) { return fmtInt(r.characters); } },
       { label: 'Estimated tokens', num: true, value: function (r) { return fmtInt(r.estimated_tokens); } },
       { label: 'Range', num: true, value: function (r) { return fmtInt(r.lower_tokens) + ' to ' + fmtInt(r.upper_tokens); } },
@@ -1178,6 +1263,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       'Missing values appear as Unknown, never as zero. Totals are known lower bounds when some requests lack counts.',
       'Repeated snapshots and overlapping sources are reconciled before aggregation, so the same activity counts once.',
       'Context is anchored to the latest measured request. Category sizes are character-based estimates of recorded visible content; the unattributed residual is kept separate and categories are never rescaled.',
+      'For Claude Code sessions with a request log, the anchored request is rebuilt from that log: the exact system prompt and tool definitions of that request, with each message counted once. Deferred tool schemas count only after they are loaded.',
+      'Harness reminders are <system-reminder> blocks the harness injects (date changes, file-modified notices, hook output, task reminders). Memory and instructions are files you maintain (CLAUDE.md, AGENTS.md); skills are the catalog and the skills you load.',
       'Tool and skill figures are visible content sizes and invocation counts, not causal charges.',
       'Quota figures are provider observations with their own windows and resets.',
       'Filters recompute summary, trend, model, session and, when available, task figures from the embedded request rows. Without filters every figure equals the report totals in the JSON and Markdown files.'
@@ -1202,6 +1289,45 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       note('Costs are API-equivalent estimates priced per request before aggregation. They are not an invoice and not subscription payments. A range appears when a billing dimension such as cache-write duration or prompt tier is unknown; unknown models stay unpriced.')));
   }
 
+  // Calendar arithmetic on local YYYY-MM-DD keys of the report timezone (UTC dates only carry the numbers).
+  function dayAdd(day, n) {
+    var d = new Date(day + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  }
+  function monthEnd(day) {
+    var d = new Date(day.slice(0, 7) + '-01T00:00:00Z');
+    d.setUTCMonth(d.getUTCMonth() + 1);
+    d.setUTCDate(0);
+    return d.toISOString().slice(0, 10);
+  }
+  // Report period as inclusive local days: since, and the day before the exclusive until; data days when unbounded.
+  function effectiveRange(days) {
+    var lo = scope.since ? dayKey(scope.since) : days[0];
+    var hi = scope.until ? dayKey(new Date(Date.parse(scope.until) - 1).toISOString()) : days[days.length - 1];
+    return { lo: lo || null, hi: hi || null };
+  }
+  // Presets clamp to the collected period and never extend it; a preset outside it is disabled.
+  function datePresets(anchor, range) {
+    if (!anchor || !range.lo || !range.hi) return [];
+    var monthStart = anchor.slice(0, 8) + '01';
+    var lastMonthStart = dayAdd(monthStart, -1).slice(0, 8) + '01';
+    var list = [
+      ['Today', anchor, anchor],
+      ['Yesterday', dayAdd(anchor, -1), dayAdd(anchor, -1)],
+      // Rolling presets: N whole days ending with the anchor day, inclusive.
+      ['Last 7 days', dayAdd(anchor, -6), anchor],
+      ['Last 30 days', dayAdd(anchor, -29), anchor],
+      ['This month', monthStart, monthEnd(monthStart)],
+      ['Last month', lastMonthStart, monthEnd(lastMonthStart)],
+      ['This year', anchor.slice(0, 4) + '-01-01', anchor.slice(0, 4) + '-12-31'],
+      ['All', range.lo, range.hi]
+    ];
+    return list.map(function (x) {
+      var a = x[1] > range.lo ? x[1] : range.lo, b = x[2] < range.hi ? x[2] : range.hi;
+      return { name: x[0], range: a <= b ? [a, b] : null };
+    });
+  }
   function buildFilters(onChange) {
     var bar = el('div', { class: 'filters no-print', role: 'region', 'aria-label': 'Filters' });
     var status = el('p', { class: 'filter-status', role: 'status', 'aria-live': 'polite' });
@@ -1214,26 +1340,52 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       return { field: el('div', { class: 'field' }, el('label', { for: id, text: label }), s), input: s };
     }
     var days = uniq(requests.map(function (x) { return x.day; }).filter(Boolean));
+    var range = effectiveRange(days);
     var agent = select('filter-agent', 'Agent', uniq(requests.map(function (x) { return x.agent; })), 'All agents');
     var model = select('filter-model', 'Model', uniq(requests.map(function (x) { return x.model; })), 'All models');
-    function dateField(id, label) {
-      var input = el('input', { type: 'date', id: id, min: days[0], max: days[days.length - 1] });
+    function dateField(id, label, value) {
+      var input = el('input', { type: 'date', id: id, min: range.lo, max: range.hi, value: value });
       return { field: el('div', { class: 'field' }, el('label', { for: id, text: label + ' (' + tzName + ')' }), input), input: input };
     }
-    var from = dateField('filter-from', 'From');
-    var to = dateField('filter-to', 'To, inclusive');
+    // The inputs show the effective period; only a narrower choice counts as a date filter.
+    var from = dateField('filter-from', 'From', range.lo);
+    var to = dateField('filter-to', 'To, inclusive', range.hi);
     var reset = el('button', { type: 'button', class: 'btn', text: 'Reset filters' });
-    function read() {
+    var presetButtons = [], chosen = 'All';
+    function read(preset) {
+      chosen = typeof preset === 'string' ? preset : null;
       state.agent = agent.input.value; state.model = model.input.value;
-      state.from = /^\d{4}-\d{2}-\d{2}$/.test(from.input.value) ? from.input.value : '';
-      state.to = /^\d{4}-\d{2}-\d{2}$/.test(to.input.value) ? to.input.value : '';
+      var f = /^\d{4}-\d{2}-\d{2}$/.test(from.input.value) ? from.input.value : '';
+      var t = /^\d{4}-\d{2}-\d{2}$/.test(to.input.value) ? to.input.value : '';
+      state.from = f && (!range.lo || f > range.lo) ? f : '';
+      state.to = t && (!range.hi || t < range.hi) ? t : '';
+      markPresets(f || range.lo, t || range.hi);
       onChange();
     }
-    [agent.input, model.input].forEach(function (i) { i.addEventListener('change', read); });
+    // Only the chosen preset is pressed, even when several clamp to the same days.
+    function markPresets(f, t) {
+      presetButtons.forEach(function (b) {
+        b.node.setAttribute('aria-pressed', String(b.name === chosen && Boolean(b.range) && b.range[0] === f && b.range[1] === t));
+      });
+    }
+    [agent.input, model.input].forEach(function (i) { i.addEventListener('change', function () { read(chosen); }); });
     [from.input, to.input].forEach(function (i) { i.addEventListener('change', read); i.addEventListener('input', read); });
-    reset.addEventListener('click', function () { agent.input.value = ''; model.input.value = ''; from.input.value = ''; to.input.value = ''; read(); });
+    reset.addEventListener('click', function () { agent.input.value = ''; model.input.value = ''; from.input.value = range.lo || ''; to.input.value = range.hi || ''; read('All'); });
+    var anchor = dayKey(report.generated_at) || range.hi;
+    var presets = el('div', { class: 'presets', role: 'group', 'aria-label': 'Date presets' },
+      el('span', { text: 'Period' + (anchor ? ' (relative to ' + anchor + ')' : '') + ':' }));
+    datePresets(anchor, range).forEach(function (pr) {
+      var b = el('button', { type: 'button', class: 'btn', 'aria-pressed': 'false', text: pr.name,
+        title: pr.range ? pr.range[0] + ' to ' + pr.range[1] + ', inclusive' : 'Outside the collected period' });
+      if (!pr.range) b.disabled = true;
+      b.addEventListener('click', function () { from.input.value = pr.range[0]; to.input.value = pr.range[1]; read(pr.name); });
+      presetButtons.push({ node: b, range: pr.range, name: pr.name });
+      presets.appendChild(b);
+    });
     bar.appendChild(el('div', { class: 'filter-row' }, agent.field, model.field, from.field, to.field, reset));
+    if (range.lo && range.hi) bar.appendChild(presets);
     bar.appendChild(status);
+    markPresets(range.lo, range.hi);
     return { node: bar, status: status };
   }
   function statusText(v) {
@@ -1270,7 +1422,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       models: section('models', 'Models'),
       sessions: section('sessions', 'Sessions'),
       tasks: section('tasks', 'Task categories'),
-      contributors: section('contributors', 'Tools and skills', LEADS.contributors),
+      tools: section('tools', 'Tools', LEADS.contributors),
+      skills: section('skills', 'Skills', LEADS.contributors),
       quotas: section('quotas', 'Quotas', LEADS.quotas),
       coverage: section('coverage', 'Coverage and warnings'),
       method: section('method', 'Methodology and pricing')
@@ -1282,8 +1435,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
 
     var filters = buildFilters(update);
     var order = isSession
-      ? ['context', 'filters', 'summary', 'insights', 'trend', 'contributors', 'models', 'sessions', 'tasks', 'quotas', 'coverage', 'method']
-      : ['filters', 'summary', 'insights', 'trend', 'models', 'sessions', 'tasks', 'context', 'contributors', 'quotas', 'coverage', 'method'];
+      ? ['context', 'filters', 'summary', 'insights', 'trend', 'tools', 'skills', 'models', 'sessions', 'tasks', 'quotas', 'coverage', 'method']
+      : ['filters', 'summary', 'insights', 'trend', 'models', 'sessions', 'tasks', 'context', 'tools', 'skills', 'quotas', 'coverage', 'method'];
     var toc = document.getElementById('toc');
     order.forEach(function (key) {
       if (key === 'filters') { mainEl.appendChild(filters.node); return; }
@@ -1305,7 +1458,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       renderModels(secs.models, current);
       renderSessions(secs.sessions, current);
       renderTasks(secs.tasks, current);
-      renderContributors(secs.contributors, current);
+      renderContributors(secs.tools, current, 'tools');
+      renderContributors(secs.skills, current, 'skills');
       if (filters.status) filters.status.textContent = statusText(current);
     }
     toggles.forEach(function (b) {

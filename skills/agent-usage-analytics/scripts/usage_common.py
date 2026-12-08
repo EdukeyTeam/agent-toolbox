@@ -127,11 +127,13 @@ def classify_text(text: str, role: str = "user") -> dict[str, int]:
     for match in (() if role == "assistant" else re.finditer(pattern, text)):
         key = mapping[match.group(1)]
         if key == "harness_reminders":
-            # Harness reminders also carry memory files and the skill listing.
+            # Harness reminders also carry memory files, the skill listing and re-attached tool results.
             if re.search(r"Contents of [^\n]*?\.md\b", match.group()):
                 key = "instructions"
             elif "skills are available" in match.group():
                 key = "skill_catalog"
+            elif re.match(r"<system-reminder>\s*(?:Called the \S+ tool|Result of calling the \S+ tool)", match.group()):
+                key = "tool_results"
         counts[key] = counts.get(key, 0) + len(match.group())
         consumed += len(match.group())
     key = "system_prompt" if role == "system" else "instructions" if role == "developer" else (
@@ -140,14 +142,56 @@ def classify_text(text: str, role: str = "user") -> dict[str, int]:
     return counts
 
 
+# Paragraph openings of harness-injected system text (Claude Code system-role messages). A section
+# runs until the next recognized opening; unrecognized text stays a harness reminder.
+SYSTEM_SECTIONS = (
+    (r"Contents of [^\n]*?\.md\b|Codebase and user instructions", "instructions"),
+    (r"# Output Style\b|\S+ output style is active", "instructions"),
+    (r"Base directory for this skill:|The following skills were invoked|### Skill: ", "loaded_skills"),
+    (r"The following skills are available|[^\n]{0,40}skills are available for use", "skill_catalog"),
+    (r"# MCP Server Instructions", "mcp_instructions"),
+    (r"The following deferred tools are now available", "deferred_tool_list"),
+    (r"# Environment\b|<env>", "environment"),
+    (r"<system-reminder>\s*(?:Called the \S+ tool|Result of calling the \S+ tool)", "tool_results"),
+    (r"Note: \S+ was read before|<tools-used-before-summary>|SessionStart hook|\[SYSTEM NOTIFICATION|"
+     r"Task \S+ \(type:|Today's date is|<system-reminder>", "harness_reminders"),
+)
+_SECTION_START = re.compile(r"(?:\A|\n\n)(?=" + "|".join("(" + p + ")" for p, _ in SYSTEM_SECTIONS) + ")")
+
+
+def classify_system_text(text: str) -> dict[str, int]:
+    """Split harness-injected system text into categories by known section openings."""
+    counts: dict[str, int] = {}
+    position, key = 0, "harness_reminders"
+    for match in _SECTION_START.finditer(text):
+        if match.start() > position:
+            counts[key] = counts.get(key, 0) + match.start() - position
+        position = match.start()
+        key = SYSTEM_SECTIONS[next(i for i, g in enumerate(match.groups()) if g is not None)][1]
+    if len(text) > position:
+        counts[key] = counts.get(key, 0) + len(text) - position
+    return counts
+
+
+def clean_title(value: object, limit: int = 120) -> str | None:
+    """A display title: inert text without control characters or credential-like strings."""
+    if not isinstance(value, str):
+        return None
+    text = re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f\u0085\u2028\u2029]+", " ", value)).strip()
+    if not text or re.search(r"(?i)(?:bearer |sk-(?:proj-|ant-)?[a-z0-9]{12})", text):
+        return None
+    return text if len(text) <= limit else text[:limit - 3].rstrip() + "..."
+
+
 def context_observation(agent: str, session_id: str, observed_at: str | None,
                         chars: dict[str, int], used_tokens: int | None,
                         window_tokens: int | None, compactions: int = 0,
-                        model: str = "unknown", **extra: Any) -> dict[str, Any]:
+                        model: str = "unknown", qualities: dict[str, str] | None = None,
+                        **extra: Any) -> dict[str, Any]:
     ratio = 3.1 if re.search(r"claude-(?:.*-5|.*-4-[789])", model) else 4.0
     categories = [{"name": name, "characters": count, "estimated_tokens": round(count / ratio),
                    "lower_tokens": round(count / 6), "upper_tokens": round(count / 2),
-                   "quality": "estimated"} for name, count in sorted(chars.items()) if count]
+                   "quality": (qualities or {}).get(name, "estimated")} for name, count in sorted(chars.items()) if count]
     visible = sum(row["estimated_tokens"] for row in categories)
     return {"id": digest("context", agent, session_id, observed_at, compactions), "agent": agent,
             "session_id": session_id, "observed_at": observed_at, "used_tokens": used_tokens,

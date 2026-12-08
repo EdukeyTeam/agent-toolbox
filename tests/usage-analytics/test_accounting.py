@@ -166,6 +166,50 @@ class Aggregation(unittest.TestCase):
         self.assertEqual([c["name"] for c in refreshed["categories"]], ["user"], "an equally measured later copy refreshes categories")
         self.assertEqual(refreshed["unattributed_tokens"], 40000 - refreshed["visible_estimated_tokens"])
 
+    def test_equal_context_refresh_keeps_reported_buffer_in_either_order(self):
+        # PR #40 finding 4: optional metadata survives an equally measured replacement.
+        at = "2026-10-01T12:00:00.000Z"
+        with_buffer, plain = dataset(), dataset()
+        with_buffer["contexts"] = [context_observation("claude", "s1", at, {"user": 400}, 40000, 200000,
+                                                       autocompact_buffer_tokens=33000)]
+        plain["contexts"] = [context_observation("claude", "s1", at, {"user": 800}, 40000, 200000)]
+        for first, second in ((with_buffer, plain), (plain, with_buffer)):
+            ctx = merge(first, second)["contexts"][0]
+            self.assertEqual(ctx["autocompact_buffer_tokens"], 33000)
+            self.assertEqual(ctx["categories"], second["contexts"][0]["categories"], "the later copy still wins")
+        unknown = dataset()
+        unknown["contexts"] = [context_observation("claude", "s1", at, {}, None, 200000, provider_percent=None)]
+        unknown["contexts"][0]["provider_percent"] = 30
+        mixed = merge(with_buffer, unknown)["contexts"][0]
+        self.assertIsNone(mixed["used_tokens"], "measurements are never mixed across copies")
+
+    def test_titles_label_sessions_and_share_mode_hides_them(self):
+        d = dataset()
+        d["usage"] = [request(session_id="s1")]
+        d["contexts"] = [context_observation("claude", "s1", None, {"instructions": 100}, 100, 200000)]
+        d["sessions"] = [{"id": "x", "agent": "claude", "session_id": "s1", "start": None, "end": None,
+                          "compactions": 0, "title": "Client ACME migration", "title_source": "custom"}]
+        report = build_report(d, load_rates(), session_id="s1")
+        self.assertEqual(report["contexts"][0]["title"], "Client ACME migration")
+        self.assertEqual(report["sessions"][0]["title"], "Client ACME migration")
+        self.assertEqual(report["scope"]["session_title"], "Client ACME migration")
+        shared = build_report(d, load_rates(), session_id="s1", share=True)
+        self.assertNotIn("ACME", json.dumps(shared))
+        self.assertIsNone(shared["contexts"][0]["title"])
+        self.assertNotIn("s1", shared["sessions"][0]["label"])
+        renamed = dict(d["sessions"][0], title="Renamed")
+        self.assertEqual(merge(d, {"sessions": [renamed]})["sessions"][0]["title"], "Renamed")
+        stored = normalize_import({"schema_version": 1, "sessions": [dict(renamed, title="A\u2028title\x00")]})
+        self.assertEqual(stored["sessions"][0]["title"], "A title")
+
+    def test_share_keeps_mcp_category_kind_but_hides_server_name(self):
+        d = dataset()
+        d["usage"] = [request()]
+        d["contexts"] = [context_observation("claude", "s1", None, {"mcp_tools:private-server": 300}, 1000, 200000)]
+        name = build_report(d, load_rates(), share=True)["contexts"][0]["categories"][0]["name"]
+        self.assertTrue(name.startswith("mcp_tools:item-"))
+        self.assertNotIn("private-server", name)
+
     def test_half_open_calendar_filter_and_undated_coverage(self):
         d = dataset()
         d["usage"] = [request(id="a", timestamp="2026-09-30T23:59:59.999Z"), request(id="b"),

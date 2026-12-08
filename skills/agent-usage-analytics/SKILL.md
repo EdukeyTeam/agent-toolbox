@@ -47,7 +47,7 @@ Explicit session example, usable for any supported native adapter:
 python3 scripts/agent_usage.py session --source claude=/path/to/.claude --session SESSION_ID --out /path/to/reports/session
 ```
 
-Use this `session` workflow when the user asks for a "context window analysis of session X". Its HTML report shows a `/context`-style grid of that session's window (system prompt, tools, skills, memory, message types, unattributed residual, free space) with a legend table, also for Codex and other agents that lack `/context`. Category sizes are estimates; an unknown window is shown as unknown.
+Use this `session` workflow when the user asks for a "context window analysis of session X". Its HTML report shows a `/context`-style grid of that session's window (system prompt, tools, skills, memory, message types, unattributed residual, free space) with a legend table that explains each category, also for Codex and other agents that lack `/context`. Sessions are labeled by their title (Claude `/rename` or generated title, Codex thread name) with the short ID beside it. Claude Code request logs give the exact text of the anchored request; token counts remain estimates and an unknown window is shown as unknown.
 
 Use `--current` only when the current Codex process exposes its thread ID. If unavailable, resolve an explicit session from the owning agent or ask the user to choose. Never select the newest unrelated session. A snapshot describes the last completed observation, not an in-flight prompt.
 

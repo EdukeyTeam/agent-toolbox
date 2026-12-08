@@ -30,7 +30,10 @@ function gridHelpers() {
     piece('  function text(v)', '\n  function trunc(s, n)'),
     piece('  var CATEGORY_NAMES = {', '\n  var BASIS = {'),
     piece('  var GRID_COLS = 20', '\n  function contextGrid('),
-  ].join('\n') + '\nthis.api = { gridSegments: gridSegments, allocateSquares: allocateSquares, GRID_CELLS: GRID_CELLS, GRID_GROUPS: GRID_GROUPS };';
+    piece('  var METRIC_FIELDS', '\n  function reqCount('),
+    piece('  // Sum of already-aggregated rows', '\n\n  function niceMax('),
+    piece('  // Calendar arithmetic', '\n  function buildFilters('),
+  ].join('\n') + '\nthis.api = { gridSegments: gridSegments, allocateSquares: allocateSquares, GRID_CELLS: GRID_CELLS, GRID_GROUPS: GRID_GROUPS, totalRow: totalRow, datePresets: datePresets, gridGroup: gridGroup };';
   const sandbox = {};
   vm.runInNewContext(code, sandbox);
   return sandbox.api;
@@ -80,15 +83,93 @@ test('context grid: unknown window draws only measured content and never invents
   assert.deepEqual(Array.from(unknownUse, (s) => s.key), ['user'], 'no free space without a measured total');
 });
 
-test('context grid: an estimate overrun is drawn unscaled and keeps the measured free value', () => {
+test('context grid: an estimate overrun is drawn unscaled and the free row matches its squares', () => {
+  // PR #40 finding 2: the legend uses the drawn remainder, not the measured free space.
   const { gridSegments, allocateSquares, GRID_CELLS } = gridHelpers();
   const segs = gridSegments({}, 1000, 10000, [category('user_messages', 1500)], 1500);
   allocateSquares(segs, GRID_CELLS);
   const free = segs.find((s) => s.key === 'free');
   assert.equal(segs.some((s) => s.key === 'residual'), false);
-  assert.equal(free.tokens, 9000);
+  assert.equal(free.tokens, 8500);
   assert.equal(free.drawn, 8500);
+  assert.equal(free.basis, 'Window minus estimate');
   assert.equal(segs.reduce((a, s) => a + s.squares, 0), GRID_CELLS);
+  const big = gridSegments({}, 100000, 200000, [category('tool_results', 170000)], 170000);
+  allocateSquares(big, GRID_CELLS);
+  const bigFree = big.find((s) => s.key === 'free');
+  assert.equal(bigFree.squares, 30);
+  assert.equal(bigFree.tokens, 30000, 'legend says 30,000 (15%), as drawn, not the measured 100,000');
+});
+
+test('context grid: a buffer is drawn only where it fits in the window', () => {
+  // PR #40 finding 1: 180k measured + 33k buffer in a 200k window draws 200k, not 213k.
+  const { gridSegments, allocateSquares, GRID_CELLS } = gridHelpers();
+  const segs = gridSegments({ autocompact_buffer_tokens: 33000 }, 180000, 200000, [], undefined);
+  assert.equal(allocateSquares(segs, GRID_CELLS), 200000);
+  const byKey = Object.fromEntries(segs.map((s) => [s.key, s]));
+  assert.equal(byKey.buffer.tokens, 33000, 'the legend keeps the reported buffer');
+  assert.equal(byKey.buffer.drawn, 20000);
+  assert.equal(byKey.free.drawn, 0);
+  const drawnContent = segs.filter((s) => s.key !== 'free' && s.key !== 'buffer').reduce((a, s) => a + s.drawn, 0);
+  assert.ok(drawnContent <= 200000, 'no overflow caption when only the buffer would not fit');
+});
+
+test('context grid: request-log categories, MCP servers and plain-language descriptions', () => {
+  const { gridSegments, GRID_GROUPS } = gridHelpers();
+  const segs = gridSegments({ composition_source: 'request_log' }, 1000, null, [category('system_prompt', 300, 'reconstructed'),
+    category('mcp_tools:docs', 100, 'reconstructed'), category('mcp_instructions', 50, 'reconstructed'),
+    category('harness_reminders', 40, 'reconstructed'), category('user_messages', 60)], 550);
+  const byKey = Object.fromEntries(segs.map((s) => [s.key, s]));
+  assert.equal(byKey.mcp.tokens, 150);
+  assert.equal(byKey.system.basis, 'From request log');
+  assert.equal(byKey.user.basis, 'Estimated');
+  assert.match(byKey.reminders.desc, /<system-reminder>.*date changes.*file-modified.*hook output/);
+  assert.match(byKey.residual.desc, /tokenizer/);
+  for (const group of GRID_GROUPS) assert.ok(group.desc, `missing description for ${group.key}`);
+});
+
+test('daily table total sums every row in the current view', () => {
+  const { totalRow } = gridHelpers();
+  const t = totalRow([{ requests: 2, input_tokens: 10, output_tokens: 5, cost_lower_usd: 1, cost_upper_usd: 2 },
+    { requests: 3, input_tokens: 20, output_tokens: null, cost_lower_usd: 0.5, cost_upper_usd: 0.5 }], 'Total');
+  assert.equal(t.requests, 5);
+  assert.equal(t.input_tokens, 30);
+  assert.equal(t.output_tokens, 5);
+  assert.equal(t.total_tokens, 35);
+  assert.equal(t.cost_upper_usd, 2.5);
+  assert.equal(t.reasoning_tokens, null, 'unknown everywhere stays unknown');
+});
+
+test('date presets use report-timezone days and stay inside the collected period', () => {
+  const { datePresets } = gridHelpers();
+  const byName = (anchor, range) => JSON.parse(JSON.stringify(Object.fromEntries(datePresets(anchor, range).map((p) => [p.name, p.range]))));
+  const full = byName('2026-12-08', { lo: '2026-01-01', hi: '2026-12-31' });
+  assert.deepEqual(Object.keys(full), ['Today', 'Yesterday', 'Last 7 days', 'Last 30 days', 'This month', 'Last month', 'This year', 'All']);
+  assert.deepEqual(full.Today, ['2026-12-08', '2026-12-08']);
+  assert.deepEqual(full.Yesterday, ['2026-12-07', '2026-12-07']);
+  assert.deepEqual(full['Last 7 days'], ['2026-12-02', '2026-12-08'], 'seven whole days including today');
+  assert.deepEqual(full['Last 30 days'], ['2026-11-09', '2026-12-08']);
+  assert.deepEqual(full['This month'], ['2026-12-01', '2026-12-31']);
+  assert.deepEqual(full['Last month'], ['2026-11-01', '2026-11-30']);
+  assert.deepEqual(full['This year'], ['2026-01-01', '2026-12-31']);
+  const january = byName('2026-01-01', { lo: '2025-12-15', hi: '2026-01-01' });
+  assert.deepEqual(january['Last month'], ['2025-12-15', '2025-12-31'], 'clamped to the collected start');
+  assert.deepEqual(january.Yesterday, ['2025-12-31', '2025-12-31']);
+  assert.deepEqual(january['Last 30 days'], ['2025-12-15', '2026-01-01'], 'a rolling range is clamped too');
+  const scoped = byName('2026-12-08', { lo: '2026-10-01', hi: '2026-10-31' });
+  assert.equal(scoped.Today, null, 'a preset outside the collected period is disabled, never invented');
+  assert.deepEqual(scoped['This year'], ['2026-10-01', '2026-10-31']);
+});
+
+test('dashboard: tools and skills are separate sections and long names wrap only at separators', () => {
+  const source = dashboardSource();
+  assert.match(source, /tools: section\('tools', 'Tools'/);
+  assert.match(source, /skills: section\('skills', 'Skills'/);
+  assert.doesNotMatch(source, /two-col', null, contributorBlock|class: 'two-col' }, contributorBlock/);
+  assert.match(source, /re = \/\(__\|\[-_\.\\\/:\]\)\/g/);
+  assert.match(source, /th\.name-cell[^{]*\{[^}]*overflow-wrap: normal/);
+  assert.match(source, /' of ' \+ fmtInt\(s\.requests\) \+ ' requests priced'/);
+  assert.match(source, /main\.wrap \{ padding-top: 28px;/, 'the first section keeps a gap below the header');
 });
 
 test('context grid: every grid group has its own color in both themes', () => {

@@ -1,6 +1,7 @@
 """Synthetic, hand-counted adapter regressions. No real agent data is read."""
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
@@ -55,6 +56,27 @@ def claude(mid="m1", rid="r1", inp=10, out=20, at=T1, **extra):
     return {"type": "assistant", "sessionId": "c1", "timestamp": at, "requestId": rid,
         "message": {"id": mid, "model": "claude-sonnet-4-5", "role": "assistant",
                     "usage": usage, "content": [{"type": "text", "text": CANARY}]}, **extra}
+
+
+def api_hash(role, content):
+    """Request-log key: SHA-256 of the sorted, compact {role, content} JSON."""
+    return sha256(json.dumps({"role": role, "content": content}, sort_keys=True, separators=(",", ":"),
+                             ensure_ascii=False).encode()).hexdigest()
+
+
+def api_request(rid, tail, base=None, keep=0, shape="S"):
+    return {"type": "api-request", "sessionId": "c1", "id": rid, "shapeHash": shape, "tail": tail,
+            "keep": keep, "thread": {"type": "continue" if base else "create"}, **({"base": base} if base else {})}
+
+
+def user_row(text, uuid):
+    return {"type": "user", "sessionId": "c1", "timestamp": T0, "uuid": uuid,
+            "message": {"role": "user", "content": text}}
+
+
+def blob(role, content):
+    return {"type": "api-request-blob", "sessionId": "c1", "hash": api_hash(role, content),
+            "message": {"role": role, "content": content}}
 
 
 def copilot_event(sid="p1", rid="r1", inp=100, at=T1):
@@ -628,8 +650,101 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(chars["skill_catalog"], len(skills))
         self.assertEqual(chars["subagent_reports"], len(report) + len("REPORT"))
         self.assertEqual(chars["tool_results"], len("FILE"))
-        self.assertEqual(chars["system_prompt"], len("SYSTEM"))
+        self.assertNotIn("system_prompt", chars, "a request-log blob is not a conversation message")
         self.assertEqual(chars["user_messages"], len("hi "))
+
+    def request_log_rows(self):
+        shape = {"type": "api-request-shape", "sessionId": "c1", "shapeHash": "S", "shape": {
+            "system": [{"type": "text", "text": "SYSTEM-PROMPT"}],
+            "tools": [{"name": "Bash", "description": "run", "input_schema": {"type": "object"}},
+                      {"name": "mcp__docs__search", "description": "find", "input_schema": {}},
+                      {"name": "mcp__web__fetch", "description": "get", "input_schema": {}, "defer_loading": True}]}}
+        system = [{"type": "text", "text": "Contents of /r/CLAUDE.md: rules"},
+                  {"type": "tool_addition", "tool": {"type": "tool_definition", "definition": {
+                      "name": "mcp__docs__lookup", "description": "look", "input_schema": {}}}}]
+        reference = [{"type": "tool_reference", "tool_name": "mcp__web__fetch"}]
+        first, second = claude(rid="q1", requestRef="R1"), claude("m2", "q2", at=T2, requestRef="R2")
+        first_hash = api_hash("assistant", first["message"]["content"])
+        hello = api_hash("user", [{"type": "text", "text": "hello"}])
+        again = api_hash("user", [{"type": "text", "text": "again"}])
+        return [shape, user_row("hello", "u1"), api_request("R1", [api_hash("system", system), hello]),
+                blob("system", system), first, user_row("again", "u2"),
+                api_request("R2", [first_hash, again, api_hash("user", reference)], base="R1", keep=2),
+                # Each request repeats its blobs; neither copy is a new message.
+                blob("system", system), blob("user", [{"type": "text", "text": "again"}]), blob("user", reference),
+                second]
+
+    def test_claude_request_log_is_exact_and_never_accumulates(self):
+        ctx = collect("claude", self.write("log.jsonl", self.request_log_rows()))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(chars, {
+            "system_prompt": len("SYSTEM-PROMPT"),
+            "tool_schemas": len("Bash") + len("run") + len('{"type":"object"}'),
+            "mcp_tools:docs": (len("mcp__docs__search") + len("find") + 2) + (len("mcp__docs__lookup") + len("look") + 2),
+            "mcp_tools:web": len("mcp__web__fetch") + len("get") + 2,
+            "instructions": len("Contents of /r/CLAUDE.md: rules"),
+            "user_messages": len("hello") + len("again"),
+            "assistant_messages": len(CANARY)})
+        self.assertEqual({c["quality"] for c in ctx["categories"]}, {"reconstructed"})
+        self.assertEqual((ctx["composition_source"], ctx["request_log_messages"], ctx["deferred_tools"]),
+                         ("request_log", 5, 0), "the referenced deferred tool counts once, as loaded")
+
+    def test_claude_repeated_requests_do_not_grow_the_system_prompt(self):
+        rows = self.request_log_rows()
+        # A third request with the same shape and no new messages.
+        rows += [api_request("R3", [], base="R2", keep=5), claude("m3", "q3", at=T3, requestRef="R3")]
+        ctx = collect("claude", self.write("again.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(chars["system_prompt"], len("SYSTEM-PROMPT"))
+        self.assertEqual(chars["instructions"], len("Contents of /r/CLAUDE.md: rules"))
+        self.assertEqual(chars["user_messages"], len("hello") + len("again"))
+
+    def test_claude_unresolved_request_message_falls_back_to_visible_rows(self):
+        rows = self.request_log_rows()
+        rows[6]["tail"].append("0" * 64)
+        ctx = collect("claude", self.write("partial.jsonl", rows))["contexts"][0]
+        by_name = {c["name"]: c for c in ctx["categories"]}
+        self.assertEqual(ctx["composition_source"], "request_log_partial")
+        self.assertEqual(ctx["request_log_unresolved_messages"], 1)
+        self.assertEqual(by_name["system_prompt"]["quality"], "reconstructed")
+        self.assertEqual(by_name["user_messages"]["quality"], "estimated")
+        self.assertEqual(by_name["user_messages"]["characters"], len("hello") + len("again"), "rows, not blob copies")
+
+    def test_claude_system_text_sections(self):
+        text = ("Note: /a was read before the last conversation was summarized.\n\n"
+                "Base directory for this skill: /s\n\n# Skill\n\nbody\n\n"
+                "# MCP Server Instructions\n\n## srv\n\nuse it\n\n# Environment\ncwd")
+        from usage_common import classify_system_text
+        parts = classify_system_text(text)
+        self.assertEqual(sum(parts.values()), len(text))
+        self.assertEqual(parts["harness_reminders"], len("Note: /a was read before the last conversation was summarized."))
+        self.assertEqual(parts["environment"], len("\n\n# Environment\ncwd"))
+        self.assertEqual(parts["mcp_instructions"], len("\n\n# MCP Server Instructions\n\n## srv\n\nuse it"))
+
+    def test_claude_title_precedence_and_fallback(self):
+        ai = {"type": "ai-title", "sessionId": "c1", "aiTitle": "Generated title"}
+        custom = {"type": "custom-title", "sessionId": "c1", "customTitle": "  My\nrename  "}
+        later_ai = {"type": "ai-title", "sessionId": "c1", "aiTitle": "Newer generated title"}
+        session = collect("claude", self.write("t.jsonl", [ai, custom, claude(), later_ai]))["sessions"][0]
+        self.assertEqual((session["title"], session["title_source"]), ("My rename", "custom"))
+        session = collect("claude", self.write("t2.jsonl", [ai, claude(), later_ai]))["sessions"][0]
+        self.assertEqual((session["title"], session["title_source"]), ("Newer generated title", "ai"))
+        session = collect("claude", self.write("t3.jsonl", [claude()]))["sessions"][0]
+        self.assertIsNone(session["title"])
+        self.write("projects/p/c1/subagents/agent-x.jsonl", [ai, claude(mid="s", rid="s")])
+        sub = collect("claude", self.root / "projects/p/c1/subagents/agent-x.jsonl")["sessions"][0]
+        self.assertIsNone(sub["title"], "a subagent does not inherit its parent's title")
+
+    def test_codex_thread_name_from_session_index_inside_root(self):
+        self.write("sessions/2026/10/17/rollout-child.jsonl", [meta(), turn(), native()])
+        self.write("session_index.jsonl", [
+            {"id": "child", "thread_name": "Later name", "updated_at": "2026-10-17T11:00:00Z"},
+            {"id": "child", "thread_name": "Old name", "updated_at": "2026-10-17T10:00:00Z"},
+            {"id": "other", "thread_name": "Unrelated", "updated_at": "2026-10-17T10:00:00Z"}])
+        session = collect("codex", self.root)["sessions"][0]
+        self.assertEqual((session["title"], session["title_source"]), ("Later name", "thread_name"))
+        narrower = collect("codex", self.root / "sessions")["sessions"][0]
+        self.assertIsNone(narrower["title"], "the index outside the selected root is not read")
 
     def test_codex_inter_agent_messages_are_subagent_reports(self):
         path = self.write("agents.jsonl", [meta(), turn(),

@@ -16,6 +16,9 @@ from usage_common import COUNTS, LISTS, copilot_preference, dataset, digest, num
 from usage_attribution import attribution_rank
 
 
+# Measurements and the values derived from them are replaced together, never mixed across copies.
+CONTEXT_MEASUREMENT_FIELDS = {"used_tokens", "window_tokens", "provider_percent", "computed_percent", "categories",
+                              "visible_estimated_tokens", "unattributed_tokens", "quality", "capacity_basis"}
 ATTRIBUTION_FIELDS = ("model", "reported_model", "provider", "model_attribution", "speed", "inference_geo", "service_tier")
 
 
@@ -80,6 +83,11 @@ def merge(*datasets: dict[str, Any]) -> dict[str, Any]:
                     refreshed = deepcopy(record)
                     if attribution_rank(old) > attribution_rank(record):
                         refreshed.update({f: old[f] for f in ATTRIBUTION_FIELDS if f in old})
+                    # Optional metadata the later copy lacks (a reported buffer, composition details) survives.
+                    for field, value in old.items():
+                        if (value is not None and refreshed.get(field) is None
+                                and field not in CONTEXT_MEASUREMENT_FIELDS):
+                            refreshed[field] = deepcopy(value)
                     records[key] = refreshed
                     continue
                 if kind in ("usage", "contexts"):
@@ -108,6 +116,9 @@ def merge(*datasets: dict[str, Any]) -> dict[str, Any]:
                     ends = [v for v in (old.get("end"), record.get("end")) if v]
                     old.update(start=min(starts) if starts else None, end=max(ends) if ends else None,
                                compactions=max(old.get("compactions") or 0, record.get("compactions") or 0))
+                    if record.get("title"):
+                        # The later collection reflects a rename.
+                        old.update(title=record["title"], title_source=record.get("title_source"))
         result[kind] = list(records.values())
     # Alternative accounting sources must reconcile across files AND ledger runs.
     groups: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
@@ -470,6 +481,9 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
         if prior is None or (context.get("observed_at") or "") >= (prior.get("observed_at") or ""):
             contexts_by_session[key] = context
     contexts = list(contexts_by_session.values())
+    titles = {(s.get("agent"), s.get("session_id")): s["title"] for s in data["sessions"] if s.get("title")}
+    for context in contexts:
+        context["title"] = titles.get((context.get("agent"), context.get("session_id")))
     quotas = [q for q in data["quotas"] if in_scope(q, "observed_at", account_scope=True)]
     summary = stats(rows)
     summary["unverified_model_requests"] = sum(r.get("request_count") if r.get("request_count") is not None else 1
@@ -530,10 +544,13 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
     for group in session_groups:
         items = [r for r in rows if str(r.get("agent")) + ":" + str(r.get("session_id")) == group["label"]]
         group["agent"] = items[0].get("agent")
+        group["session_id"] = items[0].get("session_id")
+        group["title"] = titles.get((group["agent"], group["session_id"]))
         models = {r.get("model") or "unknown" for r in items}
         group["model"] = next(iter(models)) if len(models) == 1 else "mixed models"
     report = {"schema_version": 1, "generated_at": generated, "mode": "session" if session_id else "usage",
-              "scope": {"since": start, "until": end, "timezone": tz_name, "session_id": session_id, "share": share},
+              "scope": {"since": start, "until": end, "timezone": tz_name, "session_id": session_id, "share": share,
+                        "session_title": next((t for (_, sid), t in titles.items() if session_id and sid == session_id), None)},
               "summary": summary, "requests": rows, "daily": _groups(rows, lambda r: date_key(r, 10)),
               "monthly": _groups(rows, lambda r: date_key(r, 7)), "models": _groups(rows, lambda r: r.get("model") or "unknown"),
               "sessions": session_groups,
@@ -551,7 +568,7 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
                                       if any(r.get("model") == key for r in all_rows)}},
               "methodology": ["Historical totals include measured/reconstructed request counters only; no character estimates.",
                               "Accounting-gap warnings cover selected source history and can extend outside the report period.",
-                              "Context categories estimate visible text; hidden schemas, prompts and multimodal content are unknown.",
+                              "Context categories estimate visible text. Claude Code request logs supply the exact system prompt, tool definitions and injected messages of the anchored request; elsewhere hidden schemas, prompts and multimodal content are unknown.",
                               "Local rolling usage is distinct from provider-defined quotas and can omit other devices/cloud work.",
                               "API-equivalent cost uses per-request reference rates, excludes unrecorded tool fees and is not a subscription bill."]}
     report["methodology"].append("Harness labels can hide proxy routes. Reported/unverified models are reference comparisons; use an explicit attribution map for GLM or other routed sessions. Known provider mismatches are unpriced.")
@@ -566,13 +583,19 @@ def pseudonymize(report: dict[str, Any]) -> dict[str, Any]:
     public_categories = {"instructions", "skill_catalog", "loaded_skills", "tool_schemas", "user_messages",
                          "assistant_messages", "tool_results", "tool_arguments", "environment",
                          "compaction_summary", "plugin_instructions", "system_prompt",
-                         "harness_reminders", "subagent_reports", "reasoning"}
+                         "harness_reminders", "subagent_reports", "reasoning", "mcp_instructions",
+                         "deferred_tool_list"}
     def visit(value, parent=""):
         if isinstance(value, dict):
             for key, item in value.items():
                 if key == "name" and parent == "categories" and item in public_categories:
                     continue
-                if key in sensitive and isinstance(item, str):
+                if key in ("title", "session_title"):
+                    # Titles are free text that can name clients; the pseudonymized ID is shown instead.
+                    value[key] = None
+                elif key == "name" and parent == "categories" and isinstance(item, str) and item.startswith("mcp_tools:"):
+                    value[key] = "mcp_tools:" + names.setdefault(item, "item-" + digest(salt, item)[:10])
+                elif key in sensitive and isinstance(item, str):
                     value[key] = names.setdefault(item, "item-" + digest(salt, item)[:10])
                 elif key == "label" and parent in ("sessions", "tasks", "attribution") and isinstance(item, str):
                     value[key] = names.setdefault(item, "item-" + digest(salt, item)[:10])

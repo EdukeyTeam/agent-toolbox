@@ -6,6 +6,7 @@ Missing counters and uncertain attribution remain unavailable rather than zero.
 from __future__ import annotations
 
 from collections import defaultdict
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -13,8 +14,9 @@ import sqlite3
 import time
 from typing import Any
 
-from usage_common import (classify_text, context_observation, copilot_preference, dataset, digest, jsonl,
-                          number, safe_name, source_info, text_chars, timestamp, warn)
+from usage_common import (classify_system_text, classify_text, clean_title, context_observation,
+                          copilot_preference, dataset, digest, jsonl, number, safe_name, source_info,
+                          text_chars, timestamp, warn)
 
 # Any is confined to untyped JSON / normalized interchange boundaries.
 JSON = dict[str, Any]
@@ -180,6 +182,8 @@ class Observations:
         self.parent: str | None = None
         self.calls: dict[str, JSON] = {}
         self.pending_results: dict[str, int] = {}
+        self.title: str | None = None
+        self.title_source: str | None = None
 
     def tick(self, at: str | None) -> None:
         if at:
@@ -278,7 +282,8 @@ class Observations:
         self.data["sessions"].append({"id": digest("session", self.agent, self.sid),
             "agent": self.agent, "session_id": self.sid, "parent_session_id": self.parent,
             "device": self.device, "origin": self.source.get("origin", "local"), "start": self.start,
-            "end": self.end, "compactions": self.compactions})
+            "end": self.end, "compactions": self.compactions, "title": self.title,
+            "title_source": self.title_source if self.title else None})
 
 
 def quota(data: JSON, source: JSON, agent: str, sid: str, raw: object,
@@ -534,6 +539,213 @@ def claude_counts(raw: JSON) -> JSON:
             "reasoning_tokens": count(raw, "reasoning_tokens", "thinking_tokens")}
 
 
+COMPACTION_SUMMARY = re.compile(r"\s*This session is being continued from a previous conversation")
+
+
+def claude_hash(message: JSON) -> str:
+    """Claude Code's request-log key: SHA-256 of the sorted, compact {role, content} JSON."""
+    return sha256(json.dumps({"content": message.get("content"), "role": message.get("role")},
+                             sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+
+
+def tool_category(name: str) -> str:
+    """Built-in tool schemas versus one category per MCP server (mcp__<server>__<tool>)."""
+    parts = name.split("__")
+    return "mcp_tools:" + safe_name(parts[1]) if name.startswith("mcp__") and len(parts) >= 3 else "tool_schemas"
+
+
+def tool_definition_chars(tool: JSON) -> int:
+    """Name, description and input schema as compact JSON; other entries (server tools) whole."""
+    if "input_schema" in tool or "description" in tool:
+        return (len(str(tool.get("name") or "")) + len(str(tool.get("description") or "")) +
+                len(json.dumps(tool.get("input_schema") or {}, ensure_ascii=False, separators=(",", ":"))))
+    return len(json.dumps(tool, ensure_ascii=False, separators=(",", ":")))
+
+
+def tool_references(value: object) -> list[str]:
+    """Names of deferred tools a tool search result expands into the conversation."""
+    names: list[str] = []
+    if isinstance(value, list):
+        for item in value:
+            item = obj(item)
+            if item.get("type") == "tool_reference" and item.get("tool_name"):
+                names.append(safe_name(item["tool_name"]))
+    return names
+
+
+def claude_message_chars(message: JSON, call_names: dict[str, str]) -> dict[str, int]:
+    """Content-free category sizes of one API message; tool definitions keep their name for deduplication."""
+    role = str(message.get("role") or "user")
+    content = message.get("content")
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content if isinstance(content, list) else []
+    out: dict[str, int] = defaultdict(int)
+    for block in blocks:
+        block = obj(block)
+        kind = block.get("type")
+        if kind == "text" and isinstance(block.get("text"), str):
+            text = block["text"]
+            if role == "system":
+                parts = classify_system_text(text)
+            elif role == "user" and COMPACTION_SUMMARY.match(text):
+                parts = {"compaction_summary": len(text)}
+            else:
+                parts = classify_text(text, role)
+            for name, n in parts.items():
+                out[name] += n
+        elif kind == "tool_use":
+            args = block.get("input")
+            call_names[str(block.get("id"))] = str(block.get("name") or "")
+            out["tool_arguments"] += len(args if isinstance(args, str) else json.dumps(args))
+        elif kind == "tool_result":
+            name = call_names.get(str(block.get("tool_use_id")), "").lower()
+            out["subagent_reports" if name in SUBAGENT_TOOLS else "tool_results"] += text_chars(block.get("content"))
+            for ref in tool_references(block.get("content")):
+                out["ref:" + ref] = 0
+        elif kind == "tool_reference" and block.get("tool_name"):
+            out["ref:" + safe_name(block["tool_name"])] = 0
+        elif kind == "tool_addition":
+            definition = obj(obj(block.get("tool")).get("definition"))
+            if definition:
+                out["tooldef:" + safe_name(definition.get("name"))] = tool_definition_chars(definition)
+    return dict(out)
+
+
+class ClaudeRequestLog:
+    """Claude Code's content-addressed request log, reduced to sizes while streaming.
+
+    `api-request` rows name a base request, how many of its messages are kept and the
+    hashes appended; `api-request-shape` rows carry the exact system blocks and tool
+    definitions; `api-request-blob` rows carry messages absent from ordinary rows.
+    Ordinary user rows and assistant messages (blocks merged by message ID) are keyed
+    by the same content hash, so a request's message list resolves without text.
+    """
+    def __init__(self) -> None:
+        self.shapes: dict[str, JSON] = {}
+        self.requests: dict[str, JSON] = {}
+        self.messages: dict[str, tuple[str, dict[str, int]]] = {}
+        self.call_names: dict[str, str] = {}
+        self.pending: dict[str, dict[str, list]] = {}
+        self.user_run: list = []
+        self.user_rows = 0
+
+    def shape(self, row: JSON) -> None:
+        shape = obj(row.get("shape"))
+        tools: dict[str, int] = defaultdict(int)
+        deferred: dict[str, int] = {}
+        for tool in shape.get("tools") or []:
+            tool = obj(tool)
+            name = safe_name(tool.get("name"))
+            if tool.get("defer_loading"):
+                deferred[name] = tool_definition_chars(tool)
+            else:
+                tools[tool_category(name)] += tool_definition_chars(tool)
+        self.shapes[str(row.get("shapeHash"))] = {
+            "system": sum(text_chars(b) for b in shape.get("system") or [] if isinstance(b, dict)),
+            "tools": dict(tools), "deferred": deferred}
+
+    def request(self, row: JSON) -> None:
+        self.flush()
+        keep = number(row.get("keep"))
+        self.requests[str(row.get("id"))] = {"base": row.get("base"), "keep": int(keep or 0),
+            "tail": [str(h) for h in row.get("tail") or []], "shape": str(row.get("shapeHash"))}
+
+    def blob(self, row: JSON) -> None:
+        message = obj(row.get("message"))
+        self.messages[str(row.get("hash"))] = (str(message.get("role") or "user"),
+                                               claude_message_chars(message, self.call_names))
+
+    def user(self, message: JSON) -> None:
+        summary = ("user", claude_message_chars(message, self.call_names))
+        self.messages.setdefault(claude_hash(message), summary)
+        content = message.get("content")
+        if isinstance(content, str):
+            # A string prompt is sent as one text block.
+            self.messages.setdefault(claude_hash({"role": "user", "content": [{"type": "text", "text": content}]}), summary)
+        # Consecutive user rows (parallel tool results) are sent as one merged message.
+        self.user_run.extend(content if isinstance(content, list) else [{"type": "text", "text": content}])
+        self.user_rows += 1
+        if self.user_rows > 1:
+            merged = {"role": "user", "content": self.user_run}
+            self.messages.setdefault(claude_hash(merged), ("user", claude_message_chars(merged, self.call_names)))
+
+    def assistant(self, mid: str, uuid: str, blocks: list) -> None:
+        self.user_run, self.user_rows = [], 0
+        parts = self.pending.setdefault(mid, {})
+        parts[uuid] = [json.dumps(b, sort_keys=True, separators=(",", ":"), ensure_ascii=False) for b in blocks]
+        claude_message_chars({"role": "assistant", "content": blocks}, self.call_names)
+
+    def flush(self) -> None:
+        """A new request means the previous response is complete: key it by content hash."""
+        for mid, parts in self.pending.items():
+            encoded = [b for blocks in parts.values() for b in blocks]
+            key = sha256(('{"content":[' + ",".join(encoded) + '],"role":"assistant"}').encode()).hexdigest()
+            content = [json.loads(b) for b in encoded]
+            self.messages.setdefault(key, ("assistant", claude_message_chars(
+                {"role": "assistant", "content": content}, self.call_names)))
+        self.pending.clear()
+
+    def hashes(self, request_id: str) -> list[str] | None:
+        chain: list[JSON] = []
+        current: object = request_id
+        while current is not None:
+            if current not in self.requests or len(chain) > len(self.requests):
+                return None
+            chain.append(self.requests[current])
+            current = self.requests[current]["base"]
+        result: list[str] = []
+        for entry in reversed(chain):
+            result = result[:entry["keep"]] + entry["tail"]
+        return result
+
+    def composition(self, request_id: str | None, visible: dict[str, int]) -> tuple[dict[str, int], dict[str, str], JSON] | None:
+        """Categories of one request: exact when every message resolves, else system parts plus visible rows."""
+        self.flush()
+        request = self.requests.get(str(request_id)) if request_id else None
+        hashes = self.hashes(str(request_id)) if request else None
+        if hashes is None:
+            return None
+        unresolved = sum(h not in self.messages for h in hashes)
+        exact: dict[str, int] = defaultdict(int)
+        definitions: dict[str, int] = {}
+        references: set[str] = set()
+        for h in hashes:
+            role, summary = self.messages.get(h, ("", {}))
+            if unresolved and role != "system":
+                continue
+            for key, n in summary.items():
+                if key.startswith("tooldef:"):
+                    definitions[key[8:]] = n
+                elif key.startswith("ref:"):
+                    references.add(key[4:])
+                else:
+                    exact[key] += n
+        shape = self.shapes.get(request["shape"])
+        if shape:
+            exact["system_prompt"] += shape["system"]
+            for key, n in shape["tools"].items():
+                exact[key] += n
+            for name in references - definitions.keys():
+                if name in shape["deferred"]:
+                    definitions[name] = shape["deferred"][name]
+        for name, n in definitions.items():
+            exact[tool_category(name)] += n
+        chars = dict(exact)
+        qualities = {name: "reconstructed" for name in exact}
+        if unresolved:
+            for name, n in visible.items():
+                chars[name] = chars.get(name, 0) + n
+                if n:
+                    qualities[name] = "estimated"
+        deferred = shape["deferred"] if shape else {}
+        loaded = set(definitions)
+        extra = {"composition_source": "request_log_partial" if unresolved else "request_log",
+                 "request_log_messages": len(hashes), "request_log_unresolved_messages": unresolved,
+                 "shape_recorded": shape is not None,
+                 "deferred_tools": len(set(deferred) - loaded),
+                 "deferred_tool_characters": sum(n for k, n in deferred.items() if k not in loaded)}
+        return chars, qualities, extra
+
+
 def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
             selected: str | None) -> None:
     obs: Observations | None = None
@@ -542,6 +754,9 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
     # The model a capacity was observed with; None until the next assistant request binds it.
     window_model: str | None = None
     request_counts: dict[str, JSON] = {}
+    log = ClaudeRequestLog()
+    anchor_ref: object = None
+    titles: dict[str, str] = {}
     for line, row in jsonl(path, data, source):
         message = obj(row.get("message"))
         sid = identifier(row.get("sessionId"), path.stem)
@@ -555,12 +770,29 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
             obs.parent = identifier(parent or row.get("parentSessionId"), "unknown") if (
                 parent or row.get("parentSessionId")) else None
             source["session_id"] = sid
+        kind = row.get("type")
+        # The request log describes what was sent; it never adds conversation messages itself.
+        if kind == "api-request-shape":
+            log.shape(row)
+            continue
+        if kind == "api-request":
+            log.request(row)
+            continue
+        if kind == "api-request-blob":
+            log.blob(row)
+            continue
+        if kind in ("ai-title", "custom-title"):
+            title = clean_title(row.get("aiTitle" if kind == "ai-title" else "customTitle"))
+            if title and not parent:
+                titles[kind] = title
+            continue
         at = stamp(row)
         obs.tick(at)
         if row.get("type") == "subagent_completed" or row.get("subtype") == "subagent_completed":
             continue
         if row.get("subtype") == "compact_boundary" or row.get("type") == "compact_boundary":
             obs.compact(at, [])
+            anchor_ref = None
             continue
         if number(row.get("model_context_window")) is not None:
             window, window_model = number(row["model_context_window"]), None
@@ -573,7 +805,13 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
         # earlier snapshots of that same block.
         block_id = row.get("uuid") or mid or line
         blocks = message.get("content", [])
-        if isinstance(blocks, str):
+        if kind == "user" and message:
+            log.user(message)
+        elif kind == "assistant" and mid and isinstance(blocks, list):
+            log.assistant(str(mid), str(block_id), blocks)
+        if kind == "user" and row.get("isCompactSummary"):
+            obs.inv.add(str(block_id), blocks, category="compaction_summary")
+        elif isinstance(blocks, str):
             obs.inv.add(str(block_id), blocks, str(message.get("role", row.get("type", "user"))))
         elif isinstance(blocks, list):
             for i, block in enumerate(blocks):
@@ -616,7 +854,18 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
             window = None
         window_model = record["model"]
         obs.anchor(at, previous["input_tokens"], window, record["model"])
+        anchor_ref = row.get("requestRef")
     if obs:
+        obs.title = titles.get("custom-title") or titles.get("ai-title")
+        obs.title_source = "custom" if titles.get("custom-title") else "ai" if obs.title else None
+        context = obs.context
+        found = log.composition(anchor_ref, obs.inv.chars()) if context is not None else None
+        if context is not None and found is not None:
+            chars, qualities, extra = found
+            keep = {k: context[k] for k in ("source_id", "device", "origin", "retention_status") if k in context}
+            obs.context = context_observation("claude", obs.sid, context["observed_at"], chars,
+                context["used_tokens"], context["window_tokens"], context["compactions"], context["model"],
+                qualities, **keep, **extra)
         obs.finish()
 
 
@@ -1020,6 +1269,18 @@ def _discover(agent: str, path: Path, selected: str | None) -> list[Path]:
     return sorted(found, key=str)
 
 
+def _codex_titles(path: Path, device: str) -> dict[str, str]:
+    """Thread names from Codex's session index; the latest update of each thread wins."""
+    latest: dict[str, tuple[str, str]] = {}
+    for _, row in jsonl(path, dataset(), source_info(path, "codex", device)):
+        sid, name = row.get("id"), clean_title(row.get("thread_name"))
+        if isinstance(sid, str) and name:
+            when = str(row.get("updated_at") or "")
+            if sid not in latest or when >= latest[sid][0]:
+                latest[sid] = (when, name)
+    return {sid: name for sid, (_, name) in latest.items()}
+
+
 def collect(agent: str, path: Path, device: str = "local", account: str = "local",
             session: str | None = None) -> JSON:
     """Collect numeric observations from an eligible file or native data root."""
@@ -1078,6 +1339,13 @@ def collect(agent: str, path: Path, device: str = "local", account: str = "local
             ends = [x for x in (old["end"], row["end"]) if x]
             old.update(start=min(starts) if starts else None, end=max(ends) if ends else None,
                        compactions=max(old["compactions"], row["compactions"]))
+            if row.get("title") and not old.get("title"):
+                old.update(title=row["title"], title_source=row.get("title_source"))
+    if agent == "codex" and path.is_dir() and (path / "session_index.jsonl").is_file():
+        names = _codex_titles(path / "session_index.jsonl", device)
+        for row in sessions.values():
+            if row["session_id"] in names:
+                row.update(title=names[row["session_id"]], title_source="thread_name")
     data["sessions"] = list(sessions.values())
     data["warnings"] = list({w["id"]: w for w in data["warnings"]}.values())
     return data
