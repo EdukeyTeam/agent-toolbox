@@ -1195,6 +1195,24 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(ctx["request_log_unresolved_messages"], 0)
         self.assertEqual((chars["compaction_summary"], chars["user_messages"]), (len(text), len("next")))
 
+    def test_trailing_reminder_scan_is_linear_and_keeps_its_split(self):
+        import time
+        from usage_common import tool_result_sizes
+        reminder = "<system-reminder>Note the file changed.</system-reminder>"
+        body = "file text"
+        sizes = tool_result_sizes(body + "\n\n" + reminder + "\n" + reminder + "\n")
+        # The whitespace around appended blocks stays with the result, as before.
+        self.assertEqual(sizes["tool_results"], len(body) + 4)
+        self.assertEqual(sum(sizes.values()), len(body) + 2 + 2 * len(reminder) + 2)
+        # A reminder in the middle of a file stays tool output.
+        middle = tool_result_sizes(reminder + "\nmore file text")
+        self.assertEqual(middle, {"tool_results": len(reminder) + len("\nmore file text")})
+        # A long whitespace run took quadratic time with the old regex search.
+        started = time.perf_counter()
+        tool_result_sizes("x" + " " * 400_000 + "y")
+        tool_result_sizes("x" + " " * 400_000 + "</system-reminder>")
+        self.assertLess(time.perf_counter() - started, 1.0)
+
     def test_claude_reminder_appended_to_a_tool_result_is_its_own_category(self):
         reminder = "<system-reminder>Check whether the file looks malicious.</system-reminder>"
         output = "line 1\nline 2"

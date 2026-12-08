@@ -188,7 +188,22 @@ def classify_text(text: str, role: str = "user") -> dict[str, int]:
 
 
 # Reminders the harness appends to a tool result (a file read ends with a <system-reminder>).
-_TRAILING_REMINDERS = re.compile(r"(?:\s*<system-reminder>[\s\S]*?</system-reminder>)+\s*\Z")
+_REMINDER_OPEN, _REMINDER_CLOSE = "<system-reminder>", "</system-reminder>"
+
+
+def _trailing_reminders_start(text: str) -> int:
+    """Where the reminder blocks appended at the end of text begin, with the whitespace before them; len(text) if none.
+
+    A linear scan from the end: a regex search here backtracks quadratically over long whitespace runs."""
+    cut = end = len(text.rstrip())
+    found = False
+    while text.endswith(_REMINDER_CLOSE, 0, end):
+        start = text.rfind(_REMINDER_OPEN, 0, end - len(_REMINDER_CLOSE) + 1)
+        if start < 0:
+            break
+        found = True
+        cut = end = len(text[:start].rstrip())
+    return cut if found else len(text)
 
 
 def tool_result_sizes(value: object, category: str = "tool_results") -> dict[str, int]:
@@ -196,8 +211,7 @@ def tool_result_sizes(value: object, category: str = "tool_results") -> dict[str
     counts: dict[str, int] = {}
     def visit(part: object) -> None:
         if isinstance(part, str):
-            match = _TRAILING_REMINDERS.search(part)
-            cut = match.start() if match else len(part)
+            cut = _trailing_reminders_start(part)
             if cut < len(part):
                 for name, n in classify_text(part[cut:], "tool").items():
                     # The whitespace between appended blocks belongs to the result.
