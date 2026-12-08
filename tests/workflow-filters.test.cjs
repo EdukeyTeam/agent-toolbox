@@ -8,6 +8,7 @@ const root = path.resolve(__dirname, '..');
 const files = {
   node: 'test-skills.yml', python: 'test-python.yml', semantic: 'test-semantic.yml',
   native: 'test-native.yml', package: 'test-plugin.yml', workflow: 'validate-workflows.yml',
+  usage: 'test-usage-analytics.yml', atlassian: 'test-atlassian-windows.yml', published: 'test-published-paths.yml',
 };
 const workflows = Object.fromEntries(Object.entries(files).map(([key, file]) => {
   const source = path.join(root, '.github/workflows', file);
@@ -33,17 +34,32 @@ function selected(paths, event) {
 }
 const legacy = 'skills/legacy-codebase-workflows/';
 const cases = [
-  ['evaluation helper', ['evals/retrieval/results/embeddings/vector-scan-source.py'], ['python']],
-  ['evaluation instructions', ['evals/retrieval/questions/dev2-README.md'], ['python']],
-  ['repository docs', ['README.md', 'AGENTS.md', 'docs/ci.md', '.github/PULL_REQUEST_TEMPLATE.md'], []],
+  ['evaluation helper', ['evals/retrieval/results/embeddings/vector-scan-source.py'], ['published']],
+  ['evaluation instructions', ['evals/retrieval/questions/dev2-README.md'], ['published']],
+  ['evaluation corpora', ['evals/retrieval/corpora.json'], ['published']],
+  ['repository docs', ['README.md', 'AGENTS.md', '.github/PULL_REQUEST_TEMPLATE.md'], []],
+  ['docs page', ['docs/ci.md'], ['published']],
+  ['nested docs page', ['docs/ADR/002-local-retrieval-engine.md'], ['published']],
+  ['published-path scan', ['tests/test_legacy_eval_paths.py'], ['published', 'python']],
   ['Rust contributor docs', ['src/legacy-repo-map/README.md'], []],
   ['skill metadata', [legacy + 'SKILL.md'], ['node', 'package']],
   ['skill references', [legacy + 'references/repomix.md', 'skills/write-agents-md/references/web-workflow.md'], ['package']],
   ['legacy intake template', [legacy + 'templates/repository-intake.md'], ['package']],
   ['runtime Markdown template', ['skills/write-agents-md/assets/web-AGENTS.md'], ['node', 'package']],
-  ['Atlassian Python runtime', ['skills/atlassian-onprem-safe/scripts/atlassian.py'], ['node', 'package']],
-  ['Atlassian Python tests', ['tests/test_atlassian_onprem.py'], ['node']],
-  ['Atlassian fake server fixture', ['tests/fixtures/atlassian_fake_server.py'], ['node']],
+  ['Atlassian Python runtime', ['skills/atlassian-onprem-safe/scripts/atlassian.py'], ['atlassian', 'node', 'package']],
+  ['Atlassian Python tests', ['tests/test_atlassian_onprem.py'], ['atlassian', 'node']],
+  ['Atlassian fake server fixture', ['tests/fixtures/atlassian_fake_server.py'], ['atlassian', 'node']],
+  ['Atlassian instructions', ['skills/atlassian-onprem-safe/SKILL.md'], ['node', 'package']],
+  ['Atlassian Windows workflow', ['.github/workflows/test-atlassian-windows.yml'], ['atlassian', 'node', 'workflow']],
+  ['other skill instructions', ['skills/write-prd/SKILL.md'], ['node', 'package']],
+  ['usage analytics script', ['skills/agent-usage-analytics/scripts/usage_accounting.py'], ['node', 'package', 'usage']],
+  ['usage analytics pricing', ['skills/agent-usage-analytics/assets/pricing.json'], ['node', 'package', 'usage']],
+  ['usage analytics dashboard', ['skills/agent-usage-analytics/assets/dashboard.html'], ['node', 'package', 'usage']],
+  ['usage analytics instructions', ['skills/agent-usage-analytics/SKILL.md'], ['node', 'package']],
+  ['usage analytics license', ['skills/agent-usage-analytics/LICENSE.txt'], ['node', 'package']],
+  ['usage analytics references', ['skills/agent-usage-analytics/references/sources.md'], ['package']],
+  ['usage analytics Python tests', ['tests/usage-analytics/test_collectors.py'], ['usage']],
+  ['usage analytics Node test', ['tests/usage-analytics.test.cjs'], ['node', 'usage']],
   ['Node skill code', ['skills/cloudflare-safe/scripts/lib.mjs'], ['node', 'package']],
   ['Rust code and lock', ['src/legacy-repo-map/src/main.rs', 'src/legacy-repo-map/Cargo.lock'], ['native']],
   ['mapper Python', [legacy + 'scripts/repo_map.py'], ['native', 'package', 'python']],
@@ -80,7 +96,7 @@ const cases = [
   ['ignore rules with documentation', ['.gitignore', 'README.md'], []],
   ['ignore rules with Rust code', ['.gitignore', 'src/legacy-repo-map/src/main.rs'], ['native']],
   ['irrelevant root assets', ['assets/logo.png'], []],
-  ['mixed docs and Rust', ['docs/ci.md', 'src/legacy-repo-map/src/main.rs'], ['native']],
+  ['mixed docs and Rust', ['docs/ci.md', 'src/legacy-repo-map/src/main.rs'], ['native', 'published']],
 ];
 for (const [label, paths, expected] of cases) {
   test(`built-in CI filters: ${label}`, () => {

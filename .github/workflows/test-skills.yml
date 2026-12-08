@@ -47,15 +47,3 @@ jobs:
           python-version: '3.12'
       - run: npm ci
       - run: npm test
-
-  atlassian-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-      - name: Test Atlassian stdlib wrappers and Windows file ACLs
-        run: python -B -m unittest discover -s tests -p test_atlassian_onprem.py -v

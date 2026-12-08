@@ -13,8 +13,6 @@ on:
       - 'scripts/check-legacy-release.py'
       - 'scripts/legacy-release.py'
       - 'tests/test_legacy_*.py'
-      - 'evals/retrieval/**/*.py'
-      - 'evals/retrieval/**/*.md'
       - '.github/workflows/test-python.yml'
       # Vendor/license provenance checks depend on checkout bytes.
       - '.gitattributes'
@@ -42,7 +40,7 @@ jobs:
       matrix:
         # macOS is opt-in (ten times the Linux rate): a manual run with include_macos, or repository variable TEST_MACOS=true.
         os: ${{ fromJSON((vars.TEST_MACOS == 'true' || inputs.include_macos == true) && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest","windows-latest"]') }}
-        python: ['3.12', '3.13', '3.14']
+        python: ['3.12']  # oldest supported only; see docs/ci.md
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
