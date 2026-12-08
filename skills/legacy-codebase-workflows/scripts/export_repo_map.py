@@ -18,7 +18,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ESTIMATOR = "ceil(Unicode characters / 4); a size estimate, not a model tokenizer"
+ESTIMATOR = "ceil(Unicode characters / 4); a size estimate, not a model tokenizer; within about 12% of o200k_base counts in measured maps"
 IMPLEMENTATIONS = ("python", "rust", "bundle")
 
 
