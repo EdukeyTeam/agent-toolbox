@@ -18,7 +18,7 @@ from typing import Any
 
 from usage_common import (classify_system_text, classify_text, clean_title, compact_json, context_observation,
                           copilot_preference, dataset, digest, jsonl, number, prefer_title, safe_name, source_info,
-                          text_chars, timestamp, warn)
+                          text_chars, timestamp, tool_result_sizes, warn)
 
 # Any is confined to untyped JSON / normalized interchange boundaries.
 JSON = dict[str, Any]
@@ -119,6 +119,9 @@ class Inventory:
         self.known = known
 
     def add(self, key: str, value: object, role: str = "user", category: str | None = None) -> None:
+        if category == "tool_results":
+            self.entries[key] = tool_result_sizes(value)
+            return
         if category:
             self.entries[key] = {category: text_chars(value)}
             return
@@ -596,11 +599,18 @@ def _js_json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
 def canonical_json(value: object) -> str:
-    """Sorted compact JSON as JavaScript's JSON.stringify writes it, which computed the request-log hash."""
-    if not _needs_js_numbers(value):
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return _js_json(value)
+    """Sorted compact JSON as JavaScript's JSON.stringify writes it, which computed the request-log hash.
+
+    A lone surrogate (text cut inside an emoji) is written as a lowercase escape, as well-formed
+    JSON.stringify does; parsed JSON never holds a valid pair as two separate code points.
+    """
+    text = (json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            if not _needs_js_numbers(value) else _js_json(value))
+    return _LONE_SURROGATE.sub(lambda m: "\\u%04x" % ord(m.group()), text)
 
 
 def claude_hash(message: JSON) -> str:
@@ -686,7 +696,11 @@ def claude_message_chars(message: JSON, call_names: dict[str, str], compact_summ
             out["tool_arguments"] += len(args if isinstance(args, str) else compact_json(args))
         elif kind == "tool_result" or (isinstance(kind, str) and kind.endswith("_tool_result")):
             name = call_names.get(str(block.get("tool_use_id")), "").lower()
-            out["subagent_reports" if name in SUBAGENT_TOOLS else "tool_results"] += text_chars(block.get("content"))
+            if name in SUBAGENT_TOOLS:
+                out["subagent_reports"] += text_chars(block.get("content"))
+            else:
+                for category, n in tool_result_sizes(block.get("content")).items():
+                    out[category] += n
             out["nontext"] += non_text_blocks(block.get("content"))
             for ref in tool_references(block.get("content")):
                 out["ref:" + ref] = 0
@@ -722,6 +736,9 @@ class ClaudeRequestLog:
         self.pending: dict[str, dict[str, list]] = {}
         self.user_run: list = []
         self.user_rows = 0
+        # Category sizes of the run's rows, each classified with its own compact-summary flag.
+        self.user_sizes: dict[str, int] = {}
+        self.user_summary = False
         self.broken = False
 
     def shape(self, row: JSON) -> None:
@@ -757,8 +774,11 @@ class ClaudeRequestLog:
             "tail": list(tail), "shape": str(row.get("shapeHash"))}
 
     def blob(self, row: JSON) -> None:
-        message = obj(row.get("message"))
-        key = str(row.get("hash"))
+        message, key = row.get("message"), row.get("hash")
+        # A blob without a usable message leaves its hash unresolved rather than resolved as empty.
+        if (not isinstance(key, str) or not isinstance(message, dict) or not isinstance(message.get("role"), str)
+                or not isinstance(message.get("content"), (str, list))):
+            return
         chars = claude_message_chars(message, self.call_names)
         if key not in self.summaries:
             self.messages[key] = (str(message.get("role") or "user"), chars)
@@ -782,18 +802,27 @@ class ClaudeRequestLog:
         # Consecutive user rows (parallel tool results) are sent as one merged message.
         self.user_run.extend(content if isinstance(content, list) else [{"type": "text", "text": content}])
         self.user_rows += 1
+        for name, n in summary[1].items():
+            # A tool definition is a size, not a count: the same definition twice is one definition.
+            self.user_sizes[name] = max(self.user_sizes.get(name, 0), n) if name.startswith("tooldef:") else (
+                self.user_sizes.get(name, 0) + n)
+        self.user_summary = self.user_summary or compact_summary
         if self.user_rows > 1:
-            merged = {"role": "user", "content": self.user_run}
-            self.messages.setdefault(claude_hash(merged), ("user", claude_message_chars(merged, self.call_names)))
+            merged_key, merged = claude_hash({"role": "user", "content": self.user_run}), ("user", dict(self.user_sizes))
+            if self.user_summary:
+                self.messages[merged_key] = merged
+                self.summaries.add(merged_key)
+            else:
+                self.messages.setdefault(merged_key, merged)
 
     def compacted(self) -> None:
         """Rows before a compaction boundary never merge with rows after it."""
         self.flush()
         self.pending.clear()
-        self.user_run, self.user_rows = [], 0
+        self.user_run, self.user_rows, self.user_sizes, self.user_summary = [], 0, {}, False
 
     def assistant(self, mid: str, uuid: str, blocks: list) -> None:
-        self.user_run, self.user_rows = [], 0
+        self.user_run, self.user_rows, self.user_sizes, self.user_summary = [], 0, {}, False
         parts = self.pending.setdefault(mid, {})
         parts[uuid] = [canonical_json(b) for b in blocks]
         claude_message_chars({"role": "assistant", "content": blocks}, self.call_names)
@@ -817,10 +846,16 @@ class ClaudeRequestLog:
         chain: list[JSON] = []
         current: str | None = request_id
         while current is not None:
-            if current not in self.requests or len(chain) > len(self.requests):
+            if len(chain) > len(self.requests):
                 return None
+            if current not in self.requests:
+                if not chain:
+                    return None
+                # A missing base: its kept messages count as one unresolved span, the tail still resolves.
+                break
             chain.append(self.requests[current])
-            current = self.requests[current]["base"]
+            # A request that keeps nothing needs no base messages.
+            current = self.requests[current]["base"] if self.requests[current]["keep"] > 0 else None
         result: list[str | int] = []
         for entry in reversed(chain):
             kept: list[str | int] = []

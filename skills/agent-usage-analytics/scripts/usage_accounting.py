@@ -72,6 +72,8 @@ def _reconcile_legacy_endpoints(rows: list[dict[str, Any]], warnings: list[dict[
 def merge(*datasets: dict[str, Any]) -> dict[str, Any]:
     """Stable identities reconcile duplicate files; counts are never additive."""
     result = dataset()
+    # The end of the session copy that supplied each merged title, not the merged session end.
+    title_ends: dict[str, Any] = {}
     for kind in LISTS:
         records: dict[str, dict[str, Any]] = {}
         for data in datasets:
@@ -79,6 +81,8 @@ def merge(*datasets: dict[str, Any]) -> dict[str, Any]:
                 key = record.get("id") or digest(kind, record)
                 if key not in records:
                     records[key] = deepcopy(record)
+                    if kind == "sessions":
+                        title_ends[key] = record.get("end")
                     continue
                 old = records[key]
                 if kind == "contexts" and _measured(record) >= _measured(old):
@@ -95,6 +99,12 @@ def merge(*datasets: dict[str, Any]) -> dict[str, Any]:
                             refreshed[field] = deepcopy(value)
                     records[key] = refreshed
                     continue
+                if kind == "contexts":
+                    # The kept copy still gains optional metadata (a reported buffer) only the other one has.
+                    for field, value in record.items():
+                        if (value is not None and old.get(field) is None
+                                and field not in CONTEXT_MEASUREMENT_FIELDS and field not in ATTRIBUTION_FIELDS):
+                            old[field] = deepcopy(value)
                 if kind in ("usage", "contexts"):
                     # An unknown model collected before its turn context arrived must not block the resolved one.
                     resolves_unknown = (old.get("model") == "unknown" and record.get("model") not in (None, "unknown")
@@ -117,13 +127,14 @@ def merge(*datasets: dict[str, Any]) -> dict[str, Any]:
                 elif kind == "sources":
                     records[key] = deepcopy(record)
                 elif kind == "sessions":
-                    retitle = prefer_title(old, record)
+                    retitle = prefer_title(dict(old, end=title_ends.get(key, old.get("end"))), record)
                     starts = [v for v in (old.get("start"), record.get("start")) if v]
                     ends = [v for v in (old.get("end"), record.get("end")) if v]
                     old.update(start=min(starts) if starts else None, end=max(ends) if ends else None,
                                compactions=max(old.get("compactions") or 0, record.get("compactions") or 0))
                     if retitle:
                         old.update(title=record["title"], title_source=record.get("title_source"))
+                        title_ends[key] = record.get("end")
         result[kind] = list(records.values())
     # Alternative accounting sources must reconcile across files AND ledger runs.
     groups: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
@@ -488,6 +499,8 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
         if row.get("kind") == "skill":
             session_skills[(row.get("agent"), row.get("session_id"))].add(row.get("name", "unknown"))
     loaded_skills: dict[tuple, int] = defaultdict(int)
+    # Each size converts with its own session's model before sizes from several sessions are summed.
+    loaded_tokens: dict[tuple, int] = defaultdict(int)
     for context in contexts:
         invoked = session_skills.get((context.get("agent"), context.get("session_id")), set())
         for item in context.get("loaded_skill_sizes") or []:
@@ -498,6 +511,9 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
                     name = matches[0] if len(matches) == 1 else None if matches else name
                 if name is not None:
                     loaded_skills[(context.get("agent"), name)] += item["characters"]
+                    loaded_tokens[(context.get("agent"), name)] += estimate_tokens(
+                        item["characters"], context["model"] if context.get("model") not in (None, "unknown")
+                        else tool_model(context))
     ranked: dict[str, list[dict[str, Any]]] = {"tools": [], "skills": []}
     for kind in ("tool", "skill"):
         grouped: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
@@ -519,8 +535,7 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
                 loaded = loaded_skills.get((agent, name))
                 entry["loaded_chars"] = loaded
                 if loaded is not None:
-                    model = next((tool_model(i) for i in items if tool_model(i)), None)
-                    entry["estimated_tokens"] = (tokens or 0) + estimate_tokens(loaded, model)
+                    entry["estimated_tokens"] = (tokens or 0) + loaded_tokens[(agent, name)]
                     entry["quality"] = "loaded skill text in the latest context plus visible tool content; not causal cost"
             ranked["skills" if kind == "skill" else "tools"].append(entry)
     for values in ranked.values():

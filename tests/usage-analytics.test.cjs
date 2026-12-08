@@ -296,3 +296,27 @@ test('dashboard: the section bar uses short labels and keeps full headings as ti
   assert.match(source, /coverage: 'Coverage & warnings', method: 'Methodology'/);
   assert.match(source, /text: TOC_LABELS\[key\] \|\| secs\[key\]\.title, title: secs\[key\]\.title/);
 });
+
+test('dashboard: the cache hit rate covers only rows that report both counters', () => {
+  const source = dashboardSource();
+  const piece = (start, end) => {
+    const from = source.indexOf(start);
+    const to = source.indexOf(end, from + start.length);
+    assert.ok(from >= 0 && to > from, `dashboard section not found: ${start}`);
+    return source.slice(from, to);
+  };
+  const code = [piece('  function isNum(v)', '\n  function rows(v)'), piece('  function text(v)', '\n  function trunc(s, n)'),
+    piece('  var METRIC_FIELDS', '\n  function groupBy(')].join('\n') +
+    '\nthis.api = { newMetrics: newMetrics, addTo: addTo, finish: finish };';
+  const sandbox = {};
+  vm.runInNewContext(code, sandbox);
+  const { newMetrics, addTo, finish } = sandbox.api;
+  const m = newMetrics('All');
+  addTo(m, { input_tokens: 1000, cache_read_tokens: 250, output_tokens: 10 });
+  addTo(m, { input_tokens: null, cache_read_tokens: 5000, output_tokens: 10 });
+  addTo(m, { input_tokens: 4000, cache_read_tokens: null, output_tokens: 10 });
+  const done = finish(m);
+  assert.equal(done.cache_hit_percent, 25, 'not 5250 / 5000 or 5250 / 1000');
+  assert.equal(finish(newMetrics('None')).cache_hit_percent, null);
+  assert.match(source, /var cacheHit = isNum\(s\.cache_hit_percent\)/, 'the card shows the covered rate, report or filtered');
+});

@@ -408,7 +408,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   function reqCount(r) { var n = isNum(r.request_count) ? r.request_count : r.requests; return isNum(n) && n >= 0 ? n : 1; }
   function newMetrics(label) {
     var m = { label: label, requests: 0, priced_requests: 0, unpriced_requests: 0, missing_usage_requests: 0,
-      _sessions: new Set(), _agents: new Set(), _models: new Set() };
+      _sessions: new Set(), _agents: new Set(), _models: new Set(), _cacheInput: 0, _cacheRead: 0 };
     METRIC_FIELDS.forEach(function (f) { m[f] = null; });
     return m;
   }
@@ -425,12 +425,15 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     METRIC_FIELDS.forEach(function (f) { if (isNum(values[f])) m[f] = (m[f] || 0) + values[f]; });
     if (isNum(r.cost_lower_usd) || isNum(r.cost_upper_usd)) m.priced_requests += n; else m.unpriced_requests += n;
     if (!isNum(r.input_tokens) || !isNum(r.output_tokens)) m.missing_usage_requests += n;
+    // Only rows reporting both counters say anything about the cache-hit rate, as in the Python summary.
+    if (isNum(r.input_tokens) && isNum(r.cache_read_tokens)) { m._cacheInput += r.input_tokens; m._cacheRead += r.cache_read_tokens; }
   }
   function finish(m) {
     m.sessions = m._sessions.size;
     m.agent = m._agents.size === 1 ? Array.from(m._agents)[0] : 'Multiple';
     m.model = m._models.size === 1 ? Array.from(m._models)[0] : 'Multiple';
-    delete m._sessions; delete m._agents; delete m._models;
+    m.cache_hit_percent = m._cacheInput > 0 ? 100 * m._cacheRead / m._cacheInput : null;
+    delete m._sessions; delete m._agents; delete m._models; delete m._cacheInput; delete m._cacheRead;
     return m;
   }
   function groupBy(items, keyFn) {
@@ -929,8 +932,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
         : empty('No measurable usage was found for this scope.', 'Check Coverage and warnings for unreadable or unsupported sources, widen the period, or select another data root.'));
     }
     var cmp = !v.filtered && report.comparison && typeof report.comparison === 'object' ? report.comparison : null;
-    var cacheHit = isNum(s.cache_read_tokens) && isNum(s.input_tokens) && s.input_tokens > 0
-      ? Math.round(1000 * s.cache_read_tokens / s.input_tokens) / 10 : null;
+    var cacheHit = isNum(s.cache_hit_percent) ? Math.round(10 * s.cache_hit_percent) / 10 : null;
     function delta(value) { return el('p', { class: 'delta', text: fmtDelta(value) + ' vs previous period' }); }
     body.appendChild(el('div', { class: 'cards' },
       card('Total processed tokens', fmtInt(s.total_tokens), 'Input + output' + (incomplete ? '; known lower bound' : ''),

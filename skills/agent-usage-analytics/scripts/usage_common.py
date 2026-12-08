@@ -187,6 +187,35 @@ def classify_text(text: str, role: str = "user") -> dict[str, int]:
     return counts
 
 
+# Reminders the harness appends to a tool result (a file read ends with a <system-reminder>).
+_TRAILING_REMINDERS = re.compile(r"(?:\s*<system-reminder>[\s\S]*?</system-reminder>)+\s*\Z")
+
+
+def tool_result_sizes(value: object, category: str = "tool_results") -> dict[str, int]:
+    """Sizes of a tool result's text, as text_chars counts it, with appended reminders classified apart."""
+    counts: dict[str, int] = {}
+    def visit(part: object) -> None:
+        if isinstance(part, str):
+            match = _TRAILING_REMINDERS.search(part)
+            cut = match.start() if match else len(part)
+            if cut < len(part):
+                for name, n in classify_text(part[cut:], "tool").items():
+                    # The whitespace between appended blocks belongs to the result.
+                    name = category if name == "user_messages" else name
+                    counts[name] = counts.get(name, 0) + n
+            counts[category] = counts.get(category, 0) + cut
+        elif isinstance(part, list):
+            for item in part:
+                visit(item)
+        elif isinstance(part, dict) and part.get("type", "") not in (
+                "image", "image_url", "input_image", "audio", "input_audio"):
+            for key in ("text", "content", "output", "summary"):
+                if key in part:
+                    visit(part[key])
+    visit(value)
+    return {name: n for name, n in counts.items() if n}
+
+
 # Paragraph openings of harness-injected system text (Claude Code system-role messages). A section
 # runs until the next recognized opening; unrecognized text stays a harness reminder.
 SYSTEM_SECTIONS = (
@@ -243,6 +272,8 @@ def clean_title(value: object, limit: int = 120) -> str | None:
     if not isinstance(value, str):
         return None
     text = re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f\u0085\u2028\u2029]+", " ", value)).strip()
+    # URL userinfo (postgres://user:pass@host) is a credential whatever its shape.
+    text = re.sub(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@]+@", r"\1[redacted]@", text)
     text = CREDENTIAL.sub("[redacted]", text)
     if not text or not text.replace("[redacted]", "").strip(" .,:;-"):
         return None

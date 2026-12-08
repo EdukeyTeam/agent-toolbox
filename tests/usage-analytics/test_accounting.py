@@ -297,6 +297,42 @@ class Aggregation(unittest.TestCase):
         self.assertEqual(skills["plugin-a:deploy"]["loaded_chars"], 1000, "s3 is ambiguous and stays unattributed")
         self.assertEqual(skills["plugin-b:deploy"]["loaded_chars"], 2000)
 
+    def test_loaded_skill_sizes_convert_with_each_sessions_model(self):
+        # PR-Agent "Mixed Models": 3100 characters at 3.1 per token plus 4000 at 4.0, never 7100 at one ratio.
+        d = dataset()
+        d["usage"] = [request(id="r1", session_id="s1", model="claude-opus-5-5"),
+                      request(id="r2", session_id="s2", model="claude-sonnet-4-5")]
+        d["tools"] = [{"id": f"k{i}", "agent": "claude", "session_id": sid, "name": "deploy", "kind": "skill",
+                       "argument_chars": None, "result_chars": None} for i, sid in ((1, "s1"), (2, "s2"))]
+        d["contexts"] = [context_observation("claude", sid, None, {"loaded_skills": n}, 5000, None, model=model,
+                                             loaded_skill_sizes=[{"name": "deploy", "characters": n}])
+                         for sid, n, model in (("s1", 3100, "claude-opus-5-5"), ("s2", 4000, "claude-sonnet-4-5"))]
+        skill = build_report(d, load_rates())["skills"][0]
+        self.assertEqual((skill["loaded_chars"], skill["estimated_tokens"]), (7100, 1000 + 1000))
+
+    def test_less_measured_context_copy_still_adds_its_buffer(self):
+        # PR-Agent "Dropped Buffer": the buffer fills in whichever copy keeps the measurements.
+        at = "2026-10-01T12:00:00.000Z"
+        full, buffered = dataset(), dataset()
+        full["contexts"] = [context_observation("claude", "s1", at, {"user": 400}, 40000, 200000)]
+        buffered["contexts"] = [context_observation("claude", "s1", at, {"user": 800}, 40000, None,
+                                                    autocompact_buffer_tokens=33000)]
+        for first, second in ((full, buffered), (buffered, full)):
+            ctx = merge(first, second)["contexts"][0]
+            self.assertEqual((ctx["window_tokens"], ctx["autocompact_buffer_tokens"]), (200000, 33000))
+            self.assertEqual(ctx["categories"], full["contexts"][0]["categories"], "measurements stay with one copy")
+
+    def test_title_recency_uses_the_copy_that_supplied_the_title(self):
+        # PR-Agent "Title Recency": an untitled later copy extends the session, not the age of its title.
+        def copy(title, end):
+            d = dataset()
+            d["sessions"] = [{"id": "x", "agent": "claude", "session_id": "s1", "start": None, "end": end,
+                              "compactions": 0, "title": title, "title_source": "ai" if title else None}]
+            return d
+        merged = merge(copy("Old", "2026-10-01T00:00:00Z"), copy(None, "2026-10-03T00:00:00Z"),
+                       copy("Newer", "2026-10-02T00:00:00Z"))["sessions"][0]
+        self.assertEqual((merged["title"], merged["end"]), ("Newer", "2026-10-03T00:00:00Z"))
+
     def test_markdown_context_table_and_edge_strings(self):
         # Lucas: no Range column; review 1.7, 1.12: clamped free space, blank titles, first-colon IDs, plurals.
         d = dataset()

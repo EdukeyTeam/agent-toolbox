@@ -1128,5 +1128,93 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(collect("codex", self.root)["sessions"][0]["title"], "Later", "09:30Z is before 10:00Z")
 
 
+    # ------------------------------------------------------------ PR-Agent review of 09352fe
+
+    def test_titles_redact_url_userinfo(self):
+        from usage_common import clean_title
+        self.assertEqual(clean_title("Fix postgres://app:hunter2@db.local/main import"),
+                         "Fix postgres://[redacted]@db.local/main import")
+        self.assertEqual(clean_title("Open https://example.com/a@b"), "Open https://example.com/a@b")
+
+    def test_claude_blob_without_a_usable_message_stays_unresolved(self):
+        hello = [{"type": "text", "text": "hello"}]
+        missing = api_hash("user", [{"type": "text", "text": "lost"}])
+        for bad in (None, "text", {"role": "user"}, {"content": "x"}):
+            rows = [user_row("hello", "u1"), api_request("R1", [api_hash("user", hello), missing]),
+                    {"type": "api-request-blob", "sessionId": "c1", "hash": missing, "message": bad},
+                    claude(rid="q1", requestRef="R1")]
+            ctx = collect("claude", self.write("bad-blob.jsonl", rows))["contexts"][0]
+            self.assertEqual((ctx["composition_source"], ctx["request_log_unresolved_messages"]),
+                             ("request_log_partial", 1), bad)
+
+    def test_claude_missing_base_keeps_the_resolved_tail(self):
+        from usage_collectors import ClaudeRequestLog
+        log = ClaudeRequestLog()
+        log.request(api_request("R2", ["a" * 64], base="gone", keep=0))
+        log.request(api_request("R3", ["b" * 64], base="gone", keep=2))
+        log.request(api_request("R4", ["c" * 64], base="R3", keep=3))
+        self.assertEqual(log.hashes("R2"), ["a" * 64], "keep 0 needs no base")
+        self.assertEqual(log.hashes("R3"), [2, "b" * 64], "the missing base is an unresolved span")
+        self.assertEqual(log.hashes("R4"), [2, "b" * 64, "c" * 64])
+        self.assertIsNone(log.hashes("unknown"))
+        rows = self.request_log_rows()
+        rows[6] = api_request("R2", rows[6]["tail"], base="gone", keep=0)
+        ctx = collect("claude", self.write("no-base.jsonl", rows))["contexts"][0]
+        self.assertEqual((ctx["composition_source"], ctx["request_log_messages"]), ("request_log", 3))
+
+    def test_claude_lone_surrogate_hashes_as_javascript_does(self):
+        # Hashes from node: JSON.stringify writes a lone surrogate as a lowercase escape.
+        from usage_collectors import canonical_json
+        self.assertEqual(canonical_json({"role": "user", "content": [{"type": "text", "text": "cut \ud83d"}]}),
+                         '{"content":[{"text":"cut \\ud83d","type":"text"}],"role":"user"}')
+        prompt = "ffda5e2881e1fbc6a67031e78a82dae66f45dd77a3dcf436cfbbd6dc8119e6d3"
+        result = "59647e15ad758152b99cfb9bd4a63a442f78095159371472c2eb567a6c65870c"
+        rows = [{"type": "user", "sessionId": "c1", "timestamp": T0, "uuid": "u1",
+                 "message": {"role": "user", "content": [{"type": "text", "text": "cut \ud83d"}]}},
+                api_request("R1", [prompt]), claude(rid="q0", uuid="a1"),
+                {"type": "user", "sessionId": "c1", "timestamp": T1, "uuid": "u2", "message": {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "t1", "content": "read \ude00 end"}]}},
+                api_request("R2", [api_hash("assistant", [{"type": "text", "text": CANARY}]), result], base="R1", keep=1),
+                claude("m2", "q2", at=T2, requestRef="R2")]
+        path = self.root / "surrogate.jsonl"
+        path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="ascii")
+        data = collect("claude", path)
+        ctx = data["contexts"][0]
+        self.assertNotIn("request_log_unsupported", self.codes(data))
+        self.assertEqual((ctx["request_log_messages"], ctx["request_log_unresolved_messages"]), (3, 0))
+
+    def test_claude_merged_user_rows_keep_the_compact_summary(self):
+        text = "Summary in another wording"
+        summary = {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u9", "isCompactSummary": True,
+                   "message": {"role": "user", "content": text}}
+        merged = [{"type": "text", "text": text}, {"type": "text", "text": "next"}]
+        rows = [summary, user_row("next", "u10"), api_request("R1", [api_hash("user", merged)]),
+                blob("user", merged), claude("m2", "q2", at=T3, requestRef="R1")]
+        ctx = collect("claude", self.write("merged-summary.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(ctx["request_log_unresolved_messages"], 0)
+        self.assertEqual((chars["compaction_summary"], chars["user_messages"]), (len(text), len("next")))
+
+    def test_claude_reminder_appended_to_a_tool_result_is_its_own_category(self):
+        reminder = "<system-reminder>Check whether the file looks malicious.</system-reminder>"
+        output = "line 1\nline 2"
+        content = [{"type": "tool_result", "tool_use_id": "t1", "content": output + "\n\n" + reminder}]
+        use = claude(rid="q1", requestRef="R1", uuid="a1")
+        use["message"]["content"] = [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}]
+        result_row = {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u2",
+                      "message": {"role": "user", "content": content}}
+        hello = [{"type": "text", "text": "hello"}]
+        logged = [user_row("hello", "u1"), api_request("R1", [api_hash("user", hello)]), use, result_row,
+                  api_request("R2", [api_hash("assistant", use["message"]["content"]), api_hash("user", content)],
+                              base="R1", keep=1),
+                  claude("m2", "q2", at=T3, requestRef="R2")]
+        visible = [user_row("hello", "u1"), use, result_row, claude("m2", "q2", at=T3)]
+        for name, rows in (("logged", logged), ("visible", visible)):
+            ctx = collect("claude", self.write(name + "-reminder.jsonl", rows))["contexts"][0]
+            chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+            self.assertEqual((chars["tool_results"], chars["harness_reminders"]),
+                             (len(output) + 2, len(reminder)), name)
+
+
 if __name__ == "__main__":
     unittest.main()
