@@ -6,7 +6,10 @@ Most validation uses separate workflows with GitHub's built-in `paths` filters. 
 
 | Workflow | Run when |
 |---|---|
-| [Node tests](../.github/workflows/test-skills.yml) | Skill metadata, non-legacy skill runtime code/assets, Node tests/dependencies, Atlassian Python tests/fixture, plugin manifests or workflow configuration changes. Runs the Node suite on Linux with Python 3.12 for the Atlassian stdlib regressions, including offline Server/DC integration through Bash; a focused Windows job checks the same workflow through PowerShell and asserts real credential-file ACLs. Skill references and legacy runtime inputs are excluded. |
+| [Node tests](../.github/workflows/test-skills.yml) | Skill metadata, non-legacy skill runtime code/assets, Node tests/dependencies, Atlassian Python tests/fixture, plugin manifests or workflow configuration changes. Runs the Node suite on Linux with Python 3.12 for the Atlassian stdlib regressions, including offline Server/DC integration through Bash. Skill references and legacy runtime inputs are excluded. |
+| [Atlassian on Windows](../.github/workflows/test-atlassian-windows.yml) | Atlassian wrapper scripts, their Python tests or fake-server fixture change. Checks the same wrappers through PowerShell and asserts real credential-file ACLs. The skill's instructions and references are not inputs, so they do not start this Windows job. |
+| [Usage analytics](../.github/workflows/test-usage-analytics.yml) | Usage-analytics scripts, assets (pricing, dashboard) or their tests change. Runs Python 3.11 and 3.14 on Linux and Windows. `SKILL.md`, `LICENSE.txt` and references are not read by these tests and are excluded; Node metadata and plugin packaging still cover them. |
+| [Published paths](../.github/workflows/test-published-paths.yml) | Anything under `evals/` or `docs/` changes. One Linux job runs the static scan that rejects machine home paths and private evidence, and checks that benchmark helpers locate a relocated checkout. Nothing else in the Python matrix reads these folders. |
 | [Legacy Python](../.github/workflows/test-python.yml) | Legacy runtime/vendor/parser/distribution inputs, Python tests or standalone-build/release-index helpers change. Runs the three-Python-version matrix on Linux and Windows; macOS is opt-in (a manual run with `include_macos`, or the repository variable `TEST_MACOS=true`). Skill instructions, references and intake templates are excluded. |
 | [Semantic retrieval](../.github/workflows/test-semantic.yml) | Retrieval scripts/runtime/locks, shared discovery/inference helpers or retrieval tests change. Mapper-only scripts are excluded. Preserves real Linux/Windows inference checks. |
 | [Native artifacts](../.github/workflows/test-native.yml) | Rust code/locks/embedded notices, bundled legacy runtime/vendor/license/distribution inputs, standalone builders, native tests or the native release workflow change. Builds on Linux and Windows and keeps artifact retention; the macOS build is opt-in the same way (`include_macos` or `TEST_MACOS=true`). The release workflow still builds all three platforms. Contributor README, skill instructions, references and intake templates are excluded. |
@@ -18,7 +21,8 @@ Each filtered workflow also includes its own YAML. A root `.gitignore` change al
 
 Typical cases:
 
-- Root/repository documentation (`README.md`, `AGENTS.md`, `docs/**`): only the fast native release contract/publication check runs.
+- Root documentation (`README.md`, `AGENTS.md`): only the fast native release contract/publication check runs.
+- `docs/**` or `evals/**`: that check plus the one-job published-paths scan.
 - Skill `SKILL.md`: one Node metadata/behavior run plus one plugin packaging run.
 - Skill references or legacy intake templates: plugin packaging only.
 - Runtime Markdown templates under `skills/write-agents-md/assets/`: Node tests and plugin packaging.
@@ -31,7 +35,7 @@ Do not exclude all Markdown: runtime templates and bundled notices/licenses are 
 
 PR filters use GitHub's complete three-dot comparison, so code changes remain included when a later commit changes only docs. Main pushes use a two-dot comparison. These are GitHub-native comparisons, not custom Git diff logic. Each workflow can be dispatched manually to run its complete suite; dispatch the individual workflows when full validation is needed.
 
-GitHub evaluates at most the first 3,000 changed files for path filters. A larger PR can omit a relevant suite if its matching file falls outside that list. For such PRs, split the changes into smaller PRs or manually dispatch all six validation workflows on the PR's head branch (`gh workflow run <workflow-file> --ref <head-branch>`). Check that each run's head SHA equals the current PR head; a dispatch on `main` does not validate the PR. This is an explicit manual safeguard, not an automatic fallback router.
+GitHub evaluates at most the first 3,000 changed files for path filters. A larger PR can omit a relevant suite if its matching file falls outside that list. For such PRs, split the changes into smaller PRs or manually dispatch every path-filtered validation workflow on the PR's head branch (`gh workflow run <workflow-file> --ref <head-branch>`). Check that each run's head SHA equals the current PR head; a dispatch on `main` does not validate the PR. This is an explicit manual safeguard, not an automatic fallback router.
 
 New commits cancel superseded matrix-validation runs of the same workflow/PR. Concurrency includes the workflow name so independent suites cannot cancel one another. Running main workflows are not cancelled by newer commits. Native release builds are grouped by triggering commit and publication is serialized per pinned tag, so queued builds of different versions cannot displace one another.
 
@@ -65,4 +69,4 @@ Recovery uses `workflow_dispatch` on `main`: an empty `release_tag` selects the 
 | 2026-10-26 | pr30-merged-release-gate | Recheck merged inputs against previous main and validate published tag inputs before accepting a no-op, including publisher rechecks. | Only PR bases enforced bumps, and complete releases bypassed source comparison. | Concurrent PRs could merge different inputs under the same immutable version. |
 | 2026-10-26 | pr30-release-input-audit | Cover repo_render.py, all staged scripts/retrieval resources, skill license/notice texts and the manifest helper's setup_native.py dependency; coordinate pin 0.3.1. | The allowlist omitted rendering behavior and other build inputs, and treated consumer setup as outside the gate. | The shared builder stages these files, and release-index generation imports installer code already changed in this PR. |
 
-Legacy Python checks also run when retrieval evaluation helper scripts or Markdown instructions change, because relocation/path regressions inspect those files.
+Retrieval evaluation files under `evals/` start only the published-paths scan: its relocation/path regressions are the only tests that read them.

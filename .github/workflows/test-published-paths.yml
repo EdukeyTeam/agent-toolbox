@@ -1,0 +1,33 @@
+name: Check published paths
+
+on:
+  pull_request:
+    paths: &paths
+      - 'evals/**'
+      - 'docs/**'
+      - 'tests/test_legacy_eval_paths.py'
+      - '.github/workflows/test-published-paths.yml'
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Reject machine home paths and private evidence in evals and docs
+        run: python -B -m unittest discover -s tests -p test_legacy_eval_paths.py -v

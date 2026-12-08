@@ -4,6 +4,9 @@ on:
   pull_request:
     paths: &paths
       - 'skills/agent-usage-analytics/**'
+      - '!skills/agent-usage-analytics/SKILL.md'
+      - '!skills/agent-usage-analytics/LICENSE.txt'
+      - '!skills/agent-usage-analytics/references/**'
       - 'tests/usage-analytics/**'
       - 'tests/usage-analytics.test.cjs'
       - '.github/workflows/test-usage-analytics.yml'
