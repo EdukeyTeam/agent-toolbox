@@ -5,7 +5,7 @@ Use the native Rust mapper by default. Start with `setup_native.py status`, then
 | Way | Needs on the machine | Status |
 | --- | --- | --- |
 | Native binary, `legacy-repo-map` | Verified pinned binary; optional `git`; Windows 10+ with matching VC Redistributable | **Preferred/default mapper.** Experimental implementation; known query and platform limits apply. |
-| Python source, `scripts/repo_map.py` | Python 3.12 to 3.14 and the pinned parser packages | Reference fallback for unsupported/blocked native execution, native failure or exact reference comparisons. |
+| Python source, `scripts/repo_map.py` | Python 3.12 to 3.14 (CI tests 3.12) and the pinned parser packages | Reference fallback for unsupported/blocked native execution, native failure or exact reference comparisons. |
 | Standalone bundle, `legacy-tools` | Bundle; `git` for a git work tree; Windows 10+ with matching VC Redistributable | Frozen reference fallback when parser package installation is unavailable; also supplies auxiliary retrieval tools. |
 
 None of them needs an LLM endpoint or an account to map local source. Generation writes to an external output directory. The separate [report export](repo-map.md#save-a-named-report) helper can then save user-facing maps inside `docs/repo-maps` or a user-selected destination. Downloading dependencies or binaries is explicit setup, not part of offline mapping. Read [binary delivery](distribution.md) for current artifact access, platform selection, readiness and signing limits.
