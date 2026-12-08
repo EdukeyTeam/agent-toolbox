@@ -8,19 +8,19 @@ import re
 import sqlite3
 from typing import Any
 
-from usage_common import LISTS, dataset, digest, number, safe_name, timestamp
+from usage_common import LISTS, clean_title, dataset, digest, number, safe_name, timestamp
 from usage_accounting import merge
 
 FIELDS = {
     "usage": "id agent session_id parent_session_id model timestamp source_id origin device account input_tokens cache_read_tokens cache_write_tokens cache_write_5m_tokens cache_write_1h_tokens output_tokens reasoning_tokens request_count unit quality speed inference_geo service_tier cache_write_reported model_inferred accounting_mode web_search_requests task cumulative_observed_at cumulative_input_tokens cumulative_output_tokens cumulative_cache_read_tokens cumulative_cache_write_tokens cumulative_reasoning_tokens",
-    "contexts": "id agent session_id parent_session_id observed_at used_tokens window_tokens basis provider_percent computed_percent baseline_reserved_tokens compactions model quality visible_estimated_tokens unattributed_tokens estimation_method retention_status capacity_basis source_id origin device post_compaction_pending_turn",
+    "contexts": "id agent session_id parent_session_id observed_at used_tokens window_tokens basis provider_percent computed_percent baseline_reserved_tokens autocompact_buffer_tokens compactions model quality visible_estimated_tokens unattributed_tokens estimation_method retention_status capacity_basis source_id origin device post_compaction_pending_turn composition_source request_log_messages request_log_unresolved_messages deferred_tools deferred_tool_characters shape_recorded non_text_blocks",
     "tools": "id agent session_id parent_session_id timestamp source_id origin device name kind argument_chars result_chars quality detection",
     "quotas": "id agent account bucket window_minutes resets_at used_percent observed_at source_id device origin model speed",
-    "sessions": "id agent session_id parent_session_id device origin start end compactions source_id",
+    "sessions": "id agent session_id parent_session_id device origin start end compactions source_id title title_source",
     "sources": "id agent session_id device origin contract files_seen files_parsed rows_seen malformed_rows schema_fingerprint",
     "warnings": "id code source_id session_id line",
 }
-NUMERIC = set("input_tokens cache_read_tokens cache_write_tokens cache_write_5m_tokens cache_write_1h_tokens output_tokens reasoning_tokens request_count web_search_requests used_tokens window_tokens provider_percent computed_percent baseline_reserved_tokens compactions visible_estimated_tokens window_minutes used_percent argument_chars result_chars files_seen files_parsed rows_seen malformed_rows line".split())
+NUMERIC = set("non_text_blocks request_log_messages request_log_unresolved_messages deferred_tools deferred_tool_characters input_tokens cache_read_tokens cache_write_tokens cache_write_5m_tokens cache_write_1h_tokens output_tokens reasoning_tokens request_count web_search_requests used_tokens window_tokens provider_percent computed_percent baseline_reserved_tokens autocompact_buffer_tokens compactions visible_estimated_tokens window_minutes used_percent argument_chars result_chars files_seen files_parsed rows_seen malformed_rows line".split())
 NUMERIC.update("cumulative_" + key for key in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens"))
 # Every legacy cumulative counter is kept so merge() can re-derive deltas after a ledger round trip.
 RECONCILIATION_FIELDS = ("native_total_input_tokens native_total_output_tokens legacy_total_input_tokens legacy_total_output_tokens"
@@ -31,7 +31,7 @@ FIELDS["contexts"] += " provider reported_model model_attribution"
 FIELDS["quotas"] += " provider"
 NUMERIC.update(RECONCILIATION_FIELDS.split())
 TIMES = {"timestamp", "observed_at", "resets_at", "start", "end", "cumulative_observed_at"}
-BOOLEANS = {"cache_write_reported", "model_inferred", "post_compaction_pending_turn"}
+BOOLEANS = {"cache_write_reported", "model_inferred", "post_compaction_pending_turn", "shape_recorded"}
 
 
 def normalize_import(value: dict[str, Any]) -> dict[str, Any]:
@@ -66,6 +66,8 @@ def normalize_import(value: dict[str, Any]) -> dict[str, Any]:
                     if not isinstance(item, bool):
                         raise ValueError("Invalid observation boolean")
                     row[key] = item
+                elif key == "title":
+                    row[key] = clean_title(item)
                 elif key == "estimation_method" and isinstance(item, str) and re.fullmatch(
                         r"visible characters / (?:4\.0|3\.1); range characters / 6 to / 2", item):
                     row[key] = item
@@ -91,6 +93,16 @@ def normalize_import(value: dict[str, Any]) -> dict[str, Any]:
                         raise ValueError("Context category must be an object")
                     row["categories"].append({"name": safe_name(category.get("name")), "quality": category.get("quality") if category.get("quality") in ("reported", "reconstructed", "estimated", "unavailable") else "estimated",
                         **{k: number(category.get(k)) for k in ("characters", "estimated_tokens", "lower_tokens", "upper_tokens")}})
+                if record.get("loaded_skill_sizes") is not None:
+                    sizes = record["loaded_skill_sizes"]
+                    if not isinstance(sizes, list):
+                        raise ValueError("Loaded skill sizes must be a list")
+                    row["loaded_skill_sizes"] = []
+                    for size in sizes:
+                        if not isinstance(size, dict) or number(size.get("characters")) is None:
+                            raise ValueError("Each loaded skill size needs a name and nonnegative characters")
+                        row["loaded_skill_sizes"].append({"name": safe_name(size.get("name")),
+                                                          "characters": number(size["characters"])})
             if kind == "quotas" and (row.get("used_percent") is not None and row["used_percent"] > 100):
                 raise ValueError("Quota percentage must be between zero and 100")
             if kind == "warnings" and not re.fullmatch(r"[a-z0-9_]{1,100}", str(row.get("code", ""))):

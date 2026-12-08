@@ -160,7 +160,8 @@ def demo_data() -> dict:
                                   "timestamp": when, "name": "read_file" if day % 3 else "search_docs", "kind": "tool",
                                   "argument_chars": 140, "result_chars": 6000 + day * 1100})
     data["contexts"].append(context_observation("codex", "sample-codex-3", "2026-10-14T11:00:00Z",
-        {"instructions": 16000, "skill_catalog": 7800, "loaded_skills": 12000, "tool_results": 68000,
+        {"system_prompt": 9000, "instructions": 16000, "skill_catalog": 7800, "loaded_skills": 12000,
+         "tool_arguments": 9000, "tool_results": 59000, "subagent_reports": 6000, "harness_reminders": 3000,
          "user_messages": 10000, "assistant_messages": 28000}, 68000, 200000, 2, model="gpt-6.1-sol"))
     data["sources"].append({"id": "sample", "agent": "multiple", "origin": "synthetic", "device": "synthetic",
                              "contract": "synthetic", "files_seen": 3, "files_parsed": 3, "rows_seen": 42, "malformed_rows": 0})

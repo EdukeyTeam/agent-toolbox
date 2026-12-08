@@ -6,15 +6,19 @@ Missing counters and uncertain attribution remain unavailable rather than zero.
 from __future__ import annotations
 
 from collections import defaultdict
+from decimal import Decimal
+from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
 import time
 from typing import Any
 
-from usage_common import (classify_text, context_observation, copilot_preference, dataset, digest, jsonl,
-                          number, safe_name, source_info, text_chars, timestamp, warn)
+from usage_common import (classify_system_text, classify_text, clean_title, compact_json, context_observation,
+                          copilot_preference, dataset, digest, jsonl, number, prefer_title, safe_name, source_info,
+                          text_chars, timestamp, tool_result_sizes, warn)
 
 # Any is confined to untyped JSON / normalized interchange boundaries.
 JSON = dict[str, Any]
@@ -92,6 +96,10 @@ def coalesce(rows: list[JSON]) -> list[JSON]:
     return list(unique.values())
 
 
+# Tools whose results carry another agent's report into this context.
+SUBAGENT_TOOLS = {"agent", "task", "wait", "wait_agent"}
+
+
 class Inventory:
     """Only lengths/categories survive each row; replacement histories replace all."""
     def __init__(self) -> None:
@@ -99,6 +107,8 @@ class Inventory:
         self.known = True
         self.base_hash: str | None = None
         self.base_text: str | None = None
+        # Survives compaction: only labels a repeated system prompt, never counts it.
+        self.system_text: str | None = None
         self.developer_hashes: set[str] = set()
 
     def reset(self, known: bool = True) -> None:
@@ -109,6 +119,9 @@ class Inventory:
         self.known = known
 
     def add(self, key: str, value: object, role: str = "user", category: str | None = None) -> None:
+        if category == "tool_results":
+            self.entries[key] = tool_result_sizes(value)
+            return
         if category:
             self.entries[key] = {category: text_chars(value)}
             return
@@ -125,20 +138,31 @@ class Inventory:
                     if field in part:
                         visit(part[field])
         visit(value)
-        if role == "developer" and self.base_text and self.base_text in "".join(strings):
+        joined = "".join(strings)
+        if role == "developer" and self.base_text and self.base_text in joined:
             self.entries.pop("base", None)
+        if (role == "developer" and self.system_text and self.system_text in joined
+                and not any(self.system_text in text for text in strings)):
+            # A base prompt split across parts is matched on the joined text, as deduplication does.
+            strings = [joined]
         totals: dict[str, int] = defaultdict(int)
         for text in strings:
             hashed = digest(text)
             if role == "base":
                 self.base_hash = hashed
-                self.base_text = text
+                self.base_text = self.system_text = text
                 if hashed in self.developer_hashes:
                     continue
             elif role == "developer":
                 self.developer_hashes.add(hashed)
                 if hashed == self.base_hash:
                     self.entries.pop("base", None)
+                if self.system_text and self.system_text in text:
+                    # Codex can resend its base instructions inside a developer message;
+                    # classify them as the base prompt so embedded tags keep their category.
+                    for name, n in classify_text(self.system_text, "system").items():
+                        totals[name] += n
+                    text = text.replace(self.system_text, "", 1)
             for name, n in classify_text(text, "system" if role == "base" else role).items():
                 totals[name] += n
         self.entries[key] = dict(totals)
@@ -163,6 +187,8 @@ class Observations:
         self.parent: str | None = None
         self.calls: dict[str, JSON] = {}
         self.pending_results: dict[str, int] = {}
+        self.title: str | None = None
+        self.title_source: str | None = None
 
     def tick(self, at: str | None) -> None:
         if at:
@@ -176,13 +202,13 @@ class Observations:
                "session_id": self.sid, "timestamp": at, "source_id": self.source["id"],
                "device": self.device, "origin": self.source.get("origin", "local"), "name": safe_name(name),
                "kind": kind, "argument_chars": len(args) if isinstance(args, str) else len(
-                   json.dumps(args, ensure_ascii=False)) if args is not None else None,
+                   compact_json(args)) if args is not None else None,
                "result_chars": self.pending_results.pop(key, None),
                "detection": "inferred_file_read" if inferred else "explicit"}
         self.calls[key + (":skill" if kind == "skill" else "")] = row
         # Observe a recorded SKILL.md read without interpreting shell syntax or running it.
         if kind == "tool":
-            text = args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
+            text = args if isinstance(args, str) else compact_json(args)
             if re.search(r"(?i)(?:read|view|cat|exec|command|shell)", str(name)):
                 for match in re.finditer(r"(?:skills[/\\]+|[./\\]+)([\w.-]+)[/\\]+SKILL\.md\b", text):
                     self.tool(key + ":" + match.group(1), match.group(1), None, at, True, "skill")
@@ -215,7 +241,7 @@ class Observations:
         kind = item.get("type")
         if kind in ("function_call", "custom_tool_call", "tool_use"):
             args = pick(item, "arguments", "input")
-            self.inv.add(key, args if isinstance(args, str) else json.dumps(args), category="tool_arguments")
+            self.inv.add(key, args if isinstance(args, str) else compact_json(args), category="tool_arguments")
             if observe_tools:
                 self.tool(pick(item, "call_id", "id") or key, item.get("name"), args, at)
                 if str(item.get("name", "")).lower() in ("skill", "load_skill", "invoke_skill"):
@@ -229,9 +255,13 @@ class Observations:
                               pick(parsed, "skill", "name"), None, at, kind="skill")
         elif kind in ("function_call_output", "custom_tool_call_output", "tool_result"):
             output = pick(item, "output", "content")
-            self.inv.add(key, output, category="tool_results")
+            call = self.calls.get(str(pick(item, "call_id", "tool_use_id")), {})
+            self.inv.add(key, output, category="subagent_reports" if str(call.get("name", "")).lower()
+                         in SUBAGENT_TOOLS else "tool_results")
             if observe_tools:
                 self.result(pick(item, "call_id", "tool_use_id"), output)
+        elif kind == "agent_message":
+            self.inv.add(key, pick(item, "content", "text", "summary"), category="subagent_reports")
         else:
             self.inv.add(key, pick(item, "content", "text", "summary"), str(item.get("role", "user")))
 
@@ -257,7 +287,8 @@ class Observations:
         self.data["sessions"].append({"id": digest("session", self.agent, self.sid),
             "agent": self.agent, "session_id": self.sid, "parent_session_id": self.parent,
             "device": self.device, "origin": self.source.get("origin", "local"), "start": self.start,
-            "end": self.end, "compactions": self.compactions})
+            "end": self.end, "compactions": self.compactions, "title": self.title,
+            "title_source": self.title_source if self.title else None})
 
 
 def quota(data: JSON, source: JSON, agent: str, sid: str, raw: object,
@@ -513,6 +544,396 @@ def claude_counts(raw: JSON) -> JSON:
             "reasoning_tokens": count(raw, "reasoning_tokens", "thinking_tokens")}
 
 
+COMPACTION_SUMMARY = re.compile(r"\s*This session is being continued from a previous conversation")
+
+
+def js_number(value: int | float) -> str:
+    """ECMAScript Number::toString, which JSON.stringify uses: 1e-05 is "0.00001", 1e21 is "1e+21", 1.0 is "1".
+
+    JavaScript parsed the transcript into doubles, so an integer beyond 2**53 is first rounded as it was.
+    """
+    if isinstance(value, int) and abs(value) < 2 ** 53:
+        return str(value)
+    value = float(value)
+    if not math.isfinite(value):
+        return "null"
+    if value == 0:
+        return "0"
+    if value < 0:
+        return "-" + js_number(-value)
+    # repr gives the shortest round-trip digits, the same digits JavaScript chooses.
+    sign, digits, exponent = Decimal(repr(value)).as_tuple()
+    text = "".join(map(str, digits)).rstrip("0")
+    exponent += len(digits) - len(text)
+    k, n = len(text), exponent + len(text)
+    if k <= n <= 21:
+        return text + "0" * (n - k)
+    if 0 < n <= 21:
+        return text[:n] + "." + text[n:]
+    if -6 < n <= 0:
+        return "0." + "0" * -n + text
+    e = n - 1
+    return (text if k == 1 else text[0] + "." + text[1:]) + "e" + ("+" if e >= 0 else "-") + str(abs(e))
+
+
+def _needs_js_numbers(value: object) -> bool:
+    if isinstance(value, float):
+        return True
+    if isinstance(value, int):
+        return not isinstance(value, bool) and abs(value) >= 2 ** 53
+    if isinstance(value, list):
+        return any(_needs_js_numbers(v) for v in value)
+    if isinstance(value, dict):
+        return any(_needs_js_numbers(v) for v in value.values())
+    return False
+
+
+def _js_json(value: object) -> str:
+    if isinstance(value, dict):
+        return "{" + ",".join(json.dumps(str(k), ensure_ascii=False) + ":" + _js_json(value[k])
+                              for k in sorted(value, key=str)) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(_js_json(v) for v in value) + "]"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return js_number(value)
+    return json.dumps(value, ensure_ascii=False)
+
+
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def canonical_json(value: object) -> str:
+    """Sorted compact JSON as JavaScript's JSON.stringify writes it, which computed the request-log hash.
+
+    A lone surrogate (text cut inside an emoji) is written as a lowercase escape, as well-formed
+    JSON.stringify does; parsed JSON never holds a valid pair as two separate code points.
+    """
+    text = (json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            if not _needs_js_numbers(value) else _js_json(value))
+    return _LONE_SURROGATE.sub(lambda m: "\\u%04x" % ord(m.group()), text)
+
+
+def claude_hash(message: JSON) -> str:
+    """Claude Code's request-log key: SHA-256 of the sorted, compact {role, content} JSON."""
+    return sha256(canonical_json({"content": message.get("content"), "role": message.get("role")}).encode()).hexdigest()
+
+
+def tool_category(name: str) -> str:
+    """Built-in tool schemas versus one category per MCP server (mcp__<server>__<tool>)."""
+    parts = name.split("__")
+    return "mcp_tools:" + safe_name(parts[1]) if name.startswith("mcp__") and len(parts) >= 3 else "tool_schemas"
+
+
+def tool_definition_chars(tool: JSON) -> int:
+    """Name, description and input schema as compact JSON; other entries (server tools) whole."""
+    if "input_schema" in tool or "description" in tool:
+        return (len(str(tool.get("name") or "")) + len(str(tool.get("description") or "")) +
+                len(compact_json(tool.get("input_schema") or {})))
+    return len(compact_json(tool))
+
+
+def tool_references(value: object) -> list[str]:
+    """Names of deferred tools a tool search result expands into the conversation."""
+    names: list[str] = []
+    if isinstance(value, list):
+        for item in value:
+            item = obj(item)
+            if item.get("type") == "tool_reference" and item.get("tool_name"):
+                names.append(safe_name(item["tool_name"]))
+    return names
+
+
+# Blocks whose payload is not text (images, documents, encrypted thinking, encrypted search results).
+NON_TEXT_BLOCKS = {"image", "document", "redacted_thinking", "web_search_result", "web_fetch_result"}
+
+
+def non_text_blocks(value: object) -> int:
+    """Count non-text payload blocks anywhere inside a message block."""
+    if isinstance(value, list):
+        return sum(non_text_blocks(v) for v in value)
+    if isinstance(value, dict):
+        own = value.get("type") in NON_TEXT_BLOCKS
+        return int(own) + (0 if own else sum(non_text_blocks(v) for v in value.values() if isinstance(v, (list, dict))))
+    return 0
+
+
+def claude_message_chars(message: JSON, call_names: dict[str, str], compact_summary: bool = False) -> dict[str, int]:
+    """Content-free category sizes of one API message.
+
+    Prefixed keys carry metadata, not categories: `tooldef:`/`ref:` name tool definitions and references,
+    `skill:` sizes one loaded skill, and `nontext` counts blocks without text (images, encrypted thinking).
+    """
+    role = str(message.get("role") or "user")
+    content = message.get("content")
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content if isinstance(content, list) else []
+    out: dict[str, int] = defaultdict(int)
+    for block in blocks:
+        block = obj(block)
+        kind = block.get("type")
+        if kind == "text" and isinstance(block.get("text"), str):
+            text = block["text"]
+            skills: dict[str, int] = {}
+            if role == "system":
+                parts = classify_system_text(text, skills)
+            elif role == "user" and (compact_summary or COMPACTION_SUMMARY.match(text)):
+                parts = {"compaction_summary": len(text)}
+            else:
+                parts = classify_text(text, role)
+                if parts.get("loaded_skills"):
+                    classify_system_text(text, skills)
+            for name, n in parts.items():
+                out[name] += n
+            for name, n in skills.items():
+                out["skill:" + name] += n
+        elif kind == "thinking":
+            # Thinking text is input on later turns unless the API drops it; the signature is not text.
+            out["reasoning"] += len(block.get("thinking") or "") if isinstance(block.get("thinking"), str) else 0
+            if not block.get("thinking"):
+                out["nontext"] += 1
+        elif kind in ("tool_use", "server_tool_use", "mcp_tool_use"):
+            args = block.get("input")
+            call_names[str(block.get("id"))] = str(block.get("name") or "")
+            out["tool_arguments"] += len(args if isinstance(args, str) else compact_json(args))
+        elif kind == "tool_result" or (isinstance(kind, str) and kind.endswith("_tool_result")):
+            name = call_names.get(str(block.get("tool_use_id")), "").lower()
+            if name in SUBAGENT_TOOLS:
+                out["subagent_reports"] += text_chars(block.get("content"))
+            else:
+                for category, n in tool_result_sizes(block.get("content")).items():
+                    out[category] += n
+            out["nontext"] += non_text_blocks(block.get("content"))
+            for ref in tool_references(block.get("content")):
+                out["ref:" + ref] = 0
+        elif kind == "tool_reference" and block.get("tool_name"):
+            out["ref:" + safe_name(block["tool_name"])] = 0
+        elif kind == "tool_addition":
+            definition = obj(obj(block.get("tool")).get("definition"))
+            if definition:
+                out["tooldef:" + safe_name(definition.get("name"))] = tool_definition_chars(definition)
+        else:
+            out["nontext"] += non_text_blocks(block)
+    return dict(out)
+
+
+class ClaudeRequestLog:
+    """Claude Code's content-addressed request log, reduced to sizes while streaming.
+
+    `api-request` rows name a base request, how many of its messages are kept and the
+    hashes appended; `api-request-shape` rows carry the exact system blocks and tool
+    definitions; `api-request-blob` rows carry messages absent from ordinary rows.
+    Ordinary user rows and assistant messages (blocks merged by message ID) are keyed
+    by the same content hash, so a request's message list resolves without text.
+    An unexpected row shape marks the log unusable; the visible rows are used instead.
+    """
+    def __init__(self) -> None:
+        self.shapes: dict[str, JSON] = {}
+        self.requests: dict[str, JSON] = {}
+        self.messages: dict[str, tuple[str, dict[str, int]]] = {}
+        # Hashes of rows flagged isCompactSummary: no blob of the same message reclassifies them.
+        self.summaries: set[str] = set()
+        self.call_names: dict[str, str] = {}
+        # Blocks of the assistant message being streamed; complete once a user row follows.
+        self.pending: dict[str, dict[str, list]] = {}
+        self.user_run: list = []
+        self.user_rows = 0
+        # Category sizes of the run's rows, each classified with its own compact-summary flag.
+        self.user_sizes: dict[str, int] = {}
+        self.user_summary = False
+        self.broken = False
+
+    def shape(self, row: JSON) -> None:
+        shape = row.get("shape")
+        # A shape without its system prompt or tool list is not recorded: the request then counts as partial.
+        if (not isinstance(shape, dict) or not isinstance(shape.get("system"), (str, list))
+                or not isinstance(shape.get("tools", []), list)):
+            return
+        tools: dict[str, int] = defaultdict(int)
+        deferred: dict[str, int] = {}
+        for tool in shape.get("tools", []):
+            tool = obj(tool)
+            name = safe_name(tool.get("name"))
+            if tool.get("defer_loading"):
+                deferred[name] = tool_definition_chars(tool)
+            else:
+                tools[tool_category(name)] += tool_definition_chars(tool)
+        system = shape.get("system")
+        # The API accepts the system prompt as a string or as a list of text blocks.
+        size = len(system) if isinstance(system, str) else sum(text_chars(b) for b in system if isinstance(b, dict))
+        self.shapes[str(row.get("shapeHash"))] = {"system": size, "tools": dict(tools), "deferred": deferred}
+
+    def request(self, row: JSON) -> None:
+        self.flush()
+        rid, base, keep, tail = row.get("id"), row.get("base"), row.get("keep", 0), row.get("tail", [])
+        def link(value: object) -> bool:
+            return isinstance(value, str) or (isinstance(value, int) and not isinstance(value, bool))
+        # Link fields of an unfamiliar shape make the whole log unusable rather than guessed.
+        if (not link(rid) or (base is not None and not link(base)) or number(keep) is None
+                or not isinstance(tail, list) or not all(isinstance(h, str) for h in tail)):
+            raise ValueError("unsupported api-request row")
+        self.requests[str(rid)] = {"base": None if base is None else str(base), "keep": int(keep),
+            "tail": list(tail), "shape": str(row.get("shapeHash"))}
+
+    def blob(self, row: JSON) -> None:
+        message, key = row.get("message"), row.get("hash")
+        # A blob without a usable message leaves its hash unresolved rather than resolved as empty.
+        if (not isinstance(key, str) or not isinstance(message, dict) or not isinstance(message.get("role"), str)
+                or not isinstance(message.get("content"), (str, list))):
+            return
+        chars = claude_message_chars(message, self.call_names)
+        if key not in self.summaries:
+            self.messages[key] = (str(message.get("role") or "user"), chars)
+
+    def user(self, message: JSON, compact_summary: bool = False) -> None:
+        self.flush()
+        self.pending.clear()
+        summary = ("user", claude_message_chars(message, self.call_names, compact_summary))
+        content = message.get("content")
+        keys = [claude_hash(message)]
+        if isinstance(content, str):
+            # A string prompt is sent as one text block.
+            keys.append(claude_hash({"role": "user", "content": [{"type": "text", "text": content}]}))
+        for key in keys:
+            if compact_summary:
+                # The structured flag outranks a blob of the same message logged earlier.
+                self.messages[key] = summary
+                self.summaries.add(key)
+            else:
+                self.messages.setdefault(key, summary)
+        # Consecutive user rows (parallel tool results) are sent as one merged message.
+        self.user_run.extend(content if isinstance(content, list) else [{"type": "text", "text": content}])
+        self.user_rows += 1
+        for name, n in summary[1].items():
+            # A tool definition is a size, not a count: the same definition twice is one definition.
+            self.user_sizes[name] = max(self.user_sizes.get(name, 0), n) if name.startswith("tooldef:") else (
+                self.user_sizes.get(name, 0) + n)
+        self.user_summary = self.user_summary or compact_summary
+        if self.user_rows > 1:
+            merged_key, merged = claude_hash({"role": "user", "content": self.user_run}), ("user", dict(self.user_sizes))
+            if self.user_summary:
+                self.messages[merged_key] = merged
+                self.summaries.add(merged_key)
+            else:
+                self.messages.setdefault(merged_key, merged)
+
+    def compacted(self) -> None:
+        """Rows before a compaction boundary never merge with rows after it."""
+        self.flush()
+        self.pending.clear()
+        self.user_run, self.user_rows, self.user_sizes, self.user_summary = [], 0, {}, False
+
+    def assistant(self, mid: str, uuid: str, blocks: list) -> None:
+        self.user_run, self.user_rows, self.user_sizes, self.user_summary = [], 0, {}, False
+        parts = self.pending.setdefault(mid, {})
+        parts[uuid] = [canonical_json(b) for b in blocks]
+        claude_message_chars({"role": "assistant", "content": blocks}, self.call_names)
+
+    def flush(self) -> None:
+        """Key the streamed assistant messages by content hash.
+
+        Blocks stay pending until a user row follows, so an auxiliary request logged while a
+        response streams cannot split one message; an earlier partial key is simply never used.
+        """
+        for mid, parts in self.pending.items():
+            encoded = [b for blocks in parts.values() for b in blocks]
+            key = sha256(('{"content":[' + ",".join(encoded) + '],"role":"assistant"}').encode()).hexdigest()
+            if key not in self.messages:
+                content = [json.loads(b) for b in encoded]
+                self.messages[key] = ("assistant", claude_message_chars(
+                    {"role": "assistant", "content": content}, self.call_names))
+
+    def hashes(self, request_id: str) -> list[str | int] | None:
+        """The message hashes of a request; an integer stands for that many unresolvable messages."""
+        chain: list[JSON] = []
+        current: str | None = request_id
+        while current is not None:
+            if len(chain) > len(self.requests):
+                return None
+            if current not in self.requests:
+                if not chain:
+                    return None
+                # A missing base: its kept messages count as one unresolved span, the tail still resolves.
+                break
+            chain.append(self.requests[current])
+            # A request that keeps nothing needs no base messages.
+            current = self.requests[current]["base"] if self.requests[current]["keep"] > 0 else None
+        result: list[str | int] = []
+        for entry in reversed(chain):
+            kept: list[str | int] = []
+            wanted = entry["keep"]
+            for item in result:
+                if wanted <= 0:
+                    break
+                take = min(item, wanted) if isinstance(item, int) else 1
+                kept.append(take if isinstance(item, int) else item)
+                wanted -= take
+            # A base shorter than the kept count lost messages: they count as unresolved, as one span.
+            result = kept + ([wanted] if wanted > 0 else []) + entry["tail"]
+        return result
+
+    def composition(self, request_id: str | None, visible: dict[str, int]) -> tuple[dict[str, int], dict[str, str], JSON] | None:
+        """Categories of one request.
+
+        Exact when every message resolves. Otherwise each category takes the larger of its
+        resolved request text and the visible rows, so neither source is counted twice; a
+        category the visible rows exceed is marked estimated.
+        """
+        if self.broken:
+            return None
+        self.flush()
+        request = self.requests.get(str(request_id)) if request_id else None
+        hashes = self.hashes(str(request_id)) if request else None
+        if hashes is None:
+            return None
+        unresolved = sum(h if isinstance(h, int) else h not in self.messages for h in hashes)
+        total = sum(h if isinstance(h, int) else 1 for h in hashes)
+        exact: dict[str, int] = defaultdict(int)
+        definitions: dict[str, int] = {}
+        references: set[str] = set()
+        skills: dict[str, int] = defaultdict(int)
+        nontext = 0
+        for h in hashes:
+            if isinstance(h, int):
+                continue
+            for key, n in self.messages.get(h, ("", {}))[1].items():
+                if key.startswith("tooldef:"):
+                    definitions[key[8:]] = n
+                elif key.startswith("ref:"):
+                    references.add(key[4:])
+                elif key.startswith("skill:"):
+                    skills[key[6:]] += n
+                elif key == "nontext":
+                    nontext += n
+                else:
+                    exact[key] += n
+        shape = self.shapes.get(request["shape"])
+        if shape:
+            exact["system_prompt"] += shape["system"]
+            for key, n in shape["tools"].items():
+                exact[key] += n
+            for name in references - definitions.keys():
+                if name in shape["deferred"]:
+                    definitions[name] = shape["deferred"][name]
+        for name, n in definitions.items():
+            exact[tool_category(name)] += n
+        chars = {name: n for name, n in exact.items() if n}
+        qualities = {name: "reconstructed" for name in chars}
+        if unresolved:
+            for name, n in visible.items():
+                if n > chars.get(name, 0):
+                    chars[name], qualities[name] = n, "estimated"
+        deferred = shape["deferred"] if shape else {}
+        loaded = set(definitions)
+        # Without the shape row the system prompt and tool definitions are missing, so the rebuild is partial.
+        extra = {"composition_source": "request_log_partial" if unresolved or shape is None else "request_log",
+                 "request_log_messages": total, "request_log_unresolved_messages": unresolved,
+                 "shape_recorded": shape is not None,
+                 "deferred_tools": len(set(deferred) - loaded),
+                 "deferred_tool_characters": sum(n for k, n in deferred.items() if k not in loaded),
+                 "non_text_blocks": nontext,
+                 "loaded_skill_sizes": [{"name": name, "characters": n} for name, n in sorted(skills.items())]}
+        return chars, qualities, extra
+
+
 def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
             selected: str | None) -> None:
     obs: Observations | None = None
@@ -521,8 +942,20 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
     # The model a capacity was observed with; None until the next assistant request binds it.
     window_model: str | None = None
     request_counts: dict[str, JSON] = {}
+    log = ClaudeRequestLog()
+    anchor_ref: object = None
+    anchor_mid: object = None
+    # The visible inventory before the first chunk of the response being streamed, and of the anchored response:
+    # the request that generated a response never contained it.
+    response_mid: object = None
+    response_visible: dict[str, int] | None = None
+    anchor_visible: dict[str, int] | None = None
+    titles: dict[str, str] = {}
     for line, row in jsonl(path, data, source):
         message = obj(row.get("message"))
+        # Older layouts keep sidechain (subagent) files beside the parent transcript.
+        if parent is None and obs is None and row.get("isSidechain") is True and path.stem.startswith("agent-"):
+            parent = identifier(row.get("sessionId"), "") or None
         sid = identifier(row.get("sessionId"), path.stem)
         # Subagents often retain the parent's sessionId in every record.
         if parent:
@@ -534,12 +967,31 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
             obs.parent = identifier(parent or row.get("parentSessionId"), "unknown") if (
                 parent or row.get("parentSessionId")) else None
             source["session_id"] = sid
+        kind = row.get("type")
+        # The request log describes what was sent; it never adds conversation messages itself.
+        if kind in ("api-request-shape", "api-request", "api-request-blob"):
+            if not log.broken:
+                try:
+                    {"api-request-shape": log.shape, "api-request": log.request, "api-request-blob": log.blob}[kind](row)
+                except (TypeError, ValueError, AttributeError, KeyError, RecursionError):
+                    # An unfamiliar request-log version: keep the visible-row estimate instead.
+                    log.broken = True
+                    warn(data, "request_log_unsupported", source["id"], line)
+            continue
+        if kind in ("ai-title", "custom-title"):
+            title = clean_title(row.get("aiTitle" if kind == "ai-title" else "customTitle"))
+            if title and not parent:
+                titles[kind] = title
+            continue
         at = stamp(row)
         obs.tick(at)
         if row.get("type") == "subagent_completed" or row.get("subtype") == "subagent_completed":
             continue
         if row.get("subtype") == "compact_boundary" or row.get("type") == "compact_boundary":
-            obs.compact(at, [])
+            # Retained history stays unknown until the compaction summary row records it.
+            obs.compact(at)
+            log.compacted()
+            anchor_ref = anchor_mid = response_mid = response_visible = anchor_visible = None
             continue
         if number(row.get("model_context_window")) is not None:
             window, window_model = number(row["model_context_window"]), None
@@ -552,7 +1004,21 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
         # earlier snapshots of that same block.
         block_id = row.get("uuid") or mid or line
         blocks = message.get("content", [])
-        if isinstance(blocks, str):
+        if not log.broken:
+            try:
+                if kind == "user" and message:
+                    log.user(message, row.get("isCompactSummary") is True)
+                elif kind == "assistant" and mid and isinstance(blocks, list):
+                    log.assistant(str(mid), str(block_id), blocks)
+            except (TypeError, ValueError, AttributeError, RecursionError):
+                log.broken = True
+                warn(data, "request_log_unsupported", source["id"], line)
+        if kind == "assistant" and mid and mid != response_mid:
+            response_mid, response_visible = mid, obs.inv.chars()
+        if kind == "user" and row.get("isCompactSummary"):
+            obs.inv.add(str(block_id), blocks, category="compaction_summary")
+            obs.inv.known = True
+        elif isinstance(blocks, str):
             obs.inv.add(str(block_id), blocks, str(message.get("role", row.get("type", "user"))))
         elif isinstance(blocks, list):
             for i, block in enumerate(blocks):
@@ -562,6 +1028,8 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
                                 str(message.get("role", row.get("type", "user"))))
                 elif b.get("type") in ("tool_use", "tool_result"):
                     obs.item(b, at, f"{block_id}:{i}")
+                elif b.get("type") == "thinking" and isinstance(b.get("thinking"), str):
+                    obs.inv.add(f"{block_id}:{i}", b["thinking"], category="reasoning")
         raw = obj(message.get("usage"))
         if row.get("type") != "assistant" or not raw or message.get("model") in ("<synthetic>", "synthetic"):
             continue
@@ -595,7 +1063,31 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
             window = None
         window_model = record["model"]
         obs.anchor(at, previous["input_tokens"], window, record["model"])
+        # Streamed chunks of one response share its request; a chunk without the reference keeps it.
+        if row.get("requestRef") is not None or mid != anchor_mid:
+            anchor_ref = row.get("requestRef")
+        anchor_mid = mid
+        anchor_visible = response_visible if mid == response_mid else None
     if obs:
+        obs.title = titles.get("custom-title") or titles.get("ai-title")
+        obs.title_source = "custom" if titles.get("custom-title") else "ai" if obs.title else None
+        context = obs.context
+        found = None
+        if context is not None:
+            # The visible fallback is the inventory at the anchored request, not at the end of the file,
+            # and without the response that request generated.
+            visible = anchor_visible if anchor_visible is not None else {
+                c["name"]: c["characters"] for c in context.get("categories") or []}
+            try:
+                found = log.composition(anchor_ref, visible)
+            except (TypeError, ValueError, AttributeError, KeyError, RecursionError):
+                warn(data, "request_log_unsupported", source["id"])
+        if context is not None and found is not None:
+            chars, qualities, extra = found
+            keep = {k: context[k] for k in ("source_id", "device", "origin", "retention_status") if k in context}
+            obs.context = context_observation("claude", obs.sid, context["observed_at"], chars,
+                context["used_tokens"], context["window_tokens"], context["compactions"], context["model"],
+                qualities, **keep, **extra)
         obs.finish()
 
 
@@ -999,6 +1491,19 @@ def _discover(agent: str, path: Path, selected: str | None) -> list[Path]:
     return sorted(found, key=str)
 
 
+def _codex_titles(path: Path, device: str) -> dict[str, str]:
+    """Thread names from Codex's session index; the latest update of each thread wins."""
+    latest: dict[str, tuple[str, str]] = {}
+    for _, row in jsonl(path, dataset(), source_info(path, "codex", device)):
+        sid, name = row.get("id"), clean_title(row.get("thread_name"))
+        if isinstance(sid, str) and name:
+            # Normalized UTC instants compare as time; an unparseable time never beats a valid one.
+            when = timestamp(row.get("updated_at")) or ""
+            if sid not in latest or when >= latest[sid][0]:
+                latest[sid] = (when, name)
+    return {sid: name for sid, (_, name) in latest.items()}
+
+
 def collect(agent: str, path: Path, device: str = "local", account: str = "local",
             session: str | None = None) -> JSON:
     """Collect numeric observations from an eligible file or native data root."""
@@ -1053,10 +1558,18 @@ def collect(agent: str, path: Path, device: str = "local", account: str = "local
         if old is None:
             sessions[row["id"]] = row
         else:
+            retitle = prefer_title(old, row)
             starts = [x for x in (old["start"], row["start"]) if x]
             ends = [x for x in (old["end"], row["end"]) if x]
             old.update(start=min(starts) if starts else None, end=max(ends) if ends else None,
                        compactions=max(old["compactions"], row["compactions"]))
+            if retitle:
+                old.update(title=row["title"], title_source=row.get("title_source"))
+    if agent == "codex" and path.is_dir() and (path / "session_index.jsonl").is_file():
+        names = _codex_titles(path / "session_index.jsonl", device)
+        for row in sessions.values():
+            if row["session_id"] in names:
+                row.update(title=names[row["session_id"]], title_source="thread_name")
     data["sessions"] = list(sessions.values())
     data["warnings"] = list({w["id"]: w for w in data["warnings"]}.values())
     return data

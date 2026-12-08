@@ -1,6 +1,7 @@
 """Synthetic, hand-counted adapter regressions. No real agent data is read."""
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
@@ -55,6 +56,27 @@ def claude(mid="m1", rid="r1", inp=10, out=20, at=T1, **extra):
     return {"type": "assistant", "sessionId": "c1", "timestamp": at, "requestId": rid,
         "message": {"id": mid, "model": "claude-sonnet-4-5", "role": "assistant",
                     "usage": usage, "content": [{"type": "text", "text": CANARY}]}, **extra}
+
+
+def api_hash(role, content):
+    """Request-log key: SHA-256 of the sorted, compact {role, content} JSON."""
+    return sha256(json.dumps({"role": role, "content": content}, sort_keys=True, separators=(",", ":"),
+                             ensure_ascii=False).encode()).hexdigest()
+
+
+def api_request(rid, tail, base=None, keep=0, shape="S"):
+    return {"type": "api-request", "sessionId": "c1", "id": rid, "shapeHash": shape, "tail": tail,
+            "keep": keep, "thread": {"type": "continue" if base else "create"}, **({"base": base} if base else {})}
+
+
+def user_row(text, uuid):
+    return {"type": "user", "sessionId": "c1", "timestamp": T0, "uuid": uuid,
+            "message": {"role": "user", "content": text}}
+
+
+def blob(role, content):
+    return {"type": "api-request-blob", "sessionId": "c1", "hash": api_hash(role, content),
+            "message": {"role": role, "content": content}}
 
 
 def copilot_event(sid="p1", rid="r1", inp=100, at=T1):
@@ -563,6 +585,193 @@ class CollectorTests(unittest.TestCase):
                                                    "content": "prefix instructions suffix"}}, native()])
         ctx = collect("codex", path)["contexts"][0]
         self.assertEqual(sum(c["characters"] for c in ctx["categories"]), len("prefix instructions suffix"))
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(chars["system_prompt"], len("instructions"), "embedded base text is the system prompt")
+        self.assertEqual(chars["instructions"], len("prefix  suffix"))
+
+    def test_codex_base_instructions_survive_compaction(self):
+        replacement = [{"type": "message", "role": "developer", "content": "pre BASE post"}]
+        path = self.write("base-compact.jsonl", [meta(base_instructions={"text": "BASE"}), turn(), native(),
+            compact(replacement_history=replacement), native("r2", at=T3)])
+        chars = {c["name"]: c["characters"] for c in collect("codex", path)["contexts"][0]["categories"]}
+        self.assertEqual(chars["system_prompt"], len("BASE"), "base prompt is still recognized after compaction")
+        self.assertEqual(chars["instructions"], len("pre  post"))
+
+    def test_codex_embedded_base_keeps_its_tag_categories(self):
+        base = "BASE<tools>schema</tools>"
+        path = self.write("base-tools.jsonl", [meta(base_instructions=base), turn(),
+            {"type": "response_item", "payload": {"type": "message", "role": "developer",
+                                                   "content": "pre " + base}}, native()])
+        chars = {c["name"]: c["characters"] for c in collect("codex", path)["contexts"][0]["categories"]}
+        self.assertEqual(chars["tool_schemas"], len("<tools>schema</tools>"))
+        self.assertEqual(chars["system_prompt"], len("BASE"))
+        self.assertEqual(chars["instructions"], len("pre "))
+
+    def test_codex_base_split_across_parts_stays_system_prompt(self):
+        path = self.write("base-split.jsonl", [meta(base_instructions="Read files before editing."), turn(),
+            {"type": "response_item", "payload": {"type": "message", "role": "developer", "content": [
+                {"type": "input_text", "text": "Read files "}, {"type": "input_text", "text": "before editing."}]}},
+            native()])
+        chars = {c["name"]: c["characters"] for c in collect("codex", path)["contexts"][0]["categories"]}
+        self.assertEqual(chars, {"system_prompt": len("Read files before editing.")})
+
+    def test_assistant_reply_quoting_a_tag_stays_a_reply(self):
+        reply = "Example: <task-notification>done</task-notification>"
+        rows = [{"type": "assistant", "sessionId": "c1", "timestamp": T0, "uuid": "a1",
+                 "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}}, claude(at=T1)]
+        chars = {c["name"]: c["characters"] for c in collect("claude", self.write("quote.jsonl", rows))["contexts"][0]["categories"]}
+        self.assertNotIn("subagent_reports", chars)
+        self.assertGreaterEqual(chars["assistant_messages"], len(reply))
+
+    def test_context_message_subtypes_for_the_grid(self):
+        reminder = "<system-reminder>be careful</system-reminder>"
+        memory = "<system-reminder>Contents of /repo/AGENTS.md: rules</system-reminder>"
+        local = "<system-reminder>Contents of /repo/CLAUDE.local.md (private): mine</system-reminder>"
+        skills = "<system-reminder>The following skills are available for use</system-reminder>"
+        report = "<task-notification>done</task-notification>"
+        rows = [
+            {"type": "user", "sessionId": "c1", "timestamp": T0, "uuid": "u1",
+             "message": {"role": "user", "content": "hi " + reminder + memory + local + skills + report}},
+            {"type": "api-request-blob", "sessionId": "c1", "timestamp": T0, "uuid": "s1",
+             "message": {"role": "system", "content": [{"type": "text", "text": "SYSTEM"}]}},
+            {"type": "assistant", "sessionId": "c1", "timestamp": T0, "uuid": "a1",
+             "message": {"role": "assistant", "content": [
+                 {"type": "tool_use", "id": "call-agent", "name": "Agent", "input": {"prompt": "x"}},
+                 {"type": "tool_use", "id": "call-read", "name": "Read", "input": {"file": "y"}}]}},
+            {"type": "user", "sessionId": "c1", "timestamp": T0, "uuid": "u2",
+             "message": {"role": "user", "content": [
+                 {"type": "tool_result", "tool_use_id": "call-agent", "content": "REPORT"},
+                 {"type": "tool_result", "tool_use_id": "call-read", "content": "FILE"}]}},
+            claude(at=T1)]
+        ctx = collect("claude", self.write("subtypes.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(chars["harness_reminders"], len(reminder))
+        self.assertEqual(chars["instructions"], len(memory) + len(local), "any memory file, not only AGENTS/CLAUDE.md")
+        self.assertEqual(chars["skill_catalog"], len(skills))
+        self.assertEqual(chars["subagent_reports"], len(report) + len("REPORT"))
+        self.assertEqual(chars["tool_results"], len("FILE"))
+        self.assertNotIn("system_prompt", chars, "a request-log blob is not a conversation message")
+        self.assertEqual(chars["user_messages"], len("hi "))
+
+    def request_log_rows(self):
+        shape = {"type": "api-request-shape", "sessionId": "c1", "shapeHash": "S", "shape": {
+            "system": [{"type": "text", "text": "SYSTEM-PROMPT"}],
+            "tools": [{"name": "Bash", "description": "run", "input_schema": {"type": "object"}},
+                      {"name": "mcp__docs__search", "description": "find", "input_schema": {}},
+                      {"name": "mcp__web__fetch", "description": "get", "input_schema": {}, "defer_loading": True}]}}
+        system = [{"type": "text", "text": "Contents of /r/CLAUDE.md: rules"},
+                  {"type": "tool_addition", "tool": {"type": "tool_definition", "definition": {
+                      "name": "mcp__docs__lookup", "description": "look", "input_schema": {}}}}]
+        reference = [{"type": "tool_reference", "tool_name": "mcp__web__fetch"}]
+        first, second = claude(rid="q1", requestRef="R1"), claude("m2", "q2", at=T2, requestRef="R2")
+        first_hash = api_hash("assistant", first["message"]["content"])
+        hello = api_hash("user", [{"type": "text", "text": "hello"}])
+        again = api_hash("user", [{"type": "text", "text": "again"}])
+        return [shape, user_row("hello", "u1"), api_request("R1", [api_hash("system", system), hello]),
+                blob("system", system), first, user_row("again", "u2"),
+                api_request("R2", [first_hash, again, api_hash("user", reference)], base="R1", keep=2),
+                # Each request repeats its blobs; neither copy is a new message.
+                blob("system", system), blob("user", [{"type": "text", "text": "again"}]), blob("user", reference),
+                second]
+
+    def test_claude_request_log_is_exact_and_never_accumulates(self):
+        ctx = collect("claude", self.write("log.jsonl", self.request_log_rows()))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(chars, {
+            "system_prompt": len("SYSTEM-PROMPT"),
+            "tool_schemas": len("Bash") + len("run") + len('{"type":"object"}'),
+            "mcp_tools:docs": (len("mcp__docs__search") + len("find") + 2) + (len("mcp__docs__lookup") + len("look") + 2),
+            "mcp_tools:web": len("mcp__web__fetch") + len("get") + 2,
+            "instructions": len("Contents of /r/CLAUDE.md: rules"),
+            "user_messages": len("hello") + len("again"),
+            "assistant_messages": len(CANARY)})
+        self.assertEqual({c["quality"] for c in ctx["categories"]}, {"reconstructed"})
+        self.assertEqual((ctx["composition_source"], ctx["request_log_messages"], ctx["deferred_tools"]),
+                         ("request_log", 5, 0), "the referenced deferred tool counts once, as loaded")
+
+    def test_claude_repeated_requests_do_not_grow_the_system_prompt(self):
+        rows = self.request_log_rows()
+        # A third request with the same shape and no new messages.
+        rows += [api_request("R3", [], base="R2", keep=5), claude("m3", "q3", at=T3, requestRef="R3")]
+        ctx = collect("claude", self.write("again.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(chars["system_prompt"], len("SYSTEM-PROMPT"))
+        self.assertEqual(chars["instructions"], len("Contents of /r/CLAUDE.md: rules"))
+        self.assertEqual(chars["user_messages"], len("hello") + len("again"))
+
+    def test_claude_unresolved_request_message_falls_back_to_visible_rows(self):
+        rows = self.request_log_rows()
+        # The "again" message does not resolve (for example a hash from another Claude Code version).
+        again = api_hash("user", [{"type": "text", "text": "again"}])
+        rows[6]["tail"] = ["0" * 64 if h == again else h for h in rows[6]["tail"]]
+        rows[8] = blob("user", [{"type": "text", "text": "unrelated"}])
+        ctx = collect("claude", self.write("partial.jsonl", rows))["contexts"][0]
+        by_name = {c["name"]: c for c in ctx["categories"]}
+        self.assertEqual(ctx["composition_source"], "request_log_partial")
+        self.assertEqual(ctx["request_log_unresolved_messages"], 1)
+        self.assertEqual(by_name["system_prompt"]["quality"], "reconstructed")
+        self.assertEqual(by_name["user_messages"]["quality"], "estimated", "visible rows exceed the resolved text")
+        self.assertEqual(by_name["user_messages"]["characters"], len("hello") + len("again"), "rows, not blob copies")
+        self.assertEqual(by_name["instructions"]["quality"], "reconstructed")
+        self.assertEqual(ctx["deferred_tools"], 0, "a reference in a resolved message still loads its tool")
+        self.assertIn("mcp_tools:web", by_name)
+
+    def test_claude_partial_request_log_never_counts_one_text_twice(self):
+        # PR #40 review 1.2: the same memory file in a system blob and in a visible reminder row.
+        memory = "Contents of /repo/CLAUDE.md: rules"
+        system = [{"type": "text", "text": memory}]
+        reminder = "<system-reminder>" + memory + "</system-reminder>"
+        rows = [user_row(reminder, "u1"),
+                api_request("R1", [api_hash("system", system), "f" * 64]), blob("system", system),
+                claude(rid="q1", requestRef="R1")]
+        ctx = collect("claude", self.write("overlap.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(ctx["composition_source"], "request_log_partial")
+        self.assertEqual(chars["instructions"], len(reminder), "the larger source, never the sum")
+
+    def test_claude_system_text_sections(self):
+        text = ("Note: /a was read before the last conversation was summarized.\n\n"
+                "Base directory for this skill: /s\n\n# Skill\n\nbody\n\n"
+                "# MCP Server Instructions\n\n## srv\n\nuse it\n\n# Environment\ncwd")
+        from usage_common import classify_system_text
+        parts = classify_system_text(text)
+        self.assertEqual(sum(parts.values()), len(text))
+        self.assertEqual(parts["harness_reminders"], len("Note: /a was read before the last conversation was summarized."))
+        self.assertEqual(parts["environment"], len("\n\n# Environment\ncwd"))
+        self.assertEqual(parts["mcp_instructions"], len("\n\n# MCP Server Instructions\n\n## srv\n\nuse it"))
+
+    def test_claude_title_precedence_and_fallback(self):
+        ai = {"type": "ai-title", "sessionId": "c1", "aiTitle": "Generated title"}
+        custom = {"type": "custom-title", "sessionId": "c1", "customTitle": "  My\nrename  "}
+        later_ai = {"type": "ai-title", "sessionId": "c1", "aiTitle": "Newer generated title"}
+        session = collect("claude", self.write("t.jsonl", [ai, custom, claude(), later_ai]))["sessions"][0]
+        self.assertEqual((session["title"], session["title_source"]), ("My rename", "custom"))
+        session = collect("claude", self.write("t2.jsonl", [ai, claude(), later_ai]))["sessions"][0]
+        self.assertEqual((session["title"], session["title_source"]), ("Newer generated title", "ai"))
+        session = collect("claude", self.write("t3.jsonl", [claude()]))["sessions"][0]
+        self.assertIsNone(session["title"])
+        self.write("projects/p/c1/subagents/agent-x.jsonl", [ai, claude(mid="s", rid="s")])
+        sub = collect("claude", self.root / "projects/p/c1/subagents/agent-x.jsonl")["sessions"][0]
+        self.assertIsNone(sub["title"], "a subagent does not inherit its parent's title")
+
+    def test_codex_thread_name_from_session_index_inside_root(self):
+        self.write("sessions/2026/10/17/rollout-child.jsonl", [meta(), turn(), native()])
+        self.write("session_index.jsonl", [
+            {"id": "child", "thread_name": "Later name", "updated_at": "2026-10-17T11:00:00Z"},
+            {"id": "child", "thread_name": "Old name", "updated_at": "2026-10-17T10:00:00Z"},
+            {"id": "other", "thread_name": "Unrelated", "updated_at": "2026-10-17T10:00:00Z"}])
+        session = collect("codex", self.root)["sessions"][0]
+        self.assertEqual((session["title"], session["title_source"]), ("Later name", "thread_name"))
+        narrower = collect("codex", self.root / "sessions")["sessions"][0]
+        self.assertIsNone(narrower["title"], "the index outside the selected root is not read")
+
+    def test_codex_inter_agent_messages_are_subagent_reports(self):
+        path = self.write("agents.jsonl", [meta(), turn(),
+            {"type": "response_item", "payload": {"type": "agent_message", "author": "worker",
+                "content": [{"type": "text", "text": "FINDINGS"}, {"type": "x", "encrypted_content": "zzzz"}]}},
+            native()])
+        chars = {c["name"]: c["characters"] for c in collect("codex", path)["contexts"][0]["categories"]}
+        self.assertEqual(chars, {"subagent_reports": len("FINDINGS")})
 
     def test_claude_missing_counters_stay_unknown(self):
         row = claude()
@@ -637,6 +846,392 @@ class CollectorTests(unittest.TestCase):
         self.write("sessions/renamed.jsonl", [meta(), turn(), native()])
         self.assertEqual(len(collect("codex", self.root, session="child")["usage"]), 1)
         self.assertEqual(collect("codex", self.root, session="other")["usage"], [])
+
+
+    # ------------------------------------------------------------ PR #40 review regressions
+
+    def test_claude_thinking_server_tools_and_non_text_blocks(self):
+        # Review 1.3: thinking text is counted as reasoning; blocks without text are counted, not sized.
+        content = [{"type": "thinking", "thinking": "WEIGH OPTIONS", "signature": "s" * 50},
+                   {"type": "redacted_thinking", "data": "z" * 40},
+                   {"type": "server_tool_use", "id": "srv1", "name": "web_search", "input": {"query": "ab"}},
+                   {"type": "web_search_tool_result", "tool_use_id": "srv1",
+                    "content": [{"type": "web_search_result", "url": "u", "encrypted_content": "e" * 30}]},
+                   {"type": "text", "text": "ANSWER"}]
+        reply = claude(rid="q1", requestRef="R1")
+        reply["message"]["content"] = content
+        image = [{"type": "text", "text": "look"}, {"type": "image", "source": {"type": "base64", "data": "AAAA"}}]
+        rows = [{"type": "api-request-shape", "sessionId": "c1", "shapeHash": "S", "shape": {"system": [], "tools": []}},
+                {"type": "user", "sessionId": "c1", "timestamp": T0, "uuid": "u1", "message": {"role": "user", "content": image}},
+                api_request("R1", [api_hash("user", image)]), reply,
+                {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u2", "message": {"role": "user", "content": "next"}},
+                api_request("R2", [api_hash("assistant", content), api_hash("user", [{"type": "text", "text": "next"}])],
+                            base="R1", keep=1),
+                claude("m2", "q2", at=T3, requestRef="R2")]
+        ctx = collect("claude", self.write("thinking.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(ctx["composition_source"], "request_log")
+        self.assertEqual(chars["reasoning"], len("WEIGH OPTIONS"))
+        self.assertEqual(chars["tool_arguments"], len('{"query":"ab"}'))
+        self.assertEqual(chars["assistant_messages"], len("ANSWER"))
+        self.assertEqual(chars["user_messages"], len("look") + len("next"))
+        self.assertEqual(ctx["non_text_blocks"], 3, "image, redacted thinking and an encrypted search result")
+        visible = collect("claude", self.write("thinking-visible.jsonl", [r for r in rows if r["type"] != "api-request"]))
+        self.assertEqual({c["name"]: c["characters"] for c in visible["contexts"][0]["categories"]}["reasoning"],
+                         len("WEIGH OPTIONS"), "the visible-row estimate counts thinking text too")
+
+    def test_claude_request_log_version_drift_degrades_without_crashing(self):
+        # Review 1.4: string system prompt, integer IDs, float arguments, a final chunk without requestRef.
+        args = {"timeout": 1.0, "path": "/tmp/x"}
+        first = claude(rid="q1", requestRef=1)
+        first["message"]["content"] = [{"type": "tool_use", "id": "t1", "name": "Bash", "input": args}]
+        chunk = claude(rid="q1", requestRef=1, uuid="b2")
+        chunk["message"]["content"] = [{"type": "text", "text": "done"}]
+        result = [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]
+        reply = json.loads(json.dumps(first["message"]["content"]).replace("1.0", "1")) + chunk["message"]["content"]
+        rows = [{"type": "api-request-shape", "sessionId": "c1", "shapeHash": "S", "shape": {"system": "PLAIN SYSTEM", "tools": []}},
+                user_row("go", "u1"), api_request(1, [api_hash("user", [{"type": "text", "text": "go"}])]),
+                dict(first, uuid="b1"),
+                # An auxiliary request is logged while the response is still streaming.
+                api_request(99, []),
+                chunk, {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u2",
+                        "message": {"role": "user", "content": result}},
+                api_request(2, [api_hash("assistant", reply), api_hash("user", result)], base=1, keep=1),
+                claude("m2", "q2", at=T3, requestRef=2), claude("m2", "q2", at=T3, uuid="last")]
+        ctx = collect("claude", self.write("drift.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(ctx["composition_source"], "request_log", "every message resolves")
+        self.assertEqual(chars["system_prompt"], len("PLAIN SYSTEM"))
+        self.assertEqual(chars["tool_results"], len("ok"))
+        broken = rows[:1] + [{"type": "api-request", "sessionId": "c1", "id": "x", "tail": 5}] + rows[1:]
+        data = collect("claude", self.write("broken.jsonl", broken))
+        self.assertNotIn("composition_source", data["contexts"][0], "the visible-row estimate is kept")
+        self.assertIn("request_log_unsupported", self.codes(data))
+
+    def test_claude_partial_fallback_uses_the_inventory_at_the_measured_request(self):
+        # PR-Agent "Unanchored Fallback": rows written after the anchored request never enter its estimate.
+        rows = [user_row("hello", "u1"), api_request("R1", ["f" * 64]), claude(rid="q1", requestRef="R1"),
+                user_row("written after the measured request " * 20, "u2")]
+        ctx = collect("claude", self.write("anchored.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(ctx["composition_source"], "request_log_partial")
+        self.assertEqual(chars["user_messages"], len("hello"))
+
+    def test_claude_missing_shape_is_partial_and_named(self):
+        # PR-Agent "Missing Shape": every message resolves, but the system prompt and tools were never logged.
+        from usage_accounting import build_report, load_rates
+        from usage_render import render_markdown
+        rows = [user_row("hello", "u1"), api_request("R1", [api_hash("user", [{"type": "text", "text": "hello"}])], shape="absent"),
+                claude(rid="q1", requestRef="R1")]
+        data = collect("claude", self.write("noshape.jsonl", rows))
+        ctx = data["contexts"][0]
+        self.assertEqual((ctx["composition_source"], ctx["shape_recorded"], ctx["request_log_unresolved_messages"]),
+                         ("request_log_partial", False, 0))
+        self.assertIn("the request shape was not recorded", render_markdown(build_report(data, load_rates())))
+
+    def test_claude_invalid_request_links_fall_back_to_the_transcript(self):
+        # PR-Agent "Invalid Request": a dict base, a string tail or a boolean id is not guessed at.
+        for bad in ({"base": {"id": "R0"}}, {"tail": "abc"}, {"id": True}, {"keep": "2"}):
+            row = dict(api_request("R1", [api_hash("user", [{"type": "text", "text": "hello"}])]), **bad)
+            data = collect("claude", self.write("invalid.jsonl", [user_row("hello", "u1"), row, claude(rid="q1", requestRef="R1")]))
+            self.assertNotIn("composition_source", data["contexts"][0], bad)
+            self.assertIn("request_log_unsupported", self.codes(data), bad)
+
+    def test_claude_missing_base_messages_count_as_unresolved(self):
+        rows = [user_row("hello", "u1"), api_request("R1", [api_hash("user", [{"type": "text", "text": "hello"}])]),
+                api_request("R2", [], base="R1", keep=3), claude(rid="q1", requestRef="R2")]
+        ctx = collect("claude", self.write("keep.jsonl", rows))["contexts"][0]
+        self.assertEqual((ctx["composition_source"], ctx["request_log_unresolved_messages"]), ("request_log_partial", 2))
+
+    def test_claude_compaction_summary_flag_and_retention(self):
+        # Review 1.4.6 and 1.11: the structured flag marks the summary; retention is unknown until it is recorded.
+        boundary = {"type": "system", "sessionId": "c1", "timestamp": T2, "subtype": "compact_boundary"}
+        ctx = collect("claude", self.write("bound.jsonl", [claude(), boundary]))["contexts"][0]
+        self.assertEqual(ctx["retention_status"], "unknown-after-compaction")
+        summary = {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u9", "isCompactSummary": True,
+                   "message": {"role": "user", "content": "Summary in another wording"}}
+        rows = [claude(), boundary, summary, api_request("R1", [api_hash("user", [{"type": "text", "text": "Summary in another wording"}])]),
+                claude("m2", "q2", at=T3, requestRef="R1")]
+        ctx = collect("claude", self.write("summary.jsonl", rows))["contexts"][0]
+        self.assertEqual(ctx["retention_status"], "recorded-visible-history")
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(chars["compaction_summary"], len("Summary in another wording"))
+        self.assertNotIn("user_messages", chars)
+
+    def test_claude_loaded_skill_text_is_sized_per_skill(self):
+        # Review 3.2: a skill body injected as a user row or a system blob is a loaded skill, sized by name.
+        body = "Base directory for this skill: /home/u/.claude/skills/write-prd\n\n# PRD\n\nsteps"
+        system = [{"type": "text", "text": "### Skill: deploy\n\nBase directory for this skill: /s/deploy\n\nbody"}]
+        rows = [user_row(body, "u1"), api_request("R1", [api_hash("user", [{"type": "text", "text": body}]),
+                                                         api_hash("system", system)]),
+                blob("system", system), claude(rid="q1", requestRef="R1")]
+        ctx = collect("claude", self.write("skills.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(chars["loaded_skills"], len(body) + len(system[0]["text"]))
+        self.assertNotIn("user_messages", chars)
+        sizes = {s["name"]: s["characters"] for s in ctx["loaded_skill_sizes"]}
+        self.assertEqual(sizes, {"write-prd": len(body), "deploy": len(system[0]["text"])})
+
+    # ------------------------------------------------------------ PR-Agent review of ce95023
+
+    def test_claude_partial_fallback_excludes_the_anchored_response(self):
+        # PR-Agent "Response Leakage": the reply a request generated is never input to that request.
+        reply = "LONG REPLY " * 50
+        first = claude("m2", "q1", requestRef="R1", at=T2, uuid="c1")
+        first["message"]["content"] = [{"type": "text", "text": reply}]
+        second = claude("m2", "q1", requestRef="R1", at=T2, uuid="c2")
+        second["message"]["content"] = [{"type": "thinking", "thinking": "WEIGH " * 30}]
+        rows = [user_row("hello", "u1"), claude(rid="q0", uuid="a1"), user_row("again", "u2"),
+                api_request("R1", ["f" * 64]), first, second]
+        ctx = collect("claude", self.write("leak.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(ctx["composition_source"], "request_log_partial")
+        self.assertEqual(chars["assistant_messages"], len(CANARY), "the earlier reply counts, the anchored one does not")
+        self.assertEqual(chars["user_messages"], len("hello") + len("again"))
+        self.assertNotIn("reasoning", chars)
+
+    def test_claude_huge_keep_is_a_missing_span_not_a_list(self):
+        # PR-Agent "Unbounded Padding": a corrupt keep never allocates one entry per missing message.
+        from usage_collectors import ClaudeRequestLog
+        log = ClaudeRequestLog()
+        log.request(api_request("R1", ["a" * 64]))
+        log.request(api_request("R2", ["b" * 64], base="R1", keep=10 ** 15))
+        log.request(api_request("R3", ["c" * 64], base="R2", keep=3))
+        self.assertEqual(log.hashes("R2"), ["a" * 64, 10 ** 15 - 1, "b" * 64])
+        self.assertEqual(log.hashes("R3"), ["a" * 64, 2, "c" * 64], "a kept prefix cuts through the span")
+        rows = [user_row("hello", "u1"), api_request("R1", [api_hash("user", [{"type": "text", "text": "hello"}])]),
+                api_request("R2", [], base="R1", keep=10 ** 15), claude(rid="q1", requestRef="R2")]
+        ctx = collect("claude", self.write("huge-keep.jsonl", rows))["contexts"][0]
+        self.assertEqual((ctx["composition_source"], ctx["request_log_messages"], ctx["request_log_unresolved_messages"]),
+                         ("request_log_partial", 10 ** 15, 10 ** 15 - 1))
+
+    def test_claude_compact_summary_flag_outranks_a_blob_in_either_order(self):
+        # PR-Agent "Summary Overwrite": the text does not start with the known summary preamble.
+        text = "Summary in another wording"
+        summary = {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u9", "isCompactSummary": True,
+                   "message": {"role": "user", "content": text}}
+        block = [{"type": "text", "text": text}]
+        request = api_request("R1", [api_hash("user", block)])
+        for name, rows in (("summary-first", [summary, request, blob("user", block)]),
+                           ("blob-first", [request, blob("user", block), summary])):
+            ctx = collect("claude", self.write(name + ".jsonl", rows + [claude("m2", "q2", at=T3, requestRef="R1")]))["contexts"][0]
+            chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+            self.assertEqual(ctx["request_log_unresolved_messages"], 0, name)
+            self.assertEqual(chars["compaction_summary"], len(text), name)
+            self.assertNotIn("user_messages", chars, name)
+
+    def test_canonical_json_writes_numbers_as_javascript_does(self):
+        # PR-Agent "Hash Mismatch": expected strings are node's JSON.stringify output.
+        from usage_collectors import canonical_json, js_number
+        cases = {1e-05: "0.00001", 1e-07: "1e-7", 1e21: "1e+21", 1e20: "100000000000000000000", 1.0: "1",
+                 -0.0: "0", 1.5e300: "1.5e+300", 2 ** 53 + 1: "9007199254740992",
+                 12345678901234567890: "12345678901234567000", 123.456: "123.456", 5e-324: "5e-324",
+                 0.000001: "0.000001", -2.5e-07: "-2.5e-7", 0.1 + 0.2: "0.30000000000000004", 7: "7"}
+        for value, expected in cases.items():
+            self.assertEqual(js_number(value), expected, repr(value))
+        self.assertEqual(canonical_json({"b": [1e-05, True, None], "a": "Zażółć"}),
+                         '{"a":"Zażółć","b":[0.00001,true,null]}')
+        args = {"ratio": 0.00001, "big": 1e21}
+        use = claude(rid="q1", requestRef="R1")
+        use["message"]["content"] = [{"type": "tool_use", "id": "t1", "name": "Bash", "input": args}]
+        result = [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]
+        js_hash = sha256('{"content":[{"id":"t1","input":{"big":1e+21,"ratio":0.00001},"name":"Bash","type":"tool_use"}],'
+                         '"role":"assistant"}'.encode()).hexdigest()
+        rows = [user_row("go", "u1"), api_request("R1", [api_hash("user", [{"type": "text", "text": "go"}])]), use,
+                {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u2", "message": {"role": "user", "content": result}},
+                api_request("R2", [js_hash, api_hash("user", result)], base="R1", keep=1),
+                claude("m2", "q2", at=T3, requestRef="R2")]
+        ctx = collect("claude", self.write("js-numbers.jsonl", rows))["contexts"][0]
+        self.assertEqual((ctx["composition_source"], ctx["request_log_unresolved_messages"]), ("request_log_partial", 0),
+                         "every message resolves; only the shape is absent")
+
+    def test_claude_invalid_shape_row_is_not_recorded(self):
+        # PR-Agent "Invalid Shape": a shape row without its object, system prompt or tool list is partial.
+        hello = api_hash("user", [{"type": "text", "text": "hello"}])
+        valid = {"type": "api-request-shape", "sessionId": "c1", "shapeHash": "S", "shape": {"system": "SYS", "tools": []}}
+        for bad in (None, "text", [], {"tools": []}, {"system": "SYS", "tools": "x"}):
+            invalid = {"type": "api-request-shape", "sessionId": "c1", "shapeHash": "S", "shape": bad}
+            rows = [invalid, user_row("hello", "u1"), api_request("R1", [hello]), claude(rid="q1", requestRef="R1")]
+            ctx = collect("claude", self.write("bad-shape.jsonl", rows))["contexts"][0]
+            self.assertEqual((ctx["composition_source"], ctx["shape_recorded"]), ("request_log_partial", False), bad)
+            rows = [valid] + rows
+            ctx = collect("claude", self.write("bad-shape-again.jsonl", rows))["contexts"][0]
+            self.assertEqual((ctx["composition_source"], ctx["shape_recorded"]), ("request_log", True),
+                             "an invalid copy never replaces a recorded shape")
+
+    def test_titles_redact_json_style_assignments(self):
+        # PR-Agent "Quoted Secrets".
+        from usage_common import clean_title, safe_name
+        self.assertEqual(clean_title('Set "password": "value" now'), "Set [redacted] now")
+        self.assertEqual(clean_title("Use 'api_key': 'a b c d' here"), "Use [redacted] here")
+        self.assertEqual(clean_title('Config {"token":"abc"} done'), "Config {[redacted] done")
+        self.assertEqual(clean_title("Fix password: reset flow"), "Fix password: reset flow", "short unquoted text stays")
+        self.assertEqual(safe_name('"secret":"x"'), "unknown")
+
+    def test_chars_per_token_matches_model_versions(self):
+        # PR-Agent "Wrong Token Ratio": 3.1 for Claude 4.7+ and 5.x only.
+        from usage_common import chars_per_token
+        dense = ("claude-opus-4-7", "claude-opus-4-7[1m]", "claude-opus-4-8-20260101", "claude-opus-5-5",
+                 "claude-opus-5-5[1m]", "claude-sonnet-5", "us.anthropic.claude-opus-4-7-v1:0")
+        plain = ("claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-haiku-4-5-20251001", "claude-opus-4-1",
+                 "claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022", "claude-3-7-sonnet-20250219",
+                 "claude-sonnet-4-5[1m]", "gpt-5", None)
+        for model in dense:
+            self.assertEqual(chars_per_token(model), 3.1, model)
+        for model in plain:
+            self.assertEqual(chars_per_token(model), 4.0, model)
+
+    def test_old_layout_sidechain_file_is_a_subagent(self):
+        # Review 1.4.8: an agent-*.jsonl beside the parent keeps the parent's sessionId in every row.
+        row = claude(mid="s", rid="s", isSidechain=True)
+        data = collect("claude", self.write("projects/p/agent-abc.jsonl", [row]))
+        self.assertEqual((data["sessions"][0]["session_id"], data["sessions"][0]["parent_session_id"]), ("agent-abc", "c1"))
+
+    def test_non_ascii_tool_arguments_are_measured_as_sent(self):
+        # Review 1.6: compact UTF-8 JSON, not ASCII escapes.
+        args = {"prompt": "Zażółć gęślą jaźń"}
+        use = claude()
+        use["message"]["content"] = [{"type": "tool_use", "id": "t1", "name": "Agent", "input": args}]
+        data = collect("claude", self.write("utf8.jsonl", [use]))
+        chars = {c["name"]: c["characters"] for c in data["contexts"][0]["categories"]}
+        expected = len(json.dumps(args, ensure_ascii=False, separators=(",", ":")))
+        self.assertEqual(chars["tool_arguments"], expected)
+        self.assertEqual(data["tools"][0]["argument_chars"], expected)
+
+    def test_titles_redact_credentials_and_keep_one_precedence_rule(self):
+        # Review 1.5 and 1.10.
+        from usage_common import clean_title, prefer_title, safe_name
+        for secret in ("sk-ant-api03-abcdefghijkl1234", "ghp_1234567890abcdef1234567890abcdef",
+                       "github_pat_11ABCDEFG0123456789_abcdefghij", "AKIAIOSFODNN7EXAMPLE",
+                       "xoxb-1234567890-abcdef", "Bearer abcdef1234567890xyz"):
+            title = clean_title(f"Debug {secret} now")
+            self.assertEqual(title, "Debug [redacted] now", secret)
+            if " " not in secret:
+                self.assertEqual(safe_name(secret), "unknown", secret)
+        self.assertIsNone(clean_title("sk-proj-abcdefghijklmnop"))
+        self.assertEqual(clean_title("Fix bearer token refresh"), "Fix bearer token refresh")
+        ai_late = {"title": "Generated", "title_source": "ai", "end": "2026-10-02T00:00:00.000Z"}
+        custom_early = {"title": "Mine", "title_source": "custom", "end": "2026-10-01T00:00:00.000Z"}
+        self.assertTrue(prefer_title(ai_late, custom_early), "a rename outranks a later generated title")
+        self.assertFalse(prefer_title(custom_early, ai_late))
+        self.write("projects/p/c1.jsonl", [{"type": "ai-title", "sessionId": "c1", "aiTitle": "Generated"}, claude()])
+        self.write("projects/p/copy/c1.jsonl", [{"type": "custom-title", "sessionId": "c1", "customTitle": "Mine"},
+                                               claude(mid="m0", rid="q0", at=T0)])
+        session = collect("claude", self.root)["sessions"][0]
+        self.assertEqual((session["title"], session["title_source"]), ("Mine", "custom"))
+
+    def test_codex_thread_name_compares_update_times(self):
+        self.write("sessions/2026/10/17/rollout-child.jsonl", [meta(), turn(), native()])
+        self.write("session_index.jsonl", [
+            {"id": "child", "thread_name": "Earlier", "updated_at": "2026-10-17T11:30:00+02:00"},
+            {"id": "child", "thread_name": "Later", "updated_at": "2026-10-17T10:00:00Z"}])
+        self.assertEqual(collect("codex", self.root)["sessions"][0]["title"], "Later", "09:30Z is before 10:00Z")
+
+
+    # ------------------------------------------------------------ PR-Agent review of 09352fe
+
+    def test_titles_redact_url_userinfo(self):
+        from usage_common import clean_title
+        self.assertEqual(clean_title("Fix postgres://app:hunter2@db.local/main import"),
+                         "Fix postgres://[redacted]@db.local/main import")
+        self.assertEqual(clean_title("Open https://example.com/a@b"), "Open https://example.com/a@b")
+
+    def test_claude_blob_without_a_usable_message_stays_unresolved(self):
+        hello = [{"type": "text", "text": "hello"}]
+        missing = api_hash("user", [{"type": "text", "text": "lost"}])
+        for bad in (None, "text", {"role": "user"}, {"content": "x"}):
+            rows = [user_row("hello", "u1"), api_request("R1", [api_hash("user", hello), missing]),
+                    {"type": "api-request-blob", "sessionId": "c1", "hash": missing, "message": bad},
+                    claude(rid="q1", requestRef="R1")]
+            ctx = collect("claude", self.write("bad-blob.jsonl", rows))["contexts"][0]
+            self.assertEqual((ctx["composition_source"], ctx["request_log_unresolved_messages"]),
+                             ("request_log_partial", 1), bad)
+
+    def test_claude_missing_base_keeps_the_resolved_tail(self):
+        from usage_collectors import ClaudeRequestLog
+        log = ClaudeRequestLog()
+        log.request(api_request("R2", ["a" * 64], base="gone", keep=0))
+        log.request(api_request("R3", ["b" * 64], base="gone", keep=2))
+        log.request(api_request("R4", ["c" * 64], base="R3", keep=3))
+        self.assertEqual(log.hashes("R2"), ["a" * 64], "keep 0 needs no base")
+        self.assertEqual(log.hashes("R3"), [2, "b" * 64], "the missing base is an unresolved span")
+        self.assertEqual(log.hashes("R4"), [2, "b" * 64, "c" * 64])
+        self.assertIsNone(log.hashes("unknown"))
+        rows = self.request_log_rows()
+        rows[6] = api_request("R2", rows[6]["tail"], base="gone", keep=0)
+        ctx = collect("claude", self.write("no-base.jsonl", rows))["contexts"][0]
+        self.assertEqual((ctx["composition_source"], ctx["request_log_messages"]), ("request_log", 3))
+
+    def test_claude_lone_surrogate_hashes_as_javascript_does(self):
+        # Hashes from node: JSON.stringify writes a lone surrogate as a lowercase escape.
+        from usage_collectors import canonical_json
+        self.assertEqual(canonical_json({"role": "user", "content": [{"type": "text", "text": "cut \ud83d"}]}),
+                         '{"content":[{"text":"cut \\ud83d","type":"text"}],"role":"user"}')
+        prompt = "ffda5e2881e1fbc6a67031e78a82dae66f45dd77a3dcf436cfbbd6dc8119e6d3"
+        result = "59647e15ad758152b99cfb9bd4a63a442f78095159371472c2eb567a6c65870c"
+        rows = [{"type": "user", "sessionId": "c1", "timestamp": T0, "uuid": "u1",
+                 "message": {"role": "user", "content": [{"type": "text", "text": "cut \ud83d"}]}},
+                api_request("R1", [prompt]), claude(rid="q0", uuid="a1"),
+                {"type": "user", "sessionId": "c1", "timestamp": T1, "uuid": "u2", "message": {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "t1", "content": "read \ude00 end"}]}},
+                api_request("R2", [api_hash("assistant", [{"type": "text", "text": CANARY}]), result], base="R1", keep=1),
+                claude("m2", "q2", at=T2, requestRef="R2")]
+        path = self.root / "surrogate.jsonl"
+        path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="ascii")
+        data = collect("claude", path)
+        ctx = data["contexts"][0]
+        self.assertNotIn("request_log_unsupported", self.codes(data))
+        self.assertEqual((ctx["request_log_messages"], ctx["request_log_unresolved_messages"]), (3, 0))
+
+    def test_claude_merged_user_rows_keep_the_compact_summary(self):
+        text = "Summary in another wording"
+        summary = {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u9", "isCompactSummary": True,
+                   "message": {"role": "user", "content": text}}
+        merged = [{"type": "text", "text": text}, {"type": "text", "text": "next"}]
+        rows = [summary, user_row("next", "u10"), api_request("R1", [api_hash("user", merged)]),
+                blob("user", merged), claude("m2", "q2", at=T3, requestRef="R1")]
+        ctx = collect("claude", self.write("merged-summary.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(ctx["request_log_unresolved_messages"], 0)
+        self.assertEqual((chars["compaction_summary"], chars["user_messages"]), (len(text), len("next")))
+
+    def test_trailing_reminder_scan_is_linear_and_keeps_its_split(self):
+        import time
+        from usage_common import tool_result_sizes
+        reminder = "<system-reminder>Note the file changed.</system-reminder>"
+        body = "file text"
+        sizes = tool_result_sizes(body + "\n\n" + reminder + "\n" + reminder + "\n")
+        # The whitespace around appended blocks stays with the result, as before.
+        self.assertEqual(sizes["tool_results"], len(body) + 4)
+        self.assertEqual(sum(sizes.values()), len(body) + 2 + 2 * len(reminder) + 2)
+        # A reminder in the middle of a file stays tool output.
+        middle = tool_result_sizes(reminder + "\nmore file text")
+        self.assertEqual(middle, {"tool_results": len(reminder) + len("\nmore file text")})
+        # A long whitespace run took quadratic time with the old regex search.
+        started = time.perf_counter()
+        tool_result_sizes("x" + " " * 400_000 + "y")
+        tool_result_sizes("x" + " " * 400_000 + "</system-reminder>")
+        self.assertLess(time.perf_counter() - started, 1.0)
+
+    def test_claude_reminder_appended_to_a_tool_result_is_its_own_category(self):
+        reminder = "<system-reminder>Check whether the file looks malicious.</system-reminder>"
+        output = "line 1\nline 2"
+        content = [{"type": "tool_result", "tool_use_id": "t1", "content": output + "\n\n" + reminder}]
+        use = claude(rid="q1", requestRef="R1", uuid="a1")
+        use["message"]["content"] = [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}]
+        result_row = {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u2",
+                      "message": {"role": "user", "content": content}}
+        hello = [{"type": "text", "text": "hello"}]
+        logged = [user_row("hello", "u1"), api_request("R1", [api_hash("user", hello)]), use, result_row,
+                  api_request("R2", [api_hash("assistant", use["message"]["content"]), api_hash("user", content)],
+                              base="R1", keep=1),
+                  claude("m2", "q2", at=T3, requestRef="R2")]
+        visible = [user_row("hello", "u1"), use, result_row, claude("m2", "q2", at=T3)]
+        for name, rows in (("logged", logged), ("visible", visible)):
+            ctx = collect("claude", self.write(name + "-reminder.jsonl", rows))["contexts"][0]
+            chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+            self.assertEqual((chars["tool_results"], chars["harness_reminders"]),
+                             (len(output) + 2, len(reminder)), name)
 
 
 if __name__ == "__main__":
