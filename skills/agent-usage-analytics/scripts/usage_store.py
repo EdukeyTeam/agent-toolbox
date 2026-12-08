@@ -93,6 +93,16 @@ def normalize_import(value: dict[str, Any]) -> dict[str, Any]:
                         raise ValueError("Context category must be an object")
                     row["categories"].append({"name": safe_name(category.get("name")), "quality": category.get("quality") if category.get("quality") in ("reported", "reconstructed", "estimated", "unavailable") else "estimated",
                         **{k: number(category.get(k)) for k in ("characters", "estimated_tokens", "lower_tokens", "upper_tokens")}})
+                if record.get("loaded_skill_sizes") is not None:
+                    sizes = record["loaded_skill_sizes"]
+                    if not isinstance(sizes, list):
+                        raise ValueError("Loaded skill sizes must be a list")
+                    row["loaded_skill_sizes"] = []
+                    for size in sizes:
+                        if not isinstance(size, dict) or number(size.get("characters")) is None:
+                            raise ValueError("Each loaded skill size needs a name and nonnegative characters")
+                        row["loaded_skill_sizes"].append({"name": safe_name(size.get("name")),
+                                                          "characters": number(size["characters"])})
             if kind == "quotas" and (row.get("used_percent") is not None and row["used_percent"] > 100):
                 raise ValueError("Quota percentage must be between zero and 100")
             if kind == "warnings" and not re.fullmatch(r"[a-z0-9_]{1,100}", str(row.get("code", ""))):

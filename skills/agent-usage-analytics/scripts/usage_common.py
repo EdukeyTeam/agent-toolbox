@@ -60,12 +60,13 @@ def timestamp(value: object) -> str | None:
         return None
 
 
-# Credential shapes that must never reach a report: provider API keys, GitHub, AWS, Slack and Google tokens, JWTs.
+# Credential shapes that must never reach a report: provider API keys, GitHub, AWS, Slack and Google tokens, JWTs,
+# and key-value assignments, including JSON-style quoted keys and quoted values of any length.
 CREDENTIAL = re.compile(
     r"(?:(?i:bearer)\s+[A-Za-z0-9._~+/=-]{12,}|\bsk-[A-Za-z0-9_-]{12,}|\bgh[pousr]_[A-Za-z0-9]{20,}"
     r"|\bgithub_pat_[A-Za-z0-9_]{20,}|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bxox[abprs]-[A-Za-z0-9-]{10,}"
     r"|\bAIza[0-9A-Za-z_-]{30,}|\bglpat-[A-Za-z0-9_-]{16,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
-    r"|(?i:api[_-]?key|secret|password|token)\s*[:=]\s*\S{8,})\S*")
+    r"|[\"']?(?i:api[_-]?key|secret|password|token)[\"']?\s*[:=]\s*(?:\"[^\"]+\"|'[^']+'|\S{8,}))\S*")
 
 
 def safe_name(value: object, default: str = "unknown") -> str:
@@ -84,7 +85,15 @@ def compact_json(value: object) -> str:
 
 def chars_per_token(model: object) -> float:
     """Characters per token of the size heuristic: denser for Claude 4.7+ and 5-family tokenizers."""
-    return 3.1 if isinstance(model, str) and re.search(r"claude-(?:.*-5|.*-4-[789])", model) else 4.0
+    if not isinstance(model, str):
+        return 4.0
+    # claude-opus-4-7, claude-opus-5-5[1m], claude-sonnet-4-5-20250929, claude-3-5-sonnet: the first one- or
+    # two-digit number is the major version, an optional second one (never a date) the minor version.
+    match = re.search(r"claude-(?:[a-z]+-)*?(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)", model)
+    if not match:
+        return 4.0
+    major, minor = int(match.group(1)), int(match.group(2) or 0)
+    return 3.1 if major >= 5 or (major == 4 and minor >= 7) else 4.0
 
 
 def estimate_tokens(chars: int | float, model: object = None) -> int:

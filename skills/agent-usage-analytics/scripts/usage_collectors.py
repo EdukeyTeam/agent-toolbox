@@ -6,8 +6,10 @@ Missing counters and uncertain attribution remain unavailable rather than zero.
 from __future__ import annotations
 
 from collections import defaultdict
+from decimal import Decimal
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -542,19 +544,63 @@ def claude_counts(raw: JSON) -> JSON:
 COMPACTION_SUMMARY = re.compile(r"\s*This session is being continued from a previous conversation")
 
 
-def js_canonical(value: object) -> object:
-    """Python floats such as 1.0 serialize as "1" in JavaScript, which computed the request-log hash."""
-    if isinstance(value, float) and value.is_integer() and abs(value) < 2 ** 53:
-        return int(value)
+def js_number(value: int | float) -> str:
+    """ECMAScript Number::toString, which JSON.stringify uses: 1e-05 is "0.00001", 1e21 is "1e+21", 1.0 is "1".
+
+    JavaScript parsed the transcript into doubles, so an integer beyond 2**53 is first rounded as it was.
+    """
+    if isinstance(value, int) and abs(value) < 2 ** 53:
+        return str(value)
+    value = float(value)
+    if not math.isfinite(value):
+        return "null"
+    if value == 0:
+        return "0"
+    if value < 0:
+        return "-" + js_number(-value)
+    # repr gives the shortest round-trip digits, the same digits JavaScript chooses.
+    sign, digits, exponent = Decimal(repr(value)).as_tuple()
+    text = "".join(map(str, digits)).rstrip("0")
+    exponent += len(digits) - len(text)
+    k, n = len(text), exponent + len(text)
+    if k <= n <= 21:
+        return text + "0" * (n - k)
+    if 0 < n <= 21:
+        return text[:n] + "." + text[n:]
+    if -6 < n <= 0:
+        return "0." + "0" * -n + text
+    e = n - 1
+    return (text if k == 1 else text[0] + "." + text[1:]) + "e" + ("+" if e >= 0 else "-") + str(abs(e))
+
+
+def _needs_js_numbers(value: object) -> bool:
+    if isinstance(value, float):
+        return True
+    if isinstance(value, int):
+        return not isinstance(value, bool) and abs(value) >= 2 ** 53
     if isinstance(value, list):
-        return [js_canonical(v) for v in value]
+        return any(_needs_js_numbers(v) for v in value)
     if isinstance(value, dict):
-        return {k: js_canonical(v) for k, v in value.items()}
-    return value
+        return any(_needs_js_numbers(v) for v in value.values())
+    return False
+
+
+def _js_json(value: object) -> str:
+    if isinstance(value, dict):
+        return "{" + ",".join(json.dumps(str(k), ensure_ascii=False) + ":" + _js_json(value[k])
+                              for k in sorted(value, key=str)) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(_js_json(v) for v in value) + "]"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return js_number(value)
+    return json.dumps(value, ensure_ascii=False)
 
 
 def canonical_json(value: object) -> str:
-    return json.dumps(js_canonical(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    """Sorted compact JSON as JavaScript's JSON.stringify writes it, which computed the request-log hash."""
+    if not _needs_js_numbers(value):
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return _js_json(value)
 
 
 def claude_hash(message: JSON) -> str:
@@ -669,6 +715,8 @@ class ClaudeRequestLog:
         self.shapes: dict[str, JSON] = {}
         self.requests: dict[str, JSON] = {}
         self.messages: dict[str, tuple[str, dict[str, int]]] = {}
+        # Hashes of rows flagged isCompactSummary: no blob of the same message reclassifies them.
+        self.summaries: set[str] = set()
         self.call_names: dict[str, str] = {}
         # Blocks of the assistant message being streamed; complete once a user row follows.
         self.pending: dict[str, dict[str, list]] = {}
@@ -677,10 +725,14 @@ class ClaudeRequestLog:
         self.broken = False
 
     def shape(self, row: JSON) -> None:
-        shape = obj(row.get("shape"))
+        shape = row.get("shape")
+        # A shape without its system prompt or tool list is not recorded: the request then counts as partial.
+        if (not isinstance(shape, dict) or not isinstance(shape.get("system"), (str, list))
+                or not isinstance(shape.get("tools", []), list)):
+            return
         tools: dict[str, int] = defaultdict(int)
         deferred: dict[str, int] = {}
-        for tool in shape.get("tools") or []:
+        for tool in shape.get("tools", []):
             tool = obj(tool)
             name = safe_name(tool.get("name"))
             if tool.get("defer_loading"):
@@ -689,7 +741,7 @@ class ClaudeRequestLog:
                 tools[tool_category(name)] += tool_definition_chars(tool)
         system = shape.get("system")
         # The API accepts the system prompt as a string or as a list of text blocks.
-        size = len(system) if isinstance(system, str) else sum(text_chars(b) for b in system or [] if isinstance(b, dict))
+        size = len(system) if isinstance(system, str) else sum(text_chars(b) for b in system if isinstance(b, dict))
         self.shapes[str(row.get("shapeHash"))] = {"system": size, "tools": dict(tools), "deferred": deferred}
 
     def request(self, row: JSON) -> None:
@@ -706,18 +758,27 @@ class ClaudeRequestLog:
 
     def blob(self, row: JSON) -> None:
         message = obj(row.get("message"))
-        self.messages[str(row.get("hash"))] = (str(message.get("role") or "user"),
-                                               claude_message_chars(message, self.call_names))
+        key = str(row.get("hash"))
+        chars = claude_message_chars(message, self.call_names)
+        if key not in self.summaries:
+            self.messages[key] = (str(message.get("role") or "user"), chars)
 
     def user(self, message: JSON, compact_summary: bool = False) -> None:
         self.flush()
         self.pending.clear()
         summary = ("user", claude_message_chars(message, self.call_names, compact_summary))
-        self.messages.setdefault(claude_hash(message), summary)
         content = message.get("content")
+        keys = [claude_hash(message)]
         if isinstance(content, str):
             # A string prompt is sent as one text block.
-            self.messages.setdefault(claude_hash({"role": "user", "content": [{"type": "text", "text": content}]}), summary)
+            keys.append(claude_hash({"role": "user", "content": [{"type": "text", "text": content}]}))
+        for key in keys:
+            if compact_summary:
+                # The structured flag outranks a blob of the same message logged earlier.
+                self.messages[key] = summary
+                self.summaries.add(key)
+            else:
+                self.messages.setdefault(key, summary)
         # Consecutive user rows (parallel tool results) are sent as one merged message.
         self.user_run.extend(content if isinstance(content, list) else [{"type": "text", "text": content}])
         self.user_rows += 1
@@ -751,7 +812,8 @@ class ClaudeRequestLog:
                 self.messages[key] = ("assistant", claude_message_chars(
                     {"role": "assistant", "content": content}, self.call_names))
 
-    def hashes(self, request_id: str) -> list[str] | None:
+    def hashes(self, request_id: str) -> list[str | int] | None:
+        """The message hashes of a request; an integer stands for that many unresolvable messages."""
         chain: list[JSON] = []
         current: str | None = request_id
         while current is not None:
@@ -759,11 +821,18 @@ class ClaudeRequestLog:
                 return None
             chain.append(self.requests[current])
             current = self.requests[current]["base"]
-        result: list[str] = []
+        result: list[str | int] = []
         for entry in reversed(chain):
-            # A base shorter than the kept count lost messages: they count as unresolved.
-            kept = result[:entry["keep"]] + ["missing"] * max(0, entry["keep"] - len(result))
-            result = kept + entry["tail"]
+            kept: list[str | int] = []
+            wanted = entry["keep"]
+            for item in result:
+                if wanted <= 0:
+                    break
+                take = min(item, wanted) if isinstance(item, int) else 1
+                kept.append(take if isinstance(item, int) else item)
+                wanted -= take
+            # A base shorter than the kept count lost messages: they count as unresolved, as one span.
+            result = kept + ([wanted] if wanted > 0 else []) + entry["tail"]
         return result
 
     def composition(self, request_id: str | None, visible: dict[str, int]) -> tuple[dict[str, int], dict[str, str], JSON] | None:
@@ -780,13 +849,16 @@ class ClaudeRequestLog:
         hashes = self.hashes(str(request_id)) if request else None
         if hashes is None:
             return None
-        unresolved = sum(h not in self.messages for h in hashes)
+        unresolved = sum(h if isinstance(h, int) else h not in self.messages for h in hashes)
+        total = sum(h if isinstance(h, int) else 1 for h in hashes)
         exact: dict[str, int] = defaultdict(int)
         definitions: dict[str, int] = {}
         references: set[str] = set()
         skills: dict[str, int] = defaultdict(int)
         nontext = 0
         for h in hashes:
+            if isinstance(h, int):
+                continue
             for key, n in self.messages.get(h, ("", {}))[1].items():
                 if key.startswith("tooldef:"):
                     definitions[key[8:]] = n
@@ -818,7 +890,7 @@ class ClaudeRequestLog:
         loaded = set(definitions)
         # Without the shape row the system prompt and tool definitions are missing, so the rebuild is partial.
         extra = {"composition_source": "request_log_partial" if unresolved or shape is None else "request_log",
-                 "request_log_messages": len(hashes), "request_log_unresolved_messages": unresolved,
+                 "request_log_messages": total, "request_log_unresolved_messages": unresolved,
                  "shape_recorded": shape is not None,
                  "deferred_tools": len(set(deferred) - loaded),
                  "deferred_tool_characters": sum(n for k, n in deferred.items() if k not in loaded),
@@ -838,6 +910,11 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
     log = ClaudeRequestLog()
     anchor_ref: object = None
     anchor_mid: object = None
+    # The visible inventory before the first chunk of the response being streamed, and of the anchored response:
+    # the request that generated a response never contained it.
+    response_mid: object = None
+    response_visible: dict[str, int] | None = None
+    anchor_visible: dict[str, int] | None = None
     titles: dict[str, str] = {}
     for line, row in jsonl(path, data, source):
         message = obj(row.get("message"))
@@ -879,7 +956,7 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
             # Retained history stays unknown until the compaction summary row records it.
             obs.compact(at)
             log.compacted()
-            anchor_ref = anchor_mid = None
+            anchor_ref = anchor_mid = response_mid = response_visible = anchor_visible = None
             continue
         if number(row.get("model_context_window")) is not None:
             window, window_model = number(row["model_context_window"]), None
@@ -901,6 +978,8 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
             except (TypeError, ValueError, AttributeError, RecursionError):
                 log.broken = True
                 warn(data, "request_log_unsupported", source["id"], line)
+        if kind == "assistant" and mid and mid != response_mid:
+            response_mid, response_visible = mid, obs.inv.chars()
         if kind == "user" and row.get("isCompactSummary"):
             obs.inv.add(str(block_id), blocks, category="compaction_summary")
             obs.inv.known = True
@@ -953,14 +1032,17 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
         if row.get("requestRef") is not None or mid != anchor_mid:
             anchor_ref = row.get("requestRef")
         anchor_mid = mid
+        anchor_visible = response_visible if mid == response_mid else None
     if obs:
         obs.title = titles.get("custom-title") or titles.get("ai-title")
         obs.title_source = "custom" if titles.get("custom-title") else "ai" if obs.title else None
         context = obs.context
         found = None
         if context is not None:
-            # The visible fallback is the inventory at the anchored request, not at the end of the file.
-            visible = {c["name"]: c["characters"] for c in context.get("categories") or []}
+            # The visible fallback is the inventory at the anchored request, not at the end of the file,
+            # and without the response that request generated.
+            visible = anchor_visible if anchor_visible is not None else {
+                c["name"]: c["characters"] for c in context.get("categories") or []}
             try:
                 found = log.composition(anchor_ref, visible)
             except (TypeError, ValueError, AttributeError, KeyError, RecursionError):

@@ -762,10 +762,12 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     if (used !== null && win !== null) {
       var buffer = isNum(c.autocompact_buffer_tokens) && c.autocompact_buffer_tokens > 0 ? c.autocompact_buffer_tokens : 0;
       var drawnUsed = Math.max(used, plotted);
-      // Only the part of the buffer that fits in the window is drawn; the legend keeps the reported size.
+      // Only the part of the buffer that fits in the window is drawn, and the legend counts and shares that part, so
+      // the shares never total more than the window; a larger reported reservation is named in the row.
       var bufferDrawn = Math.min(buffer, Math.max(0, win - drawnUsed));
       if (buffer) {
-        segs.push({ key: 'buffer', cls: 'gx-buffer', pattern: 'buffer', tokens: buffer, drawn: bufferDrawn,
+        segs.push({ key: 'buffer', cls: 'gx-buffer', pattern: 'buffer', tokens: bufferDrawn, drawn: bufferDrawn, reserved: buffer,
+          sub: bufferDrawn < buffer ? 'Reported reservation ' + fmtInt(buffer) + ' tokens; ' + fmtInt(bufferDrawn) + ' fit in the window' : undefined,
           name: 'Autocompact buffer', desc: 'Reserved room; compaction starts before it is used.', basis: 'Reported' });
       }
       var overrun = plotted > used;
@@ -829,7 +831,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     segs.forEach(function (s) {
       if (!s.squares) return;
       var share = denom > 0 ? ' (' + fmtPct(100 * s.tokens / denom) + ')' : '';
-      var g = sv('g', { 'data-key': s.key }, sv('title', { text: s.name + ': ' + fmtInt(s.tokens) + ' tokens' + share + ', ' + s.basis.toLowerCase() + (s.desc ? '. ' + s.desc : '') }));
+      var g = sv('g', { 'data-key': s.key }, sv('title', { text: s.name + ': ' + fmtInt(s.tokens) + ' tokens' + share +
+        (s.reserved > s.tokens ? ' of a reported ' + fmtInt(s.reserved) + '-token reservation' : '') + ', ' + s.basis.toLowerCase() + (s.desc ? '. ' + s.desc : '') }));
       for (var k = 0; k < s.squares; k += 1, cell += 1) {
         var rect = sv('rect', { x: (cell % GRID_COLS) * step, y: Math.floor(cell / GRID_COLS) * step, width: size, height: size, rx: 2, class: s.cls });
         if (s.pattern) rect.style.fill = 'url(#' + ids[s.pattern] + ')';

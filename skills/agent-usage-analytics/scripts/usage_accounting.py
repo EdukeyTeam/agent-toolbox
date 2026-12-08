@@ -479,12 +479,25 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
         if prior is None or (context.get("observed_at") or "") >= (prior.get("observed_at") or ""):
             contexts_by_session[key] = context
     contexts = list(contexts_by_session.values())
-    # A loaded skill's text, measured in the latest context of each session in scope.
+    # A loaded skill's text, measured in the latest context of each session in scope. Each size is matched to that
+    # session's own Skill invocations first: a bare name (deploy) joins a plugin skill (plugin-a:deploy) only when
+    # exactly one invoked skill in the session has that short name; an ambiguous size stays unattributed, and a
+    # size without a short-name match keeps its own name, which only an identically named skill row receives.
+    session_skills: dict[tuple, set[str]] = defaultdict(set)
+    for row in tools:
+        if row.get("kind") == "skill":
+            session_skills[(row.get("agent"), row.get("session_id"))].add(row.get("name", "unknown"))
     loaded_skills: dict[tuple, int] = defaultdict(int)
     for context in contexts:
+        invoked = session_skills.get((context.get("agent"), context.get("session_id")), set())
         for item in context.get("loaded_skill_sizes") or []:
             if isinstance(item, dict) and isinstance(item.get("name"), str) and number(item.get("characters")) is not None:
-                loaded_skills[(context.get("agent"), item["name"])] += item["characters"]
+                name = item["name"]
+                if name not in invoked:
+                    matches = [n for n in invoked if str(n).rsplit(":", 1)[-1] == name]
+                    name = matches[0] if len(matches) == 1 else None if matches else name
+                if name is not None:
+                    loaded_skills[(context.get("agent"), name)] += item["characters"]
     ranked: dict[str, list[dict[str, Any]]] = {"tools": [], "skills": []}
     for kind in ("tool", "skill"):
         grouped: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
@@ -503,8 +516,7 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
                      "estimated_tokens": tokens, "quality": "estimated visible content; not causal cost"}
             if kind == "skill":
                 # Claude Code injects a skill's text separately from the Skill tool's short acknowledgement.
-                short = str(name).rsplit(":", 1)[-1]
-                loaded = loaded_skills.get((agent, name), loaded_skills.get((agent, short)))
+                loaded = loaded_skills.get((agent, name))
                 entry["loaded_chars"] = loaded
                 if loaded is not None:
                     model = next((tool_model(i) for i in items if tool_model(i)), None)

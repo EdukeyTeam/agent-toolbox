@@ -972,6 +972,115 @@ class CollectorTests(unittest.TestCase):
         sizes = {s["name"]: s["characters"] for s in ctx["loaded_skill_sizes"]}
         self.assertEqual(sizes, {"write-prd": len(body), "deploy": len(system[0]["text"])})
 
+    # ------------------------------------------------------------ PR-Agent review of ce95023
+
+    def test_claude_partial_fallback_excludes_the_anchored_response(self):
+        # PR-Agent "Response Leakage": the reply a request generated is never input to that request.
+        reply = "LONG REPLY " * 50
+        first = claude("m2", "q1", requestRef="R1", at=T2, uuid="c1")
+        first["message"]["content"] = [{"type": "text", "text": reply}]
+        second = claude("m2", "q1", requestRef="R1", at=T2, uuid="c2")
+        second["message"]["content"] = [{"type": "thinking", "thinking": "WEIGH " * 30}]
+        rows = [user_row("hello", "u1"), claude(rid="q0", uuid="a1"), user_row("again", "u2"),
+                api_request("R1", ["f" * 64]), first, second]
+        ctx = collect("claude", self.write("leak.jsonl", rows))["contexts"][0]
+        chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+        self.assertEqual(ctx["composition_source"], "request_log_partial")
+        self.assertEqual(chars["assistant_messages"], len(CANARY), "the earlier reply counts, the anchored one does not")
+        self.assertEqual(chars["user_messages"], len("hello") + len("again"))
+        self.assertNotIn("reasoning", chars)
+
+    def test_claude_huge_keep_is_a_missing_span_not_a_list(self):
+        # PR-Agent "Unbounded Padding": a corrupt keep never allocates one entry per missing message.
+        from usage_collectors import ClaudeRequestLog
+        log = ClaudeRequestLog()
+        log.request(api_request("R1", ["a" * 64]))
+        log.request(api_request("R2", ["b" * 64], base="R1", keep=10 ** 15))
+        log.request(api_request("R3", ["c" * 64], base="R2", keep=3))
+        self.assertEqual(log.hashes("R2"), ["a" * 64, 10 ** 15 - 1, "b" * 64])
+        self.assertEqual(log.hashes("R3"), ["a" * 64, 2, "c" * 64], "a kept prefix cuts through the span")
+        rows = [user_row("hello", "u1"), api_request("R1", [api_hash("user", [{"type": "text", "text": "hello"}])]),
+                api_request("R2", [], base="R1", keep=10 ** 15), claude(rid="q1", requestRef="R2")]
+        ctx = collect("claude", self.write("huge-keep.jsonl", rows))["contexts"][0]
+        self.assertEqual((ctx["composition_source"], ctx["request_log_messages"], ctx["request_log_unresolved_messages"]),
+                         ("request_log_partial", 10 ** 15, 10 ** 15 - 1))
+
+    def test_claude_compact_summary_flag_outranks_a_blob_in_either_order(self):
+        # PR-Agent "Summary Overwrite": the text does not start with the known summary preamble.
+        text = "Summary in another wording"
+        summary = {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u9", "isCompactSummary": True,
+                   "message": {"role": "user", "content": text}}
+        block = [{"type": "text", "text": text}]
+        request = api_request("R1", [api_hash("user", block)])
+        for name, rows in (("summary-first", [summary, request, blob("user", block)]),
+                           ("blob-first", [request, blob("user", block), summary])):
+            ctx = collect("claude", self.write(name + ".jsonl", rows + [claude("m2", "q2", at=T3, requestRef="R1")]))["contexts"][0]
+            chars = {c["name"]: c["characters"] for c in ctx["categories"]}
+            self.assertEqual(ctx["request_log_unresolved_messages"], 0, name)
+            self.assertEqual(chars["compaction_summary"], len(text), name)
+            self.assertNotIn("user_messages", chars, name)
+
+    def test_canonical_json_writes_numbers_as_javascript_does(self):
+        # PR-Agent "Hash Mismatch": expected strings are node's JSON.stringify output.
+        from usage_collectors import canonical_json, js_number
+        cases = {1e-05: "0.00001", 1e-07: "1e-7", 1e21: "1e+21", 1e20: "100000000000000000000", 1.0: "1",
+                 -0.0: "0", 1.5e300: "1.5e+300", 2 ** 53 + 1: "9007199254740992",
+                 12345678901234567890: "12345678901234567000", 123.456: "123.456", 5e-324: "5e-324",
+                 0.000001: "0.000001", -2.5e-07: "-2.5e-7", 0.1 + 0.2: "0.30000000000000004", 7: "7"}
+        for value, expected in cases.items():
+            self.assertEqual(js_number(value), expected, repr(value))
+        self.assertEqual(canonical_json({"b": [1e-05, True, None], "a": "Zażółć"}),
+                         '{"a":"Zażółć","b":[0.00001,true,null]}')
+        args = {"ratio": 0.00001, "big": 1e21}
+        use = claude(rid="q1", requestRef="R1")
+        use["message"]["content"] = [{"type": "tool_use", "id": "t1", "name": "Bash", "input": args}]
+        result = [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]
+        js_hash = sha256('{"content":[{"id":"t1","input":{"big":1e+21,"ratio":0.00001},"name":"Bash","type":"tool_use"}],'
+                         '"role":"assistant"}'.encode()).hexdigest()
+        rows = [user_row("go", "u1"), api_request("R1", [api_hash("user", [{"type": "text", "text": "go"}])]), use,
+                {"type": "user", "sessionId": "c1", "timestamp": T2, "uuid": "u2", "message": {"role": "user", "content": result}},
+                api_request("R2", [js_hash, api_hash("user", result)], base="R1", keep=1),
+                claude("m2", "q2", at=T3, requestRef="R2")]
+        ctx = collect("claude", self.write("js-numbers.jsonl", rows))["contexts"][0]
+        self.assertEqual((ctx["composition_source"], ctx["request_log_unresolved_messages"]), ("request_log_partial", 0),
+                         "every message resolves; only the shape is absent")
+
+    def test_claude_invalid_shape_row_is_not_recorded(self):
+        # PR-Agent "Invalid Shape": a shape row without its object, system prompt or tool list is partial.
+        hello = api_hash("user", [{"type": "text", "text": "hello"}])
+        valid = {"type": "api-request-shape", "sessionId": "c1", "shapeHash": "S", "shape": {"system": "SYS", "tools": []}}
+        for bad in (None, "text", [], {"tools": []}, {"system": "SYS", "tools": "x"}):
+            invalid = {"type": "api-request-shape", "sessionId": "c1", "shapeHash": "S", "shape": bad}
+            rows = [invalid, user_row("hello", "u1"), api_request("R1", [hello]), claude(rid="q1", requestRef="R1")]
+            ctx = collect("claude", self.write("bad-shape.jsonl", rows))["contexts"][0]
+            self.assertEqual((ctx["composition_source"], ctx["shape_recorded"]), ("request_log_partial", False), bad)
+            rows = [valid] + rows
+            ctx = collect("claude", self.write("bad-shape-again.jsonl", rows))["contexts"][0]
+            self.assertEqual((ctx["composition_source"], ctx["shape_recorded"]), ("request_log", True),
+                             "an invalid copy never replaces a recorded shape")
+
+    def test_titles_redact_json_style_assignments(self):
+        # PR-Agent "Quoted Secrets".
+        from usage_common import clean_title, safe_name
+        self.assertEqual(clean_title('Set "password": "value" now'), "Set [redacted] now")
+        self.assertEqual(clean_title("Use 'api_key': 'a b c d' here"), "Use [redacted] here")
+        self.assertEqual(clean_title('Config {"token":"abc"} done'), "Config {[redacted] done")
+        self.assertEqual(clean_title("Fix password: reset flow"), "Fix password: reset flow", "short unquoted text stays")
+        self.assertEqual(safe_name('"secret":"x"'), "unknown")
+
+    def test_chars_per_token_matches_model_versions(self):
+        # PR-Agent "Wrong Token Ratio": 3.1 for Claude 4.7+ and 5.x only.
+        from usage_common import chars_per_token
+        dense = ("claude-opus-4-7", "claude-opus-4-7[1m]", "claude-opus-4-8-20260101", "claude-opus-5-5",
+                 "claude-opus-5-5[1m]", "claude-sonnet-5", "us.anthropic.claude-opus-4-7-v1:0")
+        plain = ("claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-haiku-4-5-20251001", "claude-opus-4-1",
+                 "claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022", "claude-3-7-sonnet-20250219",
+                 "claude-sonnet-4-5[1m]", "gpt-5", None)
+        for model in dense:
+            self.assertEqual(chars_per_token(model), 3.1, model)
+        for model in plain:
+            self.assertEqual(chars_per_token(model), 4.0, model)
+
     def test_old_layout_sidechain_file_is_a_subagent(self):
         # Review 1.4.8: an agent-*.jsonl beside the parent keeps the parent's sessionId in every row.
         row = claude(mid="s", rid="s", isSidechain=True)

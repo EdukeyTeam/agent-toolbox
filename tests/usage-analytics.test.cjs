@@ -112,11 +112,26 @@ test('context grid: a buffer is drawn only where it fits in the window', () => {
   const segs = gridSegments({ autocompact_buffer_tokens: 33000 }, 180000, 200000, [], undefined);
   assert.equal(allocateSquares(segs, GRID_CELLS), 200000);
   const byKey = Object.fromEntries(segs.map((s) => [s.key, s]));
-  assert.equal(byKey.buffer.tokens, 33000, 'the legend keeps the reported buffer');
   assert.equal(byKey.buffer.drawn, 20000);
   assert.equal(byKey.free.drawn, 0);
   const drawnContent = segs.filter((s) => s.key !== 'free' && s.key !== 'buffer').reduce((a, s) => a + s.drawn, 0);
   assert.ok(drawnContent <= 200000, 'no overflow caption when only the buffer would not fit');
+});
+
+test('context grid: the buffer share is the drawn part and the full reservation is named apart', () => {
+  // PR-Agent "Buffer Share": 180k measured + 33k buffer in 200k fills 10%, not 16.5%, and shares total 100%.
+  const { gridSegments, allocateSquares, gridScope, GRID_CELLS } = gridHelpers();
+  const segs = gridSegments({ autocompact_buffer_tokens: 33000 }, 180000, 200000, [], undefined);
+  const total = allocateSquares(segs, GRID_CELLS);
+  const sc = gridScope(segs, 180000, 200000, total);
+  const byKey = Object.fromEntries(segs.map((s) => [s.key, s]));
+  assert.equal(byKey.buffer.tokens, 20000, 'the legend counts what the squares draw');
+  assert.equal(byKey.buffer.reserved, 33000);
+  assert.match(byKey.buffer.sub, /Reported reservation 33,000 tokens; 20,000 fit in the window/);
+  assert.equal(100 * byKey.buffer.tokens / sc.denom, 10);
+  assert.equal(segs.reduce((a, s) => a + s.tokens, 0), sc.denom, 'shares total 100%');
+  const fits = gridSegments({ autocompact_buffer_tokens: 33000 }, 100000, 200000, [], undefined).find((s) => s.key === 'buffer');
+  assert.deepEqual([fits.tokens, fits.reserved, fits.sub], [33000, 33000, undefined], 'a buffer that fits needs no note');
 });
 
 test('context grid: request-log categories, MCP servers and plain-language descriptions', () => {

@@ -255,6 +255,48 @@ class Aggregation(unittest.TestCase):
         self.assertIn("Loaded skill text characters", text)
         self.assertIn("Token estimates divide characters by 3.1", text)
 
+    def test_import_and_ledger_keep_loaded_skill_sizes(self):
+        # PR-Agent "Dropped Skill Sizes": a normalized export round-trips per-skill sizes.
+        d = dataset()
+        d["usage"] = [request(session_id="s1", model="claude-opus-5-5")]
+        d["tools"] = [{"id": "k1", "agent": "claude", "session_id": "s1", "name": "plugin:write-prd", "kind": "skill",
+                       "argument_chars": None, "result_chars": 52}]
+        sizes = [{"name": "write-prd", "characters": 3100}]
+        d["contexts"] = [context_observation("claude", "s1", None, {"loaded_skills": 3100}, 5000, None,
+                                             model="claude-opus-5-5", loaded_skill_sizes=sizes)]
+        stored = normalize_import(json.loads(json.dumps(d)))
+        self.assertEqual(stored["contexts"][0]["loaded_skill_sizes"], sizes)
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Ledger(Path(tmp) / "ledger.sqlite")
+            ledger.add(d)
+            read = ledger.read()
+            ledger.close()
+        self.assertEqual(read["contexts"][0]["loaded_skill_sizes"], sizes)
+        report = build_report(read, load_rates(), session_id="s1")
+        self.assertEqual(report["skills"][0]["loaded_chars"], 3100)
+        unsafe = normalize_import({"schema_version": 1, "contexts": [dict(d["contexts"][0],
+            loaded_skill_sizes=[{"name": "https://x.example/a", "characters": 5}])]})
+        self.assertEqual(unsafe["contexts"][0]["loaded_skill_sizes"], [{"name": "unknown", "characters": 5}])
+        for bad in ("write-prd", [{"name": "x", "characters": -1}], [{"name": "x"}], ["x"]):
+            with self.assertRaises(ValueError, msg=bad):
+                normalize_import({"schema_version": 1, "contexts": [dict(d["contexts"][0], loaded_skill_sizes=bad)]})
+
+    def test_short_skill_names_match_within_each_session(self):
+        # PR-Agent "Duplicate Skill Attribution": plugin-a:deploy and plugin-b:deploy never share one session's text.
+        d = dataset()
+        d["usage"] = [request(id=f"r{i}", session_id=f"s{i}", model="claude-sonnet-4-5") for i in (1, 2, 3)]
+        def skill(i, sid, name):
+            return {"id": f"k{i}", "agent": "claude", "session_id": sid, "name": name, "kind": "skill",
+                    "argument_chars": None, "result_chars": None}
+        d["tools"] = [skill(1, "s1", "plugin-a:deploy"), skill(2, "s2", "plugin-b:deploy"),
+                      skill(3, "s3", "plugin-a:deploy"), skill(4, "s3", "plugin-b:deploy")]
+        d["contexts"] = [context_observation("claude", sid, None, {"loaded_skills": n}, 5000, None,
+                                             loaded_skill_sizes=[{"name": "deploy", "characters": n}])
+                         for sid, n in (("s1", 1000), ("s2", 2000), ("s3", 500))]
+        skills = {r["name"]: r for r in build_report(d, load_rates())["skills"]}
+        self.assertEqual(skills["plugin-a:deploy"]["loaded_chars"], 1000, "s3 is ambiguous and stays unattributed")
+        self.assertEqual(skills["plugin-b:deploy"]["loaded_chars"], 2000)
+
     def test_markdown_context_table_and_edge_strings(self):
         # Lucas: no Range column; review 1.7, 1.12: clamped free space, blank titles, first-colon IDs, plurals.
         d = dataset()
