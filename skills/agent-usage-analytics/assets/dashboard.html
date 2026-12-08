@@ -926,19 +926,21 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
         : empty('No measurable usage was found for this scope.', 'Check Coverage and warnings for unreadable or unsupported sources, widen the period, or select another data root.'));
     }
     var cmp = !v.filtered && report.comparison && typeof report.comparison === 'object' ? report.comparison : null;
-    function share(part, whole) { return isNum(part) && isNum(whole) && whole > 0 ? ' (' + Math.round(100 * part / whole) + '%)' : ''; }
+    var cacheHit = isNum(s.cache_read_tokens) && isNum(s.input_tokens) && s.input_tokens > 0
+      ? Math.round(1000 * s.cache_read_tokens / s.input_tokens) / 10 : null;
     function delta(value) { return el('p', { class: 'delta', text: fmtDelta(value) + ' vs previous period' }); }
     body.appendChild(el('div', { class: 'cards' },
       card('Total processed tokens', fmtInt(s.total_tokens), 'Input + output' + (incomplete ? '; known lower bound' : ''),
         { accent: 'teal', extra: cmp ? delta(cmp.token_delta_percent) : null }),
       card('API-equivalent cost', fmtCost(s.cost_lower_usd, s.cost_upper_usd),
-        'Estimate, not an invoice' + (unpriced ? '; ' + fmtInt(unpriced) + ' requests unpriced' : ''),
+        unpriced ? 'Estimate for ' + fmtInt(s.priced_requests) + ' priced requests; ' + fmtInt(unpriced) + ' unpriced'
+          : 'Estimate for ' + fmtInt(s.requests) + ' requests',
         { accent: 'coral', extra: cmp ? delta(cmp.cost_delta_percent) : null }),
       card('Requests', fmtInt(s.requests), fmtInt(s.sessions) + ' sessions', { accent: 'purple' }),
-      card('Input tokens', fmtInt(s.input_tokens), 'Cache read ' + fmtInt(s.cache_read_tokens) + share(s.cache_read_tokens, s.input_tokens) +
-        ', cache write ' + fmtInt(s.cache_write_tokens)),
+      card('Input tokens', fmtInt(s.input_tokens), 'Cache read ' + fmtInt(s.cache_read_tokens) + ', cache write ' + fmtInt(s.cache_write_tokens)),
       card('Output tokens', fmtInt(s.output_tokens), 'Includes reasoning ' + fmtInt(s.reasoning_tokens)),
-      card('Usage coverage', fmtInt(s.priced_requests) + ' of ' + fmtInt(s.requests) + ' requests priced', fmtInt(unpriced) + ' unpriced, ' + fmtInt(missing) + ' missing usage counts')));
+      card('Cache hit rate', cacheHit === null ? '-' : cacheHit + '%',
+        cacheHit === null ? 'No cache counters reported' : 'Share of input tokens read from cache')));
     if (missing) body.appendChild(note('Token totals are known lower bounds: ' + fmtInt(missing) + ' requests had no usage counts.'));
     if (s.accounting_gap_observations) body.appendChild(note('Selected source history has ' + fmtInt(s.accounting_gap_observations) + ' accounting-gap observations. Excluded or unattributable activity is not zero usage; these gaps may extend outside the selected period.'));
     if (cmp) {

@@ -244,7 +244,9 @@ test('dashboard: tools and skills are separate sections and long names wrap only
   assert.doesNotMatch(source, /two-col', null, contributorBlock|class: 'two-col' }, contributorBlock/);
   assert.match(source, /re = \/\(__\|\[-_\.\\\/:\]\)\/g/);
   assert.match(source, /th\.name-cell[^{]*\{[^}]*overflow-wrap: normal/);
-  assert.match(source, /' of ' \+ fmtInt\(s\.requests\) \+ ' requests priced'/);
+  assert.match(source, /card\('Cache hit rate'/, 'cache hit rate replaces the request coverage card');
+  assert.match(source, /'Estimate for ' \+ fmtInt\(s\.requests\) \+ ' requests'/);
+  assert.doesNotMatch(source, /card\('Usage coverage'/);
   assert.match(source, /main\.wrap \{ padding-top: 28px;/, 'the first section keeps a gap below the header');
 });
 
