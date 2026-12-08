@@ -289,3 +289,10 @@ test('agent usage analytics: Python accounting, adapters and CLI contracts', () 
   assert.equal(result.error, undefined, `Python 3.11+ is required: ${result.error?.message}`);
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
+
+test('dashboard: the section bar uses short labels and keeps full headings as titles', () => {
+  const source = dashboardSource();
+  assert.match(source, /summary: isSession \? 'Lifetime usage' : 'Summary', tasks: 'Categories'/);
+  assert.match(source, /coverage: 'Coverage & warnings', method: 'Methodology'/);
+  assert.match(source, /text: TOC_LABELS\[key\] \|\| secs\[key\]\.title, title: secs\[key\]\.title/);
+});

@@ -1507,10 +1507,13 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       ? ['context', 'filters', 'summary', 'insights', 'trend', 'tools', 'skills', 'models', 'sessions', 'tasks', 'quotas', 'coverage', 'method']
       : ['filters', 'summary', 'insights', 'trend', 'models', 'sessions', 'tasks', 'context', 'tools', 'skills', 'quotas', 'coverage', 'method'];
     var toc = document.getElementById('toc');
+    // Short navigation labels keep the section bar on one line; the full heading stays on each section.
+    var TOC_LABELS = { summary: isSession ? 'Lifetime usage' : 'Summary', tasks: 'Categories',
+      coverage: 'Coverage & warnings', method: 'Methodology' };
     order.forEach(function (key) {
       if (key === 'filters') { mainEl.appendChild(filters.node); return; }
       mainEl.appendChild(secs[key].node);
-      toc.appendChild(el('a', { href: '#' + secs[key].id, text: secs[key].title }));
+      toc.appendChild(el('a', { href: '#' + secs[key].id, text: TOC_LABELS[key] || secs[key].title, title: secs[key].title }));
     });
 
     // The context map sticks below the filter bar when that bar sits above it.
