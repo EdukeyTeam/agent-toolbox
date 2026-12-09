@@ -16,11 +16,12 @@ FIELDS = {
     "contexts": "id agent session_id parent_session_id observed_at used_tokens window_tokens basis provider_percent computed_percent baseline_reserved_tokens autocompact_buffer_tokens compactions model quality visible_estimated_tokens unattributed_tokens estimation_method retention_status capacity_basis source_id origin device post_compaction_pending_turn composition_source request_log_messages request_log_unresolved_messages deferred_tools deferred_tool_characters shape_recorded non_text_blocks",
     "tools": "id agent session_id parent_session_id timestamp source_id origin device name kind argument_chars result_chars quality detection",
     "quotas": "id agent account bucket window_minutes resets_at used_percent observed_at source_id device origin model speed",
-    "sessions": "id agent session_id parent_session_id device origin start end compactions source_id title title_source",
+    "sessions": "id agent session_id parent_session_id device origin start end compactions source_id title title_source"
+                " role ancestor_session_id description agent_type subagent_model inherited_requests_excluded",
     "sources": "id agent session_id device origin contract files_seen files_parsed rows_seen malformed_rows schema_fingerprint",
     "warnings": "id code source_id session_id line",
 }
-NUMERIC = set("non_text_blocks request_log_messages request_log_unresolved_messages deferred_tools deferred_tool_characters input_tokens cache_read_tokens cache_write_tokens cache_write_5m_tokens cache_write_1h_tokens output_tokens reasoning_tokens request_count web_search_requests used_tokens window_tokens provider_percent computed_percent baseline_reserved_tokens autocompact_buffer_tokens compactions visible_estimated_tokens window_minutes used_percent argument_chars result_chars files_seen files_parsed rows_seen malformed_rows line".split())
+NUMERIC = set("inherited_requests_excluded non_text_blocks request_log_messages request_log_unresolved_messages deferred_tools deferred_tool_characters input_tokens cache_read_tokens cache_write_tokens cache_write_5m_tokens cache_write_1h_tokens output_tokens reasoning_tokens request_count web_search_requests used_tokens window_tokens provider_percent computed_percent baseline_reserved_tokens autocompact_buffer_tokens compactions visible_estimated_tokens window_minutes used_percent argument_chars result_chars files_seen files_parsed rows_seen malformed_rows line".split())
 NUMERIC.update("cumulative_" + key for key in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens"))
 # Every legacy cumulative counter is kept so merge() can re-derive deltas after a ledger round trip.
 RECONCILIATION_FIELDS = ("native_total_input_tokens native_total_output_tokens legacy_total_input_tokens legacy_total_output_tokens"
@@ -66,8 +67,10 @@ def normalize_import(value: dict[str, Any]) -> dict[str, Any]:
                     if not isinstance(item, bool):
                         raise ValueError("Invalid observation boolean")
                     row[key] = item
-                elif key == "title":
+                elif key in ("title", "description"):
                     row[key] = clean_title(item)
+                elif key == "role":
+                    row[key] = item if item in ("main", "subagent", "branch") else None
                 elif key == "estimation_method" and isinstance(item, str) and re.fullmatch(
                         r"visible characters / (?:4\.0|3\.1); range characters / 6 to / 2", item):
                     row[key] = item

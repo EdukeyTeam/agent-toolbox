@@ -198,6 +198,31 @@ table.data .num { text-align: right; white-space: nowrap; }
 .method li + li { margin-top: 4px; }
 .source-list { margin: 6px 0 0; padding-left: 1.1rem; font-size: .85rem; overflow-wrap: anywhere; }
 footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align: center; }
+.view-nav:empty { display: none; }
+.view-nav { margin-bottom: 6px; font-size: .85rem; }
+.back-link, .session-link, .du-link { color: var(--accent); text-decoration: none; font-weight: 600; }
+.back-link:hover, .session-link:hover, .du-link:hover { text-decoration: underline; }
+.du-strip { background: var(--info-bg); border: 1px solid var(--info-border); border-radius: 10px; padding: 9px 14px; font-size: .88rem; margin-bottom: 18px; overflow-wrap: anywhere; }
+.du-strip strong { font-weight: 650; }
+.du-extra { color: var(--muted); }
+.strip-wrap { margin-bottom: 18px; }
+.strip-wrap .du-strip { margin-bottom: 0; }
+.pill { display: inline-block; font-size: .74rem; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+.cell-notes { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 3px; }
+.branch-note { font-size: .78rem; color: var(--muted); }
+.tree-main { font-weight: 650; }
+.tree-sub { padding-left: 1.1rem; display: inline-block; }
+.chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); background: var(--surface-2); border-radius: 999px; padding: 4px 6px 4px 12px; font-size: .86rem; max-width: 100%; }
+.chip-text { overflow-wrap: anywhere; }
+.copy-btn { font: inherit; font-size: .75rem; font-weight: 600; border: 1px solid var(--border); background: var(--surface); color: var(--accent); border-radius: 999px; padding: 2px 10px; cursor: pointer; flex: none; }
+.copy-btn:hover { border-color: var(--accent); }
+.copy-buffer { position: fixed; left: -9999px; top: 0; }
+.chart .growth-line { fill: none; stroke: var(--c1); stroke-width: 2; }
+.chart .growth-dot { fill: var(--c1); }
+.chart .drop-dot { fill: var(--c5); stroke: var(--surface); stroke-width: 1.5; }
+.chart .drop-line { stroke: var(--c5); stroke-width: 1; stroke-dasharray: 4 3; }
+@media print { .du-strip { break-inside: avoid; } .chip { border-color: var(--border); } }
 @media (max-width: 640px) {
   #summary .cards { grid-template-columns: minmax(0, 1fr); }
   .wrap { padding: 0 12px; }
@@ -240,6 +265,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
 <header class="masthead">
   <div class="wrap masthead-inner">
     <div>
+      <div class="view-nav no-print" id="view-nav"></div>
       <p class="eyebrow" id="report-kind">Agent usage analytics</p>
       <h1 id="report-title">Agent usage report</h1>
       <p class="scope" id="scope-line"></p>
@@ -312,6 +338,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   function shortId(v) {
     var s = text(v), i = s.indexOf(':');
     var head = i >= 0 ? s.slice(0, i + 1) : '', id = i >= 0 ? s.slice(i + 1) : s;
+    // Claude Code subagent IDs share an agent- prefix, so their short form keeps eight characters after it.
+    if (/^agent-[0-9a-z]{12,}$/i.test(id)) return head + id.slice(0, 14);
     return head + (id.length > 12 ? id.slice(0, 8) : id);
   }
   function plural(n, one, many) { return fmtInt(n) + ' ' + (n === 1 ? one : (many || one + 's')); }
@@ -458,6 +486,182 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   }
   var byTotal = byField('total_tokens', rowTotal);
 
+  // ---- view model (pure): session hierarchy, router, session tree and overview roll-up
+  function sessionKey(r) { return text(r.agent) + ':' + text(r.session_id); }
+  function hasId(v) { return v !== null && v !== undefined && v !== ''; }
+  function parentKeyOf(r) { return hasId(r.parent_session_id) ? text(r.agent) + ':' + text(r.parent_session_id) : null; }
+  // Hierarchy by session key. Reports written before ADR-002 carry no role, so their sessions stay flat.
+  function sessionIndex(rep) {
+    var list = rows(rep.sessions), byKey = {};
+    var hierarchy = list.some(function (s) { return typeof s.role === 'string'; });
+    function entry(r, role, parent) {
+      return { key: sessionKey(r), agent: text(r.agent), session_id: r.session_id, title: hasTitle(r.title) ? r.title : null,
+        role: role, parent: parent, description: r.description, agent_type: r.agent_type, subagent_model: r.subagent_model,
+        ancestor_session_id: hasId(r.ancestor_session_id) ? r.ancestor_session_id : null, ancestor_title: r.ancestor_title,
+        ancestorKey: hasId(r.ancestor_session_id) ? text(r.agent) + ':' + text(r.ancestor_session_id) : null, model: r.model };
+    }
+    list.forEach(function (s) {
+      var parent = hierarchy ? parentKeyOf(s) : null;
+      var role = !hierarchy ? 'main' : (s.role === 'subagent' || s.role === 'branch' ? s.role : (parent ? 'subagent' : 'main'));
+      byKey[sessionKey(s)] = entry(s, role, role === 'subagent' ? parent : null);
+    });
+    // Sessions known only from context observations or request rows, such as a context-only session report.
+    rows(rep.contexts).concat(rows(rep.requests)).forEach(function (r) {
+      var key = sessionKey(r);
+      if (byKey[key]) { if (!byKey[key].title && hasTitle(r.title)) byKey[key].title = r.title; return; }
+      var parent = hierarchy ? parentKeyOf(r) : null;
+      byKey[key] = entry(r, parent ? 'subagent' : 'main', parent);
+    });
+    // A subagent whose main session has no row of its own still gets a main entry to group under.
+    Object.keys(byKey).forEach(function (key) {
+      var s = byKey[key];
+      if (s.role === 'subagent' && s.parent && !byKey[s.parent]) {
+        byKey[s.parent] = entry({ agent: s.agent, session_id: s.parent.slice(s.agent.length + 1) }, 'main', null);
+        byKey[s.parent].placeholder = true;
+      }
+    });
+    return { hierarchy: hierarchy, byKey: byKey };
+  }
+  function mainKeyOf(idx, key) {
+    var s = idx.byKey[key];
+    return s && s.role === 'subagent' && s.parent && idx.byKey[s.parent] ? s.parent : key;
+  }
+  // The main session first, then its subagents in a stable order.
+  function treeMembers(idx, mainKey) {
+    return [mainKey].concat(Object.keys(idx.byKey).filter(function (k) {
+      return k !== mainKey && idx.byKey[k].role === 'subagent' && idx.byKey[k].parent === mainKey;
+    }).sort());
+  }
+  function parseRoute(hash) {
+    var m = /^#?session=(.+)$/.exec(typeof hash === 'string' ? hash : '');
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]); } catch (err) { return null; }
+  }
+  function reportMainKey(rep, idx) {
+    var sid = text(obj(rep.scope).session_id);
+    var keys = Object.keys(idx.byKey).filter(function (k) { return text(idx.byKey[k].session_id) === sid; });
+    var main = keys.filter(function (k) { return idx.byKey[k].role !== 'subagent'; })[0] || keys[0];
+    return main || 'unknown:' + sid;
+  }
+  // A session report always opens its Session view; a usage report opens the Overview unless the hash names a session.
+  function chooseView(rep, hash, idx) {
+    var sc = obj(rep.scope);
+    if (rep.mode === 'session' || hasId(sc.session_id)) return { view: 'session', key: reportMainKey(rep, idx), focus: null, overviewLink: false };
+    var wanted = parseRoute(hash);
+    if (wanted !== null && idx.byKey[wanted]) return { view: 'session', key: mainKeyOf(idx, wanted), focus: wanted, overviewLink: true };
+    return { view: 'overview', key: null, focus: null, overviewLink: false };
+  }
+  function routeFor(key) { return '#session=' + encodeURIComponent(key); }
+  // Aggregated per-session rows (label agent:session) joined with their hierarchy.
+  function withInfo(list, idx) {
+    return list.map(function (r) {
+      var key = text(r.label), s = idx.byKey[key] || {};
+      return Object.assign({}, r, { key: key, title: hasTitle(r.title) ? r.title : s.title, role: s.role || 'main',
+        parent: s.parent || null, description: s.description, agent_type: s.agent_type, subagent_model: s.subagent_model,
+        ancestor_session_id: s.ancestor_session_id, ancestor_title: s.ancestor_title, ancestorKey: s.ancestorKey,
+        session_id: hasId(r.session_id) ? r.session_id : s.session_id, agent: hasId(r.agent) ? r.agent : s.agent });
+    });
+  }
+  // Overview rows: main sessions only. A subagent's usage and cost roll into its main session's row with a count;
+  // a branch stays its own main row and names the session it was branched from.
+  function rollUp(sessionRows, idx) {
+    var groups = {}, order = [];
+    sessionRows.forEach(function (r) {
+      var info = idx.byKey[r.key] || {};
+      var mk = info.role === 'subagent' && info.parent ? info.parent : r.key;
+      if (!groups[mk]) { groups[mk] = { own: null, subs: [] }; order.push(mk); }
+      if (mk === r.key) groups[mk].own = r; else groups[mk].subs.push(r);
+    });
+    return order.map(function (mk) {
+      var g = groups[mk], info = idx.byKey[mk] || {}, parts = (g.own ? [g.own] : []).concat(g.subs);
+      var t = totalRow(parts, mk);
+      var models = uniqList(parts.map(function (p) { return text(p.model); }));
+      return Object.assign(t, { key: mk, label: mk, agent: info.agent || text(parts[0].agent), session_id: hasId(info.session_id) ? info.session_id : mk,
+        title: g.own && hasTitle(g.own.title) ? g.own.title : info.title, model: models.length === 1 ? models[0] : 'Multiple',
+        role: info.role === 'branch' ? 'branch' : 'main', subagents: g.subs.length, ownUsage: Boolean(g.own),
+        ancestor_session_id: info.ancestor_session_id, ancestor_title: info.ancestor_title, ancestorKey: info.ancestorKey });
+    }).sort(byTotal);
+  }
+  function uniqList(list) { return list.filter(function (v, i) { return list.indexOf(v) === i; }); }
+  // Session view rows: the main session first, then its subagents by cost, each with its share of the tree cost, and a TOTAL.
+  function buildTree(sessionRows, idx, mainKey) {
+    var byKey = {};
+    sessionRows.forEach(function (r) { byKey[r.key] = r; });
+    var members = treeMembers(idx, mainKey).filter(function (k, i) { return i === 0 || byKey[k]; });
+    var list = members.map(function (k) {
+      var info = idx.byKey[k] || { key: k, role: 'main' };
+      var base = byKey[k] || Object.assign(totalRow([], k), { requests: 0 });
+      return Object.assign({}, base, { key: k, label: k, info: info, isMain: k === mainKey, agent: info.agent || base.agent,
+        session_id: hasId(info.session_id) ? info.session_id : base.session_id, title: info.title || base.title,
+        model: info.subagent_model || base.model });
+    });
+    var head = list.slice(0, 1), rest = list.slice(1).sort(byField('cost_lower_usd'));
+    list = head.concat(rest);
+    var total = totalRow(list, 'TOTAL');
+    var cost = total.cost_lower_usd;
+    list.forEach(function (r) { r.share = isNum(cost) && cost > 0 && isNum(r.cost_lower_usd) ? 100 * r.cost_lower_usd / cost : null; });
+    return { main: list[0], rows: list, total: total, subagents: list.length - 1, members: treeMembers(idx, mainKey) };
+  }
+  // A subagent is labeled by its recorded description, then its type, then its short ID.
+  function subagentLabel(info) {
+    if (hasTitle(info.description)) return trunc(text(info.description), 80);
+    if (hasTitle(info.agent_type)) return text(info.agent_type) + ' subagent';
+    return shortId(info.session_id);
+  }
+  function sessionName(info) {
+    if (!info) return 'Unknown session';
+    if (info.role === 'subagent') return subagentLabel(info);
+    return hasTitle(info.title) ? trunc(text(info.title), 80) : 'Session ' + shortId(info.session_id);
+  }
+  // Prompt size per request of one session (input includes cache reads and writes), in request order. A fall of more
+  // than 30% from the previous request marks a likely compaction.
+  function growthSeries(reqRows, key) {
+    var list = reqRows.filter(function (r) { return sessionKey(r) === key && isNum(r.input_tokens); }).slice();
+    list.sort(function (a, b) {
+      var x = typeof a.timestamp === 'string' ? a.timestamp : '\uffff', y = typeof b.timestamp === 'string' ? b.timestamp : '\uffff';
+      return x < y ? -1 : (x > y ? 1 : 0);
+    });
+    return list.map(function (r, i) {
+      var prev = i ? list[i - 1].input_tokens : null;
+      return { index: i + 1, value: r.input_tokens, timestamp: r.timestamp || null, drop: prev !== null && r.input_tokens < 0.7 * prev };
+    });
+  }
+  // Sum per-session tool or skill rows of the selected sessions into one row per agent and name.
+  function treeContributors(list, members, kind) {
+    var keep = {}, map = {}, out = [];
+    members.forEach(function (k) { keep[k] = true; });
+    list.forEach(function (r) {
+      if (!keep[sessionKey(r)] || (r.kind === 'skill') !== (kind === 'skills')) return;
+      var key = text(r.agent) + '\u0000' + text(r.name);
+      if (!map[key]) { map[key] = { agent: r.agent, name: r.name, calls: 0, argument_chars: null, result_chars: null, estimated_tokens: null, loaded_chars: null }; out.push(map[key]); }
+      var m = map[key];
+      m.calls += isNum(r.calls) ? r.calls : 0;
+      ['argument_chars', 'result_chars', 'estimated_tokens', 'loaded_chars'].forEach(function (f) { if (isNum(r[f])) m[f] = (m[f] || 0) + r[f]; });
+    });
+    return out;
+  }
+  // The data-used block; reports without one get a minimal block built from coverage.
+  function dataUsedOf(rep) {
+    var du = obj(rep.data_used);
+    if (Object.keys(du).length) return du;
+    var cov = rows(rep.coverage), session = rep.mode === 'session';
+    function total(f) { return cov.reduce(function (a, s) { return isNum(s[f]) ? (a || 0) + s[f] : a; }, null); }
+    var agents = uniqList(cov.map(function (s) { return text(s.agent); })).filter(function (a) { return a !== 'Unknown' && a !== 'multiple'; });
+    return { scope_text: session ? 'One session and its subagents' : 'All sessions in this report',
+      command: session ? 'session' : 'usage', agents: agents, source_roots: null, sessions_included: null,
+      files_seen: total('files_seen'), files_parsed: total('files_parsed'), rows_seen: total('rows_seen'), malformed_rows: total('malformed_rows'),
+      excluded: [], known_gaps: ['Data from other devices, provider-hosted tasks and deleted histories may be absent. Local totals are not the complete account history.'],
+      derived: true };
+  }
+  function promptsOf(rep) {
+    var list = Array.isArray(rep.next_prompts) ? rep.next_prompts.filter(function (p) { return typeof p === 'string' && p.trim(); }) : [];
+    if (list.length) return list.slice(0, 5);
+    return rep.mode === 'session'
+      ? ['Show this month\'s usage across all my agents', 'Compare this session with my average session this month', 'What fills this session\'s context, and how can I shrink it?']
+      : ['Compare with the previous month', 'Analyze the most expensive session in detail', 'Which tools and skills add the most to my context?'];
+  }
+  // ---- end view model
+
   // ------------------------------------------------------------ report data
   var report = null;
   try { report = JSON.parse(document.getElementById('report-data').textContent); } catch (err) { report = null; }
@@ -468,7 +672,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     return;
   }
   var scope = obj(report.scope);
-  var isSession = report.mode === 'session';
+  var isSessionReport = report.mode === 'session' || hasId(scope.session_id);
   var tzName = typeof scope.timezone === 'string' && scope.timezone ? scope.timezone : 'UTC';
   var tzFallback = false;
   var dayFormat;
@@ -488,13 +692,16 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     return parts.year + '-' + parts.month + '-' + parts.day;
   }
   var requests = rows(report.requests).map(function (r) {
-    return { r: r, day: dayKey(r.timestamp), agent: text(r.agent), model: text(r.model) };
+    return { r: r, day: dayKey(r.timestamp), agent: text(r.agent), model: text(r.model), key: sessionKey(r) };
   });
+  var IDX = sessionIndex(report);
+  var DATA_USED = dataUsedOf(report);
   var hasTask = requests.some(function (x) { return typeof x.r.task === 'string' && x.r.task; });
   var state = { agent: '', model: '', from: '', to: '' };
   var trendMode = 'daily';
 
   function isFiltered() { return Boolean(state.agent || state.model || state.from || state.to); }
+  // Overview data: report totals, or figures recomputed from the embedded request rows under the filters.
   function computeView() {
     var tools = rows(report.tools), skills = rows(report.skills);
     if (state.agent) {
@@ -522,11 +729,40 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       daily: groupBy(list, function (x) { return x.day || 'Unknown date'; }).sort(byLabel),
       monthly: groupBy(list, function (x) { return x.day ? x.day.slice(0, 7) : 'Unknown month'; }).sort(byLabel),
       models: groupBy(list, function (x) { return x.model; }).sort(byTotal),
-      sessions: groupBy(list, function (x) { return text(x.r.agent) + ':' + text(x.r.session_id); }).sort(byTotal),
+      sessions: groupBy(list, function (x) { return x.key; }).sort(byTotal),
       tasks: hasTask ? groupBy(list, function (x) { return typeof x.r.task === 'string' && x.r.task ? x.r.task : 'Unclassified'; }).sort(byTotal)
         : rows(report.tasks).slice().sort(byTotal),
       tasksFiltered: hasTask, tools: tools, skills: skills
     };
+  }
+  // Session view data: one main session and its subagents, never period-wide figures.
+  function sessionViewData(mainKey) {
+    var members = treeMembers(IDX, mainKey), keep = {};
+    members.forEach(function (k) { keep[k] = true; });
+    var list = requests.filter(function (x) { return keep[x.key]; });
+    var summary = newMetrics('All');
+    list.forEach(function (x) { addTo(summary, x.r); });
+    summary = finish(summary);
+    if (!list.length && isSessionReport && Object.keys(obj(report.summary)).length) summary = obj(report.summary);
+    var gaps = obj(report.summary).accounting_gap_observations;
+    if (isSessionReport && isNum(gaps) && gaps > 0) { summary.accounting_gap_observations = gaps; summary.count_quality = 'known lower bound'; }
+    var tree = buildTree(withInfo(groupBy(list, function (x) { return x.key; }), IDX), IDX, mainKey);
+    var order = {};
+    members.forEach(function (k, i) { order[k] = i; });
+    var ctxs = rows(report.contexts).filter(function (c) { return keep[sessionKey(c)]; })
+      .sort(function (a, b) { return order[sessionKey(a)] - order[sessionKey(b)]; });
+    var perSession = Array.isArray(report.tools_by_session) ? rows(report.tools_by_session) : null;
+    var tools = perSession ? treeContributors(perSession, members, 'tools') : (isSessionReport ? rows(report.tools) : null);
+    var skills = perSession ? treeContributors(perSession, members, 'skills') : (isSessionReport ? rows(report.skills) : null);
+    var sourceIds = {};
+    list.forEach(function (x) { if (hasId(x.r.source_id)) sourceIds[String(x.r.source_id)] = true; });
+    ctxs.forEach(function (c) { if (hasId(c.source_id)) sourceIds[String(c.source_id)] = true; });
+    var sources = isSessionReport ? rows(report.coverage) : rows(report.coverage).filter(function (s) { return sourceIds[String(s.id)]; });
+    var warnings = isSessionReport ? rows(report.warnings) : rows(report.warnings).filter(function (w) { return sourceIds[String(w.source_id)]; });
+    var times = list.map(function (x) { return x.r.timestamp; }).filter(function (t) { return typeof t === 'string' && t; }).sort();
+    return { key: mainKey, members: members, list: list, summary: summary, tree: tree, contexts: ctxs, tools: tools, skills: skills,
+      growth: growthSeries(rows(report.requests), mainKey), sources: sources, warnings: warnings,
+      first: times[0] || null, last: times[times.length - 1] || null, info: IDX.byKey[mainKey] || { key: mainKey, role: 'main' } };
   }
 
   // ------------------------------------------------------------- components
@@ -894,31 +1130,140 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   // --------------------------------------------------------------- sections
   var LEADS = {
     summary: 'Processed historical work: every request in scope, including cache reads and writes. This is not the current context size.',
-    sessionSummary: 'Everything this session processed over its lifetime. The current context is shown separately above.',
+    sessionSummary: 'Everything this session and its subagents processed over their lifetime. The current context is shown separately above.',
     context: 'Measured occupancy from the latest request, with estimated visible content kept separate.',
     trend: 'Token components and API-equivalent cost by period.',
     contributors: 'Ranked by visible content size and invocation counts. These are content proxies, not exact causal charges: a request is billed for its whole prompt, not per tool.',
-    quotas: 'Provider windows, percentages and resets as observed. They are separate from local token totals and are not converted into tokens.'
+    quotas: 'Provider windows, percentages and resets as observed. They are separate from local token totals and are not converted into tokens.',
+    sessions: 'Main sessions in the period. Subagents are counted in the session that started them; open a session for its tree, context and tools.',
+    tree: 'The main session and every subagent it started, with each one\'s share of the tree cost.',
+    growth: 'Prompt size of each request of the main session (input, including cache reads and writes), in request order. A sharp fall usually means the session compacted.',
+    asknext: 'Copy a request into your agent to continue the analysis.',
+    dataused: 'What this report was built from, what was left out and what it cannot see.'
   };
+  var AGENT_NAMES = { codex: 'Codex', claude: 'Claude Code', copilot: 'GitHub Copilot CLI', grok: 'Grok Build', agy: 'Antigravity' };
+  function agentName(a) { var s = text(a); return Object.prototype.hasOwnProperty.call(AGENT_NAMES, s) ? AGENT_NAMES[s] : s; }
 
-  function renderHeader() {
-    var kind = isSession ? 'Single session' : 'Historical usage';
+  function setHeader(kind, title, parts, badges) {
     document.getElementById('report-kind').textContent = kind;
-    document.getElementById('report-title').textContent = isSession ? 'Session usage report' : 'Agent usage report';
-    document.title = isSession ? 'Session usage report' : 'Agent usage report';
-    var parts = [];
-    if (isSession && scope.session_id) parts.push('Session ' + sessionText(scope.session_title, scope.session_id, 80));
-    parts.push('Period ' + (scope.since ? text(scope.since) : 'not set') + ' to ' + (scope.until ? text(scope.until) : 'not set'));
-    parts.push('Calendar ' + tzName);
-    parts.push('Generated ' + fmtTime(report.generated_at));
+    document.getElementById('report-title').textContent = title;
+    document.title = title;
     document.getElementById('scope-line').textContent = parts.join(' - ');
-    var badges = document.getElementById('badges');
-    badges.appendChild(el('span', { class: 'badge', text: 'Costs: API-equivalent estimates, not an invoice' }));
-    if (scope.share) badges.appendChild(el('span', { class: 'badge', text: 'Share mode: identifying labels pseudonymized' }));
-    if (tzFallback) badges.appendChild(el('span', { class: 'badge warn', text: 'Timezone unavailable in this browser; filters group by UTC' }));
+    var holder = document.getElementById('badges');
+    holder.textContent = '';
+    badges.forEach(function (b) { holder.appendChild(el('span', { class: 'badge' + (b.warn ? ' warn' : ''), text: b.text })); });
+    if (scope.share) holder.appendChild(el('span', { class: 'badge', text: 'Share mode: identifying labels pseudonymized' }));
+    if (tzFallback) holder.appendChild(el('span', { class: 'badge warn', text: 'Timezone unavailable in this browser; filters group by UTC' }));
+  }
+  function periodText() {
+    if (scope.since || scope.until) return 'Period ' + (scope.since ? fmtTime(scope.since) : 'start of the data') + ' to ' + (scope.until ? fmtTime(scope.until) : 'latest record');
+    var days = uniq(requests.map(function (x) { return x.day; }).filter(Boolean));
+    return days.length ? 'All collected data, ' + days[0] + ' to ' + days[days.length - 1] : 'All collected data';
+  }
+  // "6 sessions, 3 subagents" for a list of per-session rows.
+  function sessionCountText(list) {
+    var info = withInfo(list, IDX), subs = info.filter(function (r) { return r.role === 'subagent'; }).length;
+    return plural(info.length - subs, 'session') + (subs ? ' + ' + plural(subs, 'subagent') : '');
+  }
+  function renderOverviewHeader() {
+    var s = obj(report.summary);
+    var agents = uniq(requests.map(function (x) { return x.agent; }));
+    setHeader('Overview', 'Agent usage report', [periodText(), 'Agents: ' + (agents.length ? agents.map(agentName).join(', ') : 'none'),
+      sessionCountText(rows(report.sessions)),
+      'API-equivalent cost ' + fmtCost(s.cost_lower_usd, s.cost_upper_usd), 'Calendar ' + tzName, 'Generated ' + fmtTime(report.generated_at)],
+      [{ text: 'Costs: API-equivalent estimates, not an invoice' }]);
+  }
+  function renderSessionHeader(d) {
+    var info = d.info, main = d.tree.main;
+    var kind = isSessionReport ? 'Single session' : 'Session view';
+    var title = info.role === 'subagent' ? subagentLabel(info) : (hasTitle(info.title) ? text(info.title) : 'Session ' + shortId(info.session_id));
+    var parts = ['ID ' + shortId(info.session_id), agentName(info.agent) + ', ' + text(main.model),
+      d.first ? fmtTime(d.first) + ' to ' + fmtTime(d.last) : periodText(),
+      'API-equivalent cost ' + fmtCost(d.tree.total.cost_lower_usd, d.tree.total.cost_upper_usd),
+      d.tree.subagents ? 'main + ' + plural(d.tree.subagents, 'subagent') : 'no subagents'];
+    var badges = [{ text: 'Costs: API-equivalent estimates, not an invoice' }];
+    if (info.role === 'branch') badges.push({ text: 'Branched session' });
+    setHeader(kind, title, parts, badges);
+  }
+  function viewNav(choice) {
+    var nav = document.getElementById('view-nav');
+    nav.textContent = '';
+    if (choice.overviewLink) nav.appendChild(el('a', { href: '#overview', class: 'back-link', text: '← Back to overview' }));
   }
 
-  function renderSummary(sec, v) {
+  // The data-used strip: one line under the header that says which data the view shows.
+  function dataUsedStrip(textLine, extra) {
+    return el('div', { class: 'du-strip', role: 'note' }, el('strong', { text: 'Data used: ' }), textLine + (/[.)]$/.test(textLine) ? '' : '.'),
+      extra ? el('span', { class: 'du-extra', text: ' ' + extra }) : null,
+      ' ', el('a', { href: '#dataused', class: 'du-link no-print', 'data-scroll': 'dataused', text: 'Details' }));
+  }
+  function includedText(counts) {
+    var c = obj(counts), parts = [];
+    [['main', 'main session'], ['subagent', 'subagent'], ['branch', 'branch']].forEach(function (p) {
+      if (isNum(c[p[0]]) && c[p[0]] > 0) parts.push(plural(c[p[0]], p[1], p[1] === 'branch' ? 'branches' : null));
+    });
+    return parts.length ? parts.join(', ') : 'Unknown';
+  }
+  function renderDataUsed(sec, du, viewNote) {
+    var body = sec.body;
+    if (viewNote) body.appendChild(note(viewNote));
+    var dl = el('dl', { class: 'kv' });
+    function row(label, value) { dl.appendChild(el('dt', { text: label })); dl.appendChild(el('dd', { text: value })); }
+    row('Scope', text(du.scope_text));
+    row('Report type', du.command === 'demo' ? 'Demo (synthetic data)' : (du.command === 'session' ? 'Session report' : 'Usage report (period)'));
+    row('Agents', Array.isArray(du.agents) && du.agents.length ? du.agents.map(agentName).join(', ') : 'Unknown');
+    if (du.sessions_included) row('Sessions included', includedText(du.sessions_included));
+    row('Files', fmtInt(du.files_parsed) + ' read of ' + fmtInt(du.files_seen) + ' found');
+    row('Rows', fmtInt(du.rows_seen) + ' read; ' + fmtInt(du.malformed_rows) + ' malformed');
+    var roots = rows(du.source_roots);
+    if (roots.length) row('Source roots', roots.map(function (r) { return text(r.agent) + ': ' + trunc(text(r.path), 160); }).join('; '));
+    else if (scope.share) row('Source roots', 'Hidden in share mode');
+    body.appendChild(dl);
+    var excluded = rows(du.excluded);
+    if (excluded.length) {
+      body.appendChild(dataTable('Read but not counted', [
+        { label: 'Reason', value: function (r) { return text(r.reason); } },
+        { label: 'Count', num: true, value: function (r) { return fmtInt(r.count); } }
+      ], excluded));
+    }
+    var gaps = Array.isArray(du.known_gaps) ? du.known_gaps.filter(function (g) { return typeof g === 'string'; }) : [];
+    if (gaps.length) body.appendChild(el('div', null, el('h3', { text: 'Known gaps' }),
+      el('ul', { class: 'method' }, gaps.map(function (g) { return el('li', { text: text(g) }); }))));
+    if (du.derived) body.appendChild(note('This report was written before the data-used block existed; the panel is built from its coverage table.'));
+  }
+
+  function copyText(value, done) {
+    function fallback() {
+      var area = el('textarea', { class: 'copy-buffer', 'aria-hidden': 'true', readonly: 'readonly' });
+      area.value = value;
+      document.body.appendChild(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+      document.body.removeChild(area);
+      done(ok);
+    }
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(value).then(function () { done(true); }, fallback);
+    else fallback();
+  }
+  function renderAskNext(sec, prompts) {
+    var body = sec.body;
+    if (!prompts.length) { body.appendChild(empty('No follow-up suggestions for this report.')); return; }
+    body.appendChild(el('ul', { class: 'chips' }, prompts.map(function (p) {
+      var label = text(p);
+      var button = el('button', { type: 'button', class: 'copy-btn no-print', 'aria-label': 'Copy: ' + label, text: 'Copy' });
+      button.addEventListener('click', function () {
+        copyText(label, function (ok) {
+          button.textContent = ok ? 'Copied' : 'Select the text to copy';
+          setTimeout(function () { button.textContent = 'Copy'; }, 1800);
+        });
+      });
+      return el('li', { class: 'chip' }, el('span', { class: 'chip-text', text: label }), button);
+    })));
+  }
+
+  function renderSummary(sec, v, opts) {
+    opts = opts || {};
     var body = sec.body;
     body.textContent = '';
     var s = v.summary;
@@ -931,7 +1276,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
         ? empty('No requests match the current filters.', 'Reset the filters to return to the report totals.')
         : empty('No measurable usage was found for this scope.', 'Check Coverage and warnings for unreadable or unsupported sources, widen the period, or select another data root.'));
     }
-    var cmp = !v.filtered && report.comparison && typeof report.comparison === 'object' ? report.comparison : null;
+    var cmp = !v.filtered && opts.comparison && report.comparison && typeof report.comparison === 'object' ? report.comparison : null;
     var cacheHit = isNum(s.cache_hit_percent) ? Math.round(10 * s.cache_hit_percent) / 10 : null;
     function delta(value) { return el('p', { class: 'delta', text: fmtDelta(value) + ' vs previous period' }); }
     body.appendChild(el('div', { class: 'cards' },
@@ -941,9 +1286,9 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
         unpriced ? 'Estimate for ' + fmtInt(s.priced_requests) + ' priced requests; ' + fmtInt(unpriced) + ' unpriced'
           : 'Estimate for ' + fmtInt(s.requests) + ' requests',
         { accent: 'coral', extra: cmp ? delta(cmp.cost_delta_percent) : null }),
-      card('Requests', fmtInt(s.requests), fmtInt(s.sessions) + ' sessions', { accent: 'purple' }),
+      card('Requests', fmtInt(s.requests), opts.requestsSub || fmtInt(s.sessions) + ' sessions', { accent: 'purple' }),
       card('Input tokens', fmtInt(s.input_tokens), 'Cache read ' + fmtInt(s.cache_read_tokens) + ', cache write ' + fmtInt(s.cache_write_tokens)),
-      card('Output tokens', fmtInt(s.output_tokens), 'Includes reasoning ' + fmtInt(s.reasoning_tokens)),
+      card('Output tokens', fmtInt(s.output_tokens), isNum(s.reasoning_tokens) ? 'Includes reasoning ' + fmtInt(s.reasoning_tokens) : 'Reasoning not reported separately'),
       card('Cache hit rate', cacheHit === null ? '-' : cacheHit + '%',
         cacheHit === null ? 'No cache counters reported' : 'Share of input tokens read from cache')));
     if (missing) body.appendChild(note('Token totals are known lower bounds: ' + fmtInt(missing) + ' requests had no usage counts.'));
@@ -1005,23 +1350,42 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     body.appendChild(barList(v.models.slice(0, 12).map(function (r) {
       return { label: text(r.label), value: rowTotal(r), note: fmtInt(r.requests) + ' requests, ' + fmtCost(r.cost_lower_usd, r.cost_upper_usd) };
     }), 'Total tokens by model', fmtCompact, 'c1'));
-    body.appendChild(dataTable('Usage by model', metricColumns([labelColumn('Model')]), v.models, 25));
+    body.appendChild(dataTable('Usage by model', metricColumns([labelColumn('Model')]), v.models, 25, totalRow(v.models, 'Total')));
   }
 
-  function renderSessions(sec, v) {
+  function sessionCell(r) {
+    if (r.isTotal) return text(r.label);
+    var named = hasTitle(r.title) ? text(r.title) : 'Session ' + shortId(r.session_id);
+    var link = el('a', { href: routeFor(r.key), class: 'session-link', title: 'Open the Session view of ' + text(r.key) }, trunc(named, 90));
+    var extra = [];
+    if (r.subagents) extra.push(el('span', { class: 'pill', text: '+' + plural(r.subagents, 'subagent') }));
+    if (r.role === 'branch') {
+      var anc = IDX.byKey[r.ancestorKey];
+      var ancName = hasTitle(r.ancestor_title) ? trunc(text(r.ancestor_title), 60) + ' (' + shortId(r.ancestor_session_id) + ')' : shortId(r.ancestor_session_id);
+      extra.push(el('span', { class: 'branch-note' }, 'Branched from ',
+        anc ? el('a', { href: routeFor(r.ancestorKey), class: 'session-link' }, ancName) : ancName));
+    }
+    if (r.ownUsage === false) extra.push(el('span', { class: 'branch-note', text: 'Only its subagents used tokens in this selection' }));
+    // An untitled session is already named by its short ID.
+    var idTag = hasTitle(r.title) ? el('span', { class: 'session-id', title: text(r.key), text: shortId(r.session_id) }) : null;
+    return [link, idTag ? ' ' : null, idTag, extra.length ? el('span', { class: 'cell-notes' }, extra) : null];
+  }
+  function renderOverviewSessions(sec, v) {
     var body = sec.body;
     body.textContent = '';
-    if (!v.sessions.length) { body.appendChild(empty('No session usage in this selection.')); return; }
-    var titles = {};
-    rows(report.sessions).forEach(function (r) { if (hasTitle(r.title)) titles[text(r.label)] = r.title; });
-    body.appendChild(dataTable('Sessions ranked by total tokens', metricColumns([
-      { label: 'Session', cls: 'name-cell', value: function (r) {
-        var t = hasTitle(r.title) ? r.title : titles[text(r.label)];
-        return hasTitle(t) ? [text(t), ' ', el('span', { class: 'session-id', title: text(r.label), text: shortId(r.label) })] : breakable(r.label);
-      } },
-      { label: 'Agent', cls: 'nowrap', value: function (r) { return text(r.agent); } },
-      { label: 'Model', cls: 'nowrap', value: function (r) { return text(r.model); } }
-    ]), v.sessions, 20));
+    var rolled = rollUp(withInfo(v.sessions, IDX), IDX);
+    if (!rolled.length) { body.appendChild(empty('No session usage in this selection.')); return; }
+    if (!IDX.hierarchy) body.appendChild(note('This report was written before sessions recorded their subagents, so every session is listed on its own.'));
+    body.appendChild(dataTable('Main sessions ranked by total tokens (subagents included)', [
+      { label: 'Session', cls: 'name-cell', value: sessionCell },
+      { label: 'Agent', cls: 'nowrap', value: function (r) { return r.isTotal ? '' : text(r.agent); } },
+      { label: 'Model', cls: 'nowrap', value: function (r) { return r.isTotal ? '' : text(r.model); } },
+      { label: 'Requests', num: true, value: function (r) { return fmtInt(r.requests); } },
+      { label: 'Input', num: true, value: function (r) { return fmtInt(r.input_tokens); } },
+      { label: 'Output', num: true, value: function (r) { return fmtInt(r.output_tokens); } },
+      { label: 'Total', num: true, value: function (r) { return fmtInt(rowTotal(r)); } },
+      { label: 'API-equivalent cost', num: true, value: function (r) { return fmtCost(r.cost_lower_usd, r.cost_upper_usd); } }
+    ], rolled, 20, Object.assign(totalRow(rolled, 'Total (' + plural(rolled.length, 'session') + ')'), { isTotal: true })));
   }
 
   function renderTasks(sec, v) {
@@ -1029,7 +1393,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     body.textContent = '';
     if (v.filtered && !v.tasksFiltered) body.appendChild(note('Task categories cannot be recomputed from the embedded rows, so this table shows the unfiltered report.'));
     if (!v.tasks.length) { body.appendChild(empty('No task categories were supplied.', 'Supply explicit task categories to group work; unclassified work stays visible.')); return; }
-    body.appendChild(dataTable('Usage by task category', metricColumns([labelColumn('Task')]), v.tasks, 25));
+    body.appendChild(dataTable('Usage by task category', metricColumns([labelColumn('Task')]), v.tasks, 25, totalRow(v.tasks, 'Total')));
   }
 
   function contributorBlock(title, list, kind) {
@@ -1041,8 +1405,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
         (kind === 'skills' && isNum(r.loaded_chars) ? ' - loaded text ' + fmtInt(r.loaded_chars) + ' characters' : '') };
     }), title + ' by estimated visible tokens', fmtCompact, kind === 'tools' ? 'c3' : 'c2'));
     var columns = [
-      { label: 'Name', cls: 'name-cell', value: function (r) { return breakable(r.name); } },
-      { label: 'Agent', value: function (r) { return text(r.agent); } },
+      { label: 'Name', cls: 'name-cell', value: function (r) { return r.isTotal ? text(r.name) : breakable(r.name); } },
+      { label: 'Agent', value: function (r) { return r.isTotal ? '' : text(r.agent); } },
       { label: 'Calls', num: true, value: function (r) { return fmtInt(r.calls); } }
     ].concat(kind === 'skills' ? [
       { label: 'Loaded skill text chars', num: true, value: function (r) { return fmtInt(r.loaded_chars); } },
@@ -1053,37 +1417,49 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       { label: 'Result chars', num: true, value: function (r) { return fmtInt(r.result_chars); } },
       { label: 'Est. visible tokens', num: true, value: function (r) { return fmtInt(r.estimated_tokens); } }
     ]);
-    block.appendChild(dataTable(title + ' (visible content proxies)', columns, sorted, 15));
+    var total = { isTotal: true, name: 'Total (' + plural(sorted.length, kind === 'skills' ? 'skill' : 'tool') + ')', calls: 0 };
+    ['argument_chars', 'result_chars', 'estimated_tokens', 'loaded_chars'].forEach(function (f) { total[f] = sumKnown(sorted, function (r) { return r[f]; }); });
+    sorted.forEach(function (r) { if (isNum(r.calls)) total.calls += r.calls; });
+    block.appendChild(dataTable(title + ' (visible content proxies)', columns, sorted, 15, total));
     if (kind === 'skills') {
       block.appendChild(note('Loaded skill text is the skill\'s text in the latest context, from the Claude Code request log. Unknown means it was not measured: the estimate then covers only the skill tool\'s own output, often a short acknowledgement, not the skill\'s size.'));
     }
     return block;
   }
-  function renderContributors(sec, v, kind) {
+  // list is the data set for this view; null means the report holds no per-session breakdown.
+  function renderContributors(sec, list, kind, filterNote) {
     var body = sec.body;
     body.textContent = '';
-    if (isFiltered() && (state.model || state.from || state.to)) body.appendChild(note('Tools and skills follow the agent filter only; model and date filters do not apply to them.'));
-    body.appendChild(kind === 'tools' ? contributorBlock('Tools', v.tools, 'tools') : contributorBlock('Skills', v.skills, 'skills'));
+    if (filterNote) body.appendChild(note(filterNote));
+    if (list === null) {
+      body.appendChild(empty('No per-session ' + kind + ' in this report.', 'This report predates per-session tool rows. Ask for a session report of this session to see its ' + kind + '.'));
+      return;
+    }
+    body.appendChild(kind === 'tools' ? contributorBlock('Tools', list, 'tools') : contributorBlock('Skills', list, 'skills'));
   }
 
-  function renderContext(sec) {
+  // Context of one session tree: the main session by default, its subagents indented under it in the picker.
+  function renderContext(sec, ctxs, d) {
     var body = sec.body;
-    var ctxs = rows(report.contexts).slice().sort(function (a, b) { return String(b.observed_at || '').localeCompare(String(a.observed_at || '')); });
     if (!ctxs.length) {
-      body.appendChild(empty('No context observation is available in this report.', 'Context is reported per session from its latest measured request. Run the session workflow to inspect one session.'));
+      body.appendChild(empty('No context observation is available for this session.', 'Context is reported per session from its latest measured request.'));
       return;
     }
     var index = 0;
-    if (scope.session_id !== null && scope.session_id !== undefined) {
-      var found = ctxs.findIndex(function (c) { return String(c.session_id) === String(scope.session_id); });
-      if (found >= 0) index = found;
+    if (d.focus) {
+      var focused = ctxs.findIndex(function (c) { return sessionKey(c) === d.focus; });
+      if (focused >= 0) index = focused;
     }
-    body.appendChild(note('Context belongs to one session at its latest measured request. It is separate from the processed historical totals, and the agent, model and date filters never change it.'));
+    body.appendChild(note('Context belongs to one session at its latest measured request. It is separate from the lifetime totals below.'));
     var holder = el('div', { class: 'section-body' });
     if (ctxs.length > 1) {
       var select = el('select', { id: 'context-select' });
       ctxs.forEach(function (c, i) {
-        var option = el('option', { value: String(i), text: sessionText(c.title, c.session_id, 50) + ' - ' + text(c.agent) + ' - ' + fmtTime(c.observed_at) });
+        var info = IDX.byKey[sessionKey(c)] || { role: 'main', session_id: c.session_id, title: c.title };
+        var sub = sessionKey(c) !== d.key;
+        var label = sub ? '   └ ' + sessionName(info) + ' (' + shortId(c.session_id) + ')'
+          : sessionText(info.title || c.title, c.session_id, 60);
+        var option = el('option', { value: String(i), text: label + ' - ' + fmtTime(c.observed_at) });
         if (i === index) option.selected = true;
         select.appendChild(option);
       });
@@ -1249,21 +1625,113 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     }
   }
 
-  function renderInsights(sec) {
+  function renderInsights(sec, insights, footnote) {
     var body = sec.body;
-    var insights = rows(report.insights);
     if (!insights.length) { body.appendChild(empty('No evidence-based recommendation applies to this scope.')); return; }
     body.appendChild(el('ol', { class: 'insights' }, insights.map(function (it) {
       return el('li', { class: 'card insight' }, el('h3', { text: text(it.title) }),
         el('p', null, el('span', { class: 'label', text: 'Evidence: ' }), text(it.evidence)),
         el('p', null, el('span', { class: 'label', text: 'Suggested action: ' }), text(it.action)));
     })));
-    body.appendChild(note('Recommendations are suggestions only. Nothing in your agent configuration was changed.'));
+    body.appendChild(note(footnote || 'Recommendations are suggestions only. Nothing in your agent configuration was changed.'));
+  }
+  // Evidence-based notes about one session tree, computed from its own rows only.
+  function sessionInsights(d) {
+    var out = [], tree = d.tree;
+    var top = tree.rows.slice(1).sort(byField('cost_lower_usd'))[0];
+    if (top && isNum(top.share) && top.share >= 20) {
+      out.push({ title: 'One subagent carries a large share of the cost', evidence: subagentLabel(top.info) + ' used ' + fmtPct(top.share) +
+        ' of this tree\'s API-equivalent cost (' + fmtCost(top.cost_lower_usd, top.cost_upper_usd) + ') over ' + plural(top.requests, 'request') + '.',
+        action: 'Check whether a smaller model or a narrower brief would do for this kind of subagent work.' });
+    }
+    var drops = d.growth.filter(function (g) { return g.drop; }).length;
+    var peak = d.growth.reduce(function (a, g) { return Math.max(a, g.value); }, 0);
+    if (drops) {
+      var times = drops === 1 ? 'once' : plural(drops, 'time');
+      out.push({ title: 'The context was reset ' + times, evidence: 'The prompt size fell by more than 30% between consecutive requests ' +
+        times + '; the largest prompt was ' + fmtInt(peak) + ' tokens.',
+        action: 'Long sessions pay for their whole history on every request. Start a fresh session or compact earlier for unrelated follow-ups.' });
+    }
+    var main = d.contexts.filter(function (c) { return sessionKey(c) === d.key; })[0];
+    if (main && isNum(main.used_tokens) && isNum(main.window_tokens) && main.window_tokens > 0 && main.used_tokens / main.window_tokens >= 0.75) {
+      out.push({ title: 'The context is nearly full', evidence: 'The latest request used ' + fmtPct(100 * main.used_tokens / main.window_tokens) + ' of the window.',
+        action: 'Compaction will start soon. Save decisions to a plan or notes file before it does.' });
+    }
+    var s = d.summary;
+    if (isNum(s.cache_hit_percent) && s.cache_hit_percent < 50 && isNum(s.requests) && s.requests >= 5) {
+      out.push({ title: 'Little of the prompt came from cache', evidence: 'Cache hit rate ' + fmtPct(s.cache_hit_percent) + ' over ' + plural(s.requests, 'request') + '.',
+        action: 'Frequent model switches, long pauses or edited instructions break the prompt cache.' });
+    }
+    var tools = (d.tools || []).slice().sort(byField('estimated_tokens'));
+    if (tools.length && isNum(tools[0].estimated_tokens)) {
+      out.push({ title: 'Largest tool content: ' + text(tools[0].name), evidence: fmtInt(tools[0].result_chars) + ' result characters across ' + plural(tools[0].calls, 'call') + ' (about ' + fmtInt(tools[0].estimated_tokens) + ' tokens of visible content).',
+        action: 'Narrow repeated reads or bound result sizes. This measures visible text, not the tool\'s full causal cost.' });
+    }
+    return out;
   }
 
-  function renderCoverage(sec) {
+  function renderTree(sec, d) {
+    var body = sec.body, tree = d.tree;
+    if (!tree.rows.length || (!tree.subagents && !isNum(tree.main.requests))) { body.appendChild(empty('No usage was recorded for this session.')); return; }
+    if (!IDX.hierarchy && !isSessionReport) body.appendChild(note('This report was written before sessions recorded their subagents, so subagents are not grouped here.'));
+    body.appendChild(dataTable('Session tree', [
+      { label: 'Session', cls: 'name-cell', value: function (r) {
+        if (r.isTotal) return 'TOTAL';
+        if (r.isMain) return [el('span', { class: 'tree-main', text: sessionName(r.info) }), ' ', el('span', { class: 'session-id', text: shortId(r.session_id) })];
+        return [el('span', { class: 'tree-sub' }, '└ ', subagentLabel(r.info)), ' ', el('span', { class: 'session-id', text: shortId(r.session_id) })];
+      } },
+      { label: 'Type', cls: 'nowrap', value: function (r) { return r.isTotal ? '' : r.isMain ? (r.info.role === 'branch' ? 'Main (branch)' : 'Main') : (hasTitle(r.info.agent_type) ? text(r.info.agent_type) : 'Subagent'); } },
+      { label: 'Model', cls: 'nowrap', value: function (r) { return r.isTotal ? '' : text(r.model); } },
+      { label: 'Requests', num: true, value: function (r) { return fmtInt(r.requests); } },
+      { label: 'Total tokens', num: true, value: function (r) { return fmtInt(rowTotal(r)); } },
+      { label: 'API-equivalent cost', num: true, value: function (r) { return fmtCost(r.cost_lower_usd, r.cost_upper_usd); } },
+      { label: 'Share of tree cost', num: true, value: function (r) { return r.isTotal ? (isNum(tree.total.cost_lower_usd) && tree.total.cost_lower_usd > 0 ? '100.0%' : 'Unknown') : fmtPct(r.share); } }
+    ], tree.rows, 25, Object.assign({}, tree.total, { label: 'TOTAL', isTotal: true })));
+  }
+  // A small line chart of prompt size by request, with likely compactions marked.
+  function renderGrowth(sec, d) {
+    var body = sec.body, series = d.growth;
+    if (series.length < 2) { body.appendChild(empty('Too few measured requests to show growth.', 'The chart needs at least two requests of the main session with input counts.')); return; }
+    var W = 760, H = 240, ml = 62, mr = 14, mt = 14, mb = 34, pw = W - ml - mr, ph = H - mt - mb;
+    var peak = series.reduce(function (a, g) { return Math.max(a, g.value); }, 0);
+    var top = niceMax(peak > 0 ? peak : 1);
+    function x(i) { return ml + (series.length === 1 ? pw / 2 : pw * i / (series.length - 1)); }
+    function y(v) { return mt + ph * (1 - v / top); }
+    var drops = series.filter(function (g) { return g.drop; });
+    var summary = 'Prompt size by request: ' + plural(series.length, 'request') + ', largest ' + fmtInt(peak) + ' tokens' +
+      (drops.length ? ', ' + plural(drops.length, 'likely compaction') : '') + '. The table below lists every value.';
+    var svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'chart growth', role: 'img', 'aria-label': summary }, sv('title', { text: summary }));
+    for (var i = 0; i <= 4; i += 1) {
+      var gy = mt + ph * (1 - i / 4);
+      svg.appendChild(sv('line', { x1: ml, x2: W - mr, y1: gy, y2: gy, class: i ? 'grid' : 'axis' }));
+      svg.appendChild(sv('text', { x: ml - 8, y: gy + 4, class: 'tick', 'text-anchor': 'end', text: fmtCompact(top * i / 4) }));
+    }
+    drops.forEach(function (g) {
+      svg.appendChild(sv('line', { x1: x(g.index - 1).toFixed(1), x2: x(g.index - 1).toFixed(1), y1: mt, y2: mt + ph, class: 'drop-line' }));
+    });
+    svg.appendChild(sv('polyline', { class: 'growth-line', points: series.map(function (g, k) { return x(k).toFixed(1) + ',' + y(g.value).toFixed(1); }).join(' ') }));
+    var step = Math.max(1, Math.ceil(series.length / 12));
+    series.forEach(function (g, k) {
+      var dot = sv('circle', { cx: x(k).toFixed(1), cy: y(g.value).toFixed(1), r: g.drop ? 4.5 : 2.6, class: g.drop ? 'drop-dot' : 'growth-dot' },
+        sv('title', { text: 'Request ' + g.index + ': ' + fmtInt(g.value) + ' tokens' + (g.drop ? ' (likely compaction before this request)' : '') }));
+      svg.appendChild(dot);
+      if (k % step === 0 || k === series.length - 1) svg.appendChild(sv('text', { x: x(k).toFixed(1), y: H - mb + 18, class: 'tick', 'text-anchor': 'middle', text: String(g.index) }));
+    });
+    body.appendChild(el('div', null, el('p', { class: 'chart-title', text: 'Prompt size by request (main session)' }), el('div', { class: 'chart-wrap' }, svg),
+      el('ul', { class: 'legend' }, el('li', null, el('span', { class: 'swatch c1', 'aria-hidden': 'true' }), 'Prompt size (input incl. cache)'),
+        el('li', null, el('span', { class: 'swatch c5', 'aria-hidden': 'true' }), 'Likely compaction (fall of more than 30%)'))));
+    var compactions = d.contexts.filter(function (c) { return sessionKey(c) === d.key; }).map(function (c) { return c.compactions; })[0];
+    if (isNum(compactions)) body.appendChild(note('The session recorded ' + plural(compactions, 'compaction') + '. Marked falls are inferred from the request sizes.'));
+    body.appendChild(dataTable('Prompt size by request', [
+      { label: 'Request', num: true, value: function (r) { return fmtInt(r.index); } },
+      { label: 'Time', cls: 'nowrap', value: function (r) { return fmtTime(r.timestamp); } },
+      { label: 'Prompt tokens', num: true, value: function (r) { return fmtInt(r.value); } },
+      { label: 'Note', value: function (r) { return r.drop ? 'Likely compaction before this request' : ''; } }
+    ], series.slice().reverse(), 15));
+  }
+
+  function renderCoverage(sec, sources, warnings) {
     var body = sec.body;
-    var sources = rows(report.coverage);
     if (sources.length) {
       body.appendChild(dataTable('Sources', [
         { label: 'Source', value: function (r) { return trunc(text(r.id), 12); } },
@@ -1280,7 +1748,6 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       body.appendChild(empty('No source coverage was recorded.'));
     }
     body.appendChild(note('Data from other devices, provider-hosted tasks and deleted histories may be absent. Local totals are not the complete account history.'));
-    var warnings = rows(report.warnings);
     if (!warnings.length) { body.appendChild(note('No warnings.')); return; }
     var counts = new Map();
     warnings.forEach(function (w) {
@@ -1302,9 +1769,11 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     ], warnings, 20));
   }
 
-  function renderMethod(sec) {
+  // showAttribution is false in a Session view drawn from a period report: that table covers the whole period.
+  function renderMethod(sec, showAttribution) {
     var body = sec.body;
     var pricing = obj(report.pricing);
+    if (showAttribution) {
     body.appendChild(el('h3', {text: 'Provider and model attribution'}));
     body.appendChild(note('Harness labels can hide GLM or another proxy route. Reported models are unverified reference comparisons. Confirm historical routes with an attribution map; provider mismatches remain unpriced. This table shows the full report scope.'));
     body.appendChild(dataTable('Provider and model attribution', [
@@ -1315,6 +1784,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       {label:'Basis', value:function(r){return text(r.model_attribution);}},
       {label:'Requests',num:true,value:function(r){return fmtInt(r.requests);}}
     ], rows(report.attribution), 50));
+    }
     body.appendChild(el('ul', { class: 'method' }, [
       'Input tokens include cache reads and cache writes; ordinary input is input minus both.',
       'Output tokens include reasoning. Reasoning is shown as a subset and never added again.',
@@ -1327,6 +1797,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       'Harness reminders are <system-reminder> blocks the harness injects (date changes, file-modified notices, hook output, task reminders). Memory and instructions are files you maintain (CLAUDE.md, AGENTS.md); skills are the catalog and the skills you load.',
       'Tool and skill figures are visible content sizes and invocation counts, not causal charges.',
       'Quota figures are provider observations with their own windows and resets.',
+      'Subagents are grouped under the session that started them, labeled by their recorded description and type. A branch (fork) names the session it was branched from; its copied history is counted only in that ancestor.',
+      'The Session view shows one main session and its subagents only. The Overview lists main sessions, with subagent usage and cost included in their main session.',
       'Filters recompute summary, trend, model, session and, when available, task figures from the embedded request rows. Without filters every figure equals the report totals in the JSON and Markdown files.'
     ].map(function (s) { return el('li', { text: s }); })));
     var items = Array.isArray(pricing.sources) ? pricing.sources : (pricing.sources ? [pricing.sources] : []);
@@ -1460,9 +1932,9 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     return { node: bar, status: status };
   }
   function statusText(v) {
-    if (!v.filtered) return 'No filter: showing report totals for all ' + fmtInt(requests.length) + ' request rows. Context, quotas, coverage and insights always show the full report.';
-    var s = 'Filtered: ' + fmtInt(v.matched) + ' of ' + fmtInt(requests.length) + ' request rows. Summary, trend, models, sessions' +
-      (hasTask ? ', tasks' : '') + ' are recomputed; tools and skills follow the agent filter only. Context, quotas, coverage and insights are unfiltered.';
+    if (!v.filtered) return 'No filter: showing report totals for all ' + fmtInt(requests.length) + ' request rows. Quotas, coverage and insights always show the full report.';
+    var s = 'Filtered: ' + fmtInt(v.matched) + ' of ' + fmtInt(requests.length) + ' request rows. Summary, trend, sessions, models' +
+      (hasTask ? ', tasks' : '') + ' are recomputed; tools and skills follow the agent filter only. Quotas, coverage and insights are unfiltered.';
     if (state.from || state.to) {
       var undated = requests.filter(function (x) { return x.day === null; }).length;
       if (undated) s += ' ' + fmtInt(undated) + ' rows without a timestamp are excluded by the date filter.';
@@ -1482,71 +1954,157 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     document.getElementById('print-button').addEventListener('click', function () { window.print(); });
   }
 
-  function run() {
-    setupTheme();
-    renderHeader();
-    var secs = {
-      context: section('context', isSession ? 'Current context' : 'Latest context by session', LEADS.context),
-      summary: section('summary', isSession ? 'Lifetime usage of this session' : 'Summary', isSession ? LEADS.sessionSummary : LEADS.summary),
-      insights: section('insights', 'Insights'),
+  // Every section of both views. A view mounts only its own sections, so no heading shows another view's scope.
+  function buildSections(isSession, d) {
+    var treeTitle = d && d.tree.subagents ? 'Lifetime usage of this session and its subagents' : 'Lifetime usage of this session';
+    return {
+      context: section('context', 'Current context', LEADS.context),
+      summary: section('summary', isSession ? treeTitle : 'Summary', isSession ? LEADS.sessionSummary : LEADS.summary),
+      tree: section('tree', 'Session tree', LEADS.tree),
+      growth: section('growth', 'Context growth over turns', LEADS.growth),
       trend: section('trend', 'Usage over time', LEADS.trend),
+      sessions: section('sessions', 'Sessions', LEADS.sessions),
       models: section('models', 'Models'),
-      sessions: section('sessions', 'Sessions'),
-      tasks: section('tasks', 'Task categories'),
       tools: section('tools', 'Tools', LEADS.contributors),
       skills: section('skills', 'Skills', LEADS.contributors),
+      tasks: section('tasks', 'Task categories'),
       quotas: section('quotas', 'Quotas', LEADS.quotas),
+      insights: section('insights', isSession ? 'Session insights' : 'Insights'),
+      asknext: section('asknext', 'Ask next', LEADS.asknext),
+      dataused: section('dataused', 'Data used', LEADS.dataused),
       coverage: section('coverage', 'Coverage and warnings'),
       method: section('method', 'Methodology and pricing')
     };
+  }
+  function mount(order, secs, isSession, extras) {
+    var toc = document.getElementById('toc');
+    toc.textContent = '';
+    // Short navigation labels keep the section bar on one line; the full heading stays on each section.
+    var TOC_LABELS = { summary: isSession ? 'Lifetime usage' : 'Summary', tasks: 'Categories', context: 'Context', tree: 'Session tree',
+      growth: 'Context growth', asknext: 'Ask next', dataused: 'Data used', insights: 'Insights', coverage: 'Coverage & warnings', method: 'Methodology' };
+    order.forEach(function (key) {
+      if (extras[key]) { mainEl.appendChild(extras[key]); return; }
+      mainEl.appendChild(secs[key].node);
+      var link = el('a', { href: '#' + secs[key].id, text: TOC_LABELS[key] || secs[key].title, title: secs[key].title });
+      toc.appendChild(link);
+    });
+  }
+  // In-page links scroll without touching the hash, which holds the view.
+  function scrollToSection(id) {
+    var target = document.getElementById(id);
+    if (!target) return;
+    target.scrollIntoView({ block: 'start' });
+    var heading = document.getElementById(id + '-title');
+    if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus({ preventScroll: true }); }
+  }
+  document.addEventListener('click', function (event) {
+    var link = event.target && event.target.closest ? event.target.closest('a[href^="#"]') : null;
+    if (!link) return;
+    var href = link.getAttribute('href');
+    if (href === '#overview' || href.indexOf('#session=') === 0 || href === '#main') return;
+    event.preventDefault();
+    scrollToSection(href.slice(1));
+  });
+
+  function renderOverview() {
+    renderOverviewHeader();
+    state = { agent: '', model: '', from: '', to: '' };
+    var secs = buildSections(false, null);
     var toggles = ['daily', 'monthly'].map(function (mode) {
       return el('button', { type: 'button', 'data-mode': mode, 'aria-pressed': String(mode === trendMode), text: mode === 'daily' ? 'Daily' : 'Monthly' });
     });
     secs.trend.head.insertBefore(el('div', { class: 'segmented no-print', role: 'group', 'aria-label': 'Trend period' }, toggles), secs.trend.head.children[1] || null);
-
     var filters = buildFilters(update);
-    var order = isSession
-      ? ['context', 'filters', 'summary', 'insights', 'trend', 'tools', 'skills', 'models', 'sessions', 'tasks', 'quotas', 'coverage', 'method']
-      : ['filters', 'summary', 'insights', 'trend', 'models', 'sessions', 'tasks', 'context', 'tools', 'skills', 'quotas', 'coverage', 'method'];
-    var toc = document.getElementById('toc');
-    // Short navigation labels keep the section bar on one line; the full heading stays on each section.
-    var TOC_LABELS = { summary: isSession ? 'Lifetime usage' : 'Summary', tasks: 'Categories',
-      coverage: 'Coverage & warnings', method: 'Methodology' };
-    order.forEach(function (key) {
-      if (key === 'filters') { mainEl.appendChild(filters.node); return; }
-      mainEl.appendChild(secs[key].node);
-      toc.appendChild(el('a', { href: '#' + secs[key].id, text: TOC_LABELS[key] || secs[key].title, title: secs[key].title }));
-    });
-
-    // The context map sticks below the filter bar when that bar sits above it.
-    function stickyOffset() {
-      var bar = !isSession && getComputedStyle(filters.node).position === 'sticky' ? filters.node.offsetHeight : 0;
-      document.documentElement.style.setProperty('--sticky-top', (bar + 12) + 'px');
-    }
-    stickyOffset();
-    window.addEventListener('resize', stickyOffset);
-    renderContext(secs.context);
-    renderInsights(secs.insights);
-    renderQuotas(secs.quotas);
-    renderCoverage(secs.coverage);
-    renderMethod(secs.method);
-
+    var classified = rows(report.tasks).some(function (t) { return text(t.label).toLowerCase() !== 'unclassified'; });
+    var observed = rows(report.quotas).length || rows(report.quota_estimates).length;
+    var order = ['strip', 'filters', 'summary', 'trend', 'sessions', 'models', 'tools', 'skills']
+      .concat(classified ? ['tasks'] : [], observed ? ['quotas'] : [], ['insights', 'asknext', 'dataused', 'coverage', 'method']);
+    var du = DATA_USED;
+    var counts = obj(du.sessions_included);
+    var extra = isNum(counts.subagent) && counts.subagent > 0 ? plural(counts.subagent, 'subagent') + ' counted in their main sessions.' : null;
+    mount(order, secs, false, { strip: dataUsedStrip(text(du.scope_text), extra), filters: filters.node });
+    renderInsights(secs.insights, rows(report.insights));
+    renderAskNext(secs.asknext, promptsOf(report));
+    renderDataUsed(secs.dataused, du);
+    if (observed) renderQuotas(secs.quotas);
+    renderCoverage(secs.coverage, rows(report.coverage), rows(report.warnings));
+    renderMethod(secs.method, true);
     var current = null;
     function update() {
       current = computeView();
-      renderSummary(secs.summary, current);
+      renderSummary(secs.summary, current, { comparison: true, requestsSub: sessionCountText(current.sessions) });
       renderTrend(secs.trend, current, toggles);
+      renderOverviewSessions(secs.sessions, current);
       renderModels(secs.models, current);
-      renderSessions(secs.sessions, current);
-      renderTasks(secs.tasks, current);
-      renderContributors(secs.tools, current, 'tools');
-      renderContributors(secs.skills, current, 'skills');
+      if (classified) renderTasks(secs.tasks, current);
+      var narrowed = isFiltered() && (state.model || state.from || state.to) ? 'Tools and skills follow the agent filter only; model and date filters do not apply to them.' : null;
+      renderContributors(secs.tools, current.tools, 'tools', narrowed);
+      renderContributors(secs.skills, current.skills, 'skills', narrowed);
       if (filters.status) filters.status.textContent = statusText(current);
     }
     toggles.forEach(function (b) {
       b.addEventListener('click', function () { trendMode = b.getAttribute('data-mode'); renderTrend(secs.trend, current, toggles); });
     });
     update();
+  }
+
+  function renderSessionView(choice) {
+    var d = sessionViewData(choice.key);
+    d.focus = choice.focus;
+    renderSessionHeader(d);
+    var secs = buildSections(true, d);
+    var info = d.info, strip = [];
+    var stripText = isSessionReport ? text(DATA_USED.scope_text)
+      : 'One ' + agentName(info.agent) + ' session' + (d.tree.subagents ? ' and its ' + plural(d.tree.subagents, 'subagent') : '') + ', from the period report';
+    strip.push(dataUsedStrip(stripText, isSessionReport ? null : '(' + text(DATA_USED.scope_text) + ')'));
+    if (info.role === 'branch') {
+      var ancKey = info.ancestorKey, anc = ancKey ? IDX.byKey[ancKey] : null;
+      var ancName = hasTitle(info.ancestor_title) ? trunc(text(info.ancestor_title), 80) + ' (' + shortId(info.ancestor_session_id) + ')'
+        : (hasId(info.ancestor_session_id) ? 'session ' + shortId(info.ancestor_session_id) : 'another session');
+      strip.push(notice('info', 'Branched session', ['This session was branched from ',
+        anc && !isSessionReport ? el('a', { href: routeFor(ancKey), class: 'session-link' }, ancName) : ancName,
+        '. Its copied history is counted in that session, not here.']));
+    }
+    var extras = { strip: el('div', { class: 'section-body strip-wrap' }, strip) };
+    var order = ['strip', 'context', 'summary', 'tree', 'growth', 'tools', 'skills', 'insights', 'asknext', 'dataused', 'coverage', 'method'];
+    mount(order, secs, true, extras);
+    renderContext(secs.context, d.contexts, d);
+    renderSummary(secs.summary, { filtered: false, summary: d.summary }, { comparison: isSessionReport,
+      requestsSub: d.tree.subagents ? 'Main + ' + plural(d.tree.subagents, 'subagent') : '1 session' });
+    renderTree(secs.tree, d);
+    renderGrowth(secs.growth, d);
+    renderContributors(secs.tools, d.tools, 'tools', null);
+    renderContributors(secs.skills, d.skills, 'skills', null);
+    var insights = sessionInsights(d);
+    if (isSessionReport) insights = insights.concat(rows(report.insights).filter(function (it) { return text(it.title).indexOf('Largest observed tool content') !== 0; }));
+    renderInsights(secs.insights, insights);
+    var prompts = isSessionReport ? promptsOf(report) : [
+      'Make a session report for ' + (scope.share ? 'this session' : 'session ' + shortId(info.session_id)) + ' with its context map',
+      'Compare this session with my average session this month'
+    ].concat(d.tree.subagents ? ['Which subagent in this session cost the most, and why?'] : [],
+      ['What fills this session\'s context, and how can I shrink it?']);
+    renderAskNext(secs.asknext, prompts);
+    renderDataUsed(secs.dataused, DATA_USED, isSessionReport ? null : 'This session comes from a period report. The panel describes that whole report; the sections above show only this session and its subagents.');
+    renderCoverage(secs.coverage, d.sources, d.warnings);
+    renderMethod(secs.method, isSessionReport);
+  }
+
+  var shown = null;
+  function render(force) {
+    var choice = chooseView(report, window.location.hash, IDX);
+    var id = choice.view + ':' + (choice.key || '') + ':' + (choice.focus || '');
+    if (!force && id === shown) return;
+    shown = id;
+    mainEl.textContent = '';
+    viewNav(choice);
+    if (choice.view === 'session') renderSessionView(choice); else renderOverview();
+    if (!force) { window.scrollTo(0, 0); mainEl.focus({ preventScroll: true }); }
+  }
+
+  function run() {
+    setupTheme();
+    render(true);
+    window.addEventListener('hashchange', function () { render(false); });
   }
 
   run();

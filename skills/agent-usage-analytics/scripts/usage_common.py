@@ -310,6 +310,25 @@ def prefer_title(old: dict[str, Any], new: dict[str, Any]) -> bool:
     return (new.get("end") or "") >= (old.get("end") or "")
 
 
+HIERARCHY_FIELDS = ("parent_session_id", "ancestor_session_id", "description", "agent_type", "subagent_model")
+ROLES = ("main", "subagent", "branch")
+
+
+def merge_hierarchy(old: dict[str, Any], new: dict[str, Any]) -> None:
+    """Two copies of one session record: keep every recorded hierarchy field; a recorded subagent or branch role
+    outranks a default main role, and the larger count of excluded copied requests wins."""
+    for field in HIERARCHY_FIELDS:
+        if old.get(field) is None and new.get(field) is not None:
+            old[field] = new[field]
+    if new.get("role") in ("subagent", "branch") and old.get("role") in (None, "main"):
+        old["role"] = new["role"]
+    elif old.get("role") is None and new.get("role") is not None:
+        old["role"] = new["role"]
+    counts = [n for n in (number(old.get("inherited_requests_excluded")), number(new.get("inherited_requests_excluded"))) if n is not None]
+    if counts:
+        old["inherited_requests_excluded"] = max(counts)
+
+
 def context_observation(agent: str, session_id: str, observed_at: str | None,
                         chars: dict[str, int], used_tokens: int | None,
                         window_tokens: int | None, compactions: int = 0,

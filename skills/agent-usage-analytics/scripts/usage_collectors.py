@@ -17,8 +17,8 @@ import time
 from typing import Any
 
 from usage_common import (classify_system_text, classify_text, clean_title, compact_json, context_observation,
-                          copilot_preference, dataset, digest, jsonl, number, prefer_title, safe_name, source_info,
-                          text_chars, timestamp, tool_result_sizes, warn)
+                          copilot_preference, dataset, digest, jsonl, merge_hierarchy, number, prefer_title, safe_name,
+                          source_info, text_chars, timestamp, tool_result_sizes, warn)
 
 # Any is confined to untyped JSON / normalized interchange boundaries.
 JSON = dict[str, Any]
@@ -189,6 +189,12 @@ class Observations:
         self.pending_results: dict[str, int] = {}
         self.title: str | None = None
         self.title_source: str | None = None
+        # Hierarchy: a subagent has a parent; a branch (fork) names the ancestor it copied history from.
+        self.ancestor: str | None = None
+        self.description: str | None = None
+        self.agent_type: str | None = None
+        self.subagent_model: str | None = None
+        self.inherited_requests: set[str] = set()
 
     def tick(self, at: str | None) -> None:
         if at:
@@ -288,7 +294,11 @@ class Observations:
             "agent": self.agent, "session_id": self.sid, "parent_session_id": self.parent,
             "device": self.device, "origin": self.source.get("origin", "local"), "start": self.start,
             "end": self.end, "compactions": self.compactions, "title": self.title,
-            "title_source": self.title_source if self.title else None})
+            "title_source": self.title_source if self.title else None,
+            "role": "subagent" if self.parent else "branch" if self.ancestor else "main",
+            "ancestor_session_id": self.ancestor if not self.parent else None,
+            "description": self.description, "agent_type": self.agent_type, "subagent_model": self.subagent_model,
+            "inherited_requests_excluded": len(self.inherited_requests) or None})
 
 
 def quota(data: JSON, source: JSON, agent: str, sid: str, raw: object,
@@ -325,6 +335,23 @@ def delta_counts(total: JSON, previous: JSON) -> JSON:
             else None for k in TOKEN_FIELDS}
 
 
+def codex_lineage(meta: JSON) -> tuple[object, object, JSON, object]:
+    """(subagent parent, branch ancestor, spawn metadata, subagent kind) from one rollout's session metadata.
+
+    Subagent metadata (source.subagent, including thread_spawn) marks a subagent, even when the spawn also copied
+    history with forked_from_id. A plain forked_from_id without it is a branch of another session, not a subagent.
+    """
+    source = obj(meta.get("source"))
+    kind = source.get("subagent")
+    spawn = obj(obj(kind).get("thread_spawn"))
+    fork = pick(meta, "forked_from_id")
+    parent = (pick(spawn, "parent_thread_id", "parent_session_id") or pick(obj(kind), "parent_thread_id", "parent_session_id")
+              or pick(meta, "parent_thread_id", "parent_session_id"))
+    if kind is None and fork:
+        return None, fork, spawn, None
+    return parent or (fork if kind is not None else None), None, spawn, kind
+
+
 def _codex(path: Path, data: JSON, source: JSON, device: str, account: str,
            selected: str | None) -> None:
     # First pass retains metadata/numbers only, so replay ownership and forward model
@@ -349,10 +376,8 @@ def _codex(path: Path, data: JSON, source: JSON, device: str, account: str,
             if first_native is None:
                 first_native = line, p
     sid = identifier(pick(meta, "id", "session_id", "thread_id"), path.stem)
-    parent = pick(meta, "forked_from_id", "parent_thread_id", "parent_session_id")
-    fork = obj(obj(meta.get("source")).get("subagent"))
-    parent = parent or pick(fork, "parent_thread_id", "parent_session_id")
-    parent = parent or pick(obj(fork.get("thread_spawn")), "parent_thread_id", "parent_session_id")
+    parent, ancestor, spawn, kind = codex_lineage(meta)
+    # A session report covers the selected session and its subagents; a branch of it is a separate session.
     if selected and sid != selected and parent != selected:
         return
     source["session_id"] = sid
@@ -361,15 +386,23 @@ def _codex(path: Path, data: JSON, source: JSON, device: str, account: str,
     data["warnings"] = [w for w in data["warnings"] if w["source_id"] != source["id"]]
     obs = Observations(data, source, "codex", sid, device)
     obs.parent = identifier(parent, "unknown") if parent else None
+    obs.ancestor = identifier(ancestor, "unknown") if ancestor else None
+    if kind is not None:
+        nickname = spawn.get("agent_nickname", meta.get("agent_nickname"))
+        role = spawn.get("agent_role", meta.get("agent_role"))
+        obs.description = clean_title(nickname)
+        obs.agent_type = safe_name(role, "") or (safe_name(kind, "") if isinstance(kind, str) else "") or None
+    # Replay detection compares with the rollout this one copied history from: its parent or its ancestor.
+    lineage = obs.parent or obs.ancestor
     parent_snapshots: set[str] = set()
-    if obs.parent and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", obs.parent):
+    if lineage and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", lineage):
         # Legacy forks can replay snapshots AFTER their own metadata. Compare
         # leading payloads with the parent when that rollout is available.
         tree = next((p for p in path.parents if p.name in ("sessions", "archived_sessions")), path.parent)
         trees = [tree]
         if tree.name in ("sessions", "archived_sessions"):
             trees = [p for p in (tree.parent / "sessions", tree.parent / "archived_sessions") if p.is_dir()]
-        candidates = (candidate for root in trees for candidate in root.glob("**/*" + obs.parent + "*.jsonl"))
+        candidates = (candidate for root in trees for candidate in root.glob("**/*" + lineage + "*.jsonl"))
         for candidate in candidates:
             if candidate == path or candidate.is_symlink():
                 continue
@@ -382,7 +415,7 @@ def _codex(path: Path, data: JSON, source: JSON, device: str, account: str,
                     if counters:
                         parent_snapshots.add(digest(codex_counts(counters)))
     replay_pending = bool(meta.get("forked_from_id") or boundary > 1 or
-                          (obs.parent and not fork.get("thread_spawn")))
+                          (lineage and not spawn))
     inherited = False
     last_total: JSON | None = None
     context_total: JSON | None = None
@@ -934,6 +967,20 @@ class ClaudeRequestLog:
         return chars, qualities, extra
 
 
+def claude_subagent_meta(path: Path) -> JSON:
+    """agentType, description and model from a subagent's sibling agent-<id>.meta.json; nothing else is read."""
+    meta = path.with_name(path.stem + ".meta.json")
+    try:
+        if meta.is_symlink() or not meta.is_file() or meta.stat().st_size > 65536:
+            return {}
+        raw = obj(json.loads(meta.read_text(encoding="utf-8-sig")))
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        return {}
+    # The description is free text written by the model: cleaned like a title and hidden in share mode.
+    return {"agent_type": safe_name(raw.get("agentType"), "") or None, "description": clean_title(raw.get("description")),
+            "subagent_model": safe_name(raw.get("model"), "") or None}
+
+
 def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
             selected: str | None) -> None:
     obs: Observations | None = None
@@ -966,8 +1013,17 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
             obs = Observations(data, source, "claude", sid, device)
             obs.parent = identifier(parent or row.get("parentSessionId"), "unknown") if (
                 parent or row.get("parentSessionId")) else None
+            if path.parent.name == "subagents":
+                found_meta = claude_subagent_meta(path)
+                obs.description, obs.agent_type = found_meta.get("description"), found_meta.get("agent_type")
+                obs.subagent_model = found_meta.get("subagent_model")
             source["session_id"] = sid
         kind = row.get("type")
+        # A branched transcript starts with copies of its ancestor's rows, each marked forkedFrom. The copies are part
+        # of the branch's context, but their requests belong to the ancestor and are never counted again here.
+        forked = obj(row.get("forkedFrom"))
+        if forked and not obs.parent and obs.ancestor is None:
+            obs.ancestor = identifier(forked.get("sessionId"), "") or None
         # The request log describes what was sent; it never adds conversation messages itself.
         if kind in ("api-request-shape", "api-request", "api-request-blob"):
             if not log.broken:
@@ -1034,6 +1090,9 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
         if row.get("type") != "assistant" or not raw or message.get("model") in ("<synthetic>", "synthetic"):
             continue
         request = pick(row, "requestId", "request_id")
+        if forked:
+            obs.inherited_requests.add(str(mid or request or line))
+            continue
         if not mid:
             warn(data, "missing_request_identity", source["id"], line)
             continue
@@ -1474,11 +1533,8 @@ def _discover(agent: str, path: Path, selected: str | None) -> list[Path]:
                             with candidate.open(encoding="utf-8-sig") as stream:
                                 first = obj(json.loads(stream.readline()))
                             p = obj(first.get("payload")) if first.get("type") == "session_meta" else {}
-                            sub = obj(obj(p.get("source")).get("subagent"))
-                            parent = pick(p, "forked_from_id", "parent_thread_id", "parent_session_id")
-                            parent = parent or pick(sub, "parent_thread_id", "parent_session_id")
-                            parent = parent or pick(obj(sub.get("thread_spawn")), "parent_thread_id", "parent_session_id")
-                            related = parent == selected or p.get("id") == selected
+                            # Subagents belong to the selected session; a branch of it does not.
+                            related = codex_lineage(p)[0] == selected or p.get("id") == selected
                         except (OSError, ValueError, UnicodeError):
                             pass
                         if not related:
@@ -1563,6 +1619,7 @@ def collect(agent: str, path: Path, device: str = "local", account: str = "local
             ends = [x for x in (old["end"], row["end"]) if x]
             old.update(start=min(starts) if starts else None, end=max(ends) if ends else None,
                        compactions=max(old["compactions"], row["compactions"]))
+            merge_hierarchy(old, row)
             if retitle:
                 old.update(title=row["title"], title_source=row.get("title_source"))
     if agent == "codex" and path.is_dir() and (path / "session_index.jsonl").is_file():

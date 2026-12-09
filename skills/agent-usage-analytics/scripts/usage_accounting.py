@@ -12,8 +12,8 @@ from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from usage_common import (COUNTS, ESTIMATION_NOTE, LISTS, copilot_preference, dataset, digest, estimate_tokens,
-                          number, prefer_title, safe_name, timestamp)
+from usage_common import (COUNTS, ESTIMATION_NOTE, LISTS, ROLES, copilot_preference, dataset, digest, estimate_tokens,
+                          merge_hierarchy, number, prefer_title, safe_name, timestamp)
 from usage_attribution import attribution_rank
 
 
@@ -132,6 +132,7 @@ def merge(*datasets: dict[str, Any]) -> dict[str, Any]:
                     ends = [v for v in (old.get("end"), record.get("end")) if v]
                     old.update(start=min(starts) if starts else None, end=max(ends) if ends else None,
                                compactions=max(old.get("compactions") or 0, record.get("compactions") or 0))
+                    merge_hierarchy(old, record)
                     if retitle:
                         old.update(title=record["title"], title_source=record.get("title_source"))
                         title_ends[key] = record.get("end")
@@ -442,7 +443,8 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
                  until: str | None = None, tz_name: str = "UTC", session_id: str | None = None,
                  compare_since: str | None = None, compare_until: str | None = None,
                  share: bool = False, complete_coverage: bool = False,
-                 task_map: dict[str, str] | None = None, now: str | None = None) -> dict[str, Any]:
+                 task_map: dict[str, str] | None = None, now: str | None = None,
+                 command: str | None = None, source_roots: list[dict[str, str]] | None = None) -> dict[str, Any]:
     try:
         tz = timezone.utc if tz_name == "UTC" else ZoneInfo(tz_name)
     except ZoneInfoNotFoundError as exc:
@@ -501,6 +503,8 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
     loaded_skills: dict[tuple, int] = defaultdict(int)
     # Each size converts with its own session's model before sizes from several sessions are summed.
     loaded_tokens: dict[tuple, int] = defaultdict(int)
+    # The same sizes per session, for the Session view of one session tree.
+    loaded_by_session: dict[tuple, list[int]] = defaultdict(lambda: [0, 0])
     for context in contexts:
         invoked = session_skills.get((context.get("agent"), context.get("session_id")), set())
         for item in context.get("loaded_skill_sizes") or []:
@@ -511,9 +515,12 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
                     name = matches[0] if len(matches) == 1 else None if matches else name
                 if name is not None:
                     loaded_skills[(context.get("agent"), name)] += item["characters"]
-                    loaded_tokens[(context.get("agent"), name)] += estimate_tokens(
-                        item["characters"], context["model"] if context.get("model") not in (None, "unknown")
-                        else tool_model(context))
+                    size = estimate_tokens(item["characters"], context["model"] if context.get("model") not in (None, "unknown")
+                                           else tool_model(context))
+                    loaded_tokens[(context.get("agent"), name)] += size
+                    own = loaded_by_session[(context.get("agent"), context.get("session_id"), name)]
+                    own[0] += item["characters"]
+                    own[1] += size
     ranked: dict[str, list[dict[str, Any]]] = {"tools": [], "skills": []}
     for kind in ("tool", "skill"):
         grouped: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
@@ -540,6 +547,7 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
             ranked["skills" if kind == "skill" else "tools"].append(entry)
     for values in ranked.values():
         values.sort(key=lambda r: r["estimated_tokens"] or 0, reverse=True)
+    tools_by_session = _tools_by_session(tools, tool_model, loaded_by_session)
     titles = {(s.get("agent"), s.get("session_id")): s["title"] for s in data["sessions"] if s.get("title")}
     for context in contexts:
         context["title"] = titles.get((context.get("agent"), context.get("session_id")))
@@ -557,10 +565,11 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
     summary["accounting_gap_observations"] = sum(w.get("code") in gap_codes for w in selected_warnings)
     if summary["accounting_gap_observations"]:
         summary["count_quality"] = "known lower bound"
-    summary["sessions"] = len({(s.get("agent"), s.get("session_id")) for s in data["sessions"]
-                               if (not session_id or s.get("session_id") == session_id or s.get("parent_session_id") == session_id)
-                               and (not start or not s.get("end") or s["end"] >= start)
-                               and (not end or not s.get("start") or s["start"] < end)} | {(r.get("agent"), r.get("session_id")) for r in rows})
+    scope_sessions = {(s.get("agent"), s.get("session_id")) for s in data["sessions"]
+                      if (not session_id or s.get("session_id") == session_id or s.get("parent_session_id") == session_id)
+                      and (not start or not s.get("end") or s["end"] >= start)
+                      and (not end or not s.get("start") or s["start"] < end)} | {(r.get("agent"), r.get("session_id")) for r in rows}
+    summary["sessions"] = len(scope_sessions)
     comparison = None
     if compare_since or compare_until:
         a, b = _bound(compare_since, tz), _bound(compare_until, tz)
@@ -599,6 +608,7 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
         bound = timestamp((datetime.fromisoformat(generated.replace("Z", "+00:00")) - timedelta(hours=hours)).isoformat())
         rolling[label] = stats([r for r in all_rows if r.get("timestamp") and bound <= r["timestamp"] <= generated
                                 and session_scope(r)])
+    session_records = {(s.get("agent"), s.get("session_id")): s for s in data["sessions"]}
     session_groups = _groups(rows, lambda r: str(r.get("agent")) + ":" + str(r.get("session_id")))
     for group in session_groups:
         items = [r for r in rows if str(r.get("agent")) + ":" + str(r.get("session_id")) == group["label"]]
@@ -607,6 +617,7 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
         group["title"] = titles.get((group["agent"], group["session_id"]))
         models = {r.get("model") or "unknown" for r in items}
         group["model"] = next(iter(models)) if len(models) == 1 else "mixed models"
+        group.update(_hierarchy(session_records.get((group["agent"], group["session_id"]), {}), items, titles, group["agent"]))
     report = {"schema_version": 1, "generated_at": generated, "mode": "session" if session_id else "usage",
               "scope": {"since": start, "until": end, "timezone": tz_name, "session_id": session_id, "share": share,
                         "session_title": next((t for (_, sid), t in sorted(titles.items(), key=lambda item: str(item[0][0]))
@@ -633,7 +644,187 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
                               "Local rolling usage is distinct from provider-defined quotas and can omit other devices/cloud work.",
                               "API-equivalent cost uses per-request reference rates, excludes unrecorded tool fees and is not a subscription bill."]}
     report["methodology"].append("Harness labels can hide proxy routes. Reported/unverified models are reference comparisons; use an explicit attribution map for GLM or other routed sessions. Known provider mismatches are unpriced.")
+    report["methodology"].append("Subagents are grouped under the session that started them. A branch (fork) names the session it copied history from; the copied requests are counted only in that ancestor.")
+    report["tools_by_session"] = tools_by_session
+    roles = {key: _hierarchy(session_records.get(key, {}), [r for r in rows if (r.get("agent"), r.get("session_id")) == key],
+                             titles, key[0])["role"] for key in scope_sessions}
+    report["data_used"] = data_used(report, data, command=command or ("session" if session_id else "usage"), roles=roles,
+                                    session_records=session_records, tz=tz, source_roots=source_roots)
+    report["next_prompts"] = next_prompts(report, roles)
     return pseudonymize(report) if share else report
+
+
+AGENT_NAMES = {"codex": "Codex", "claude": "Claude Code", "copilot": "GitHub Copilot CLI", "grok": "Grok Build",
+               "agy": "Antigravity"}
+# Warning codes that mean input was read but deliberately not counted, in plain words for the data-used panel.
+EXCLUDED_REASONS = {
+    "malformed_or_partial_line": "Malformed or partial lines",
+    "malformed_json": "Malformed JSON files",
+    "source_unreadable": "Unreadable source files",
+    "missing_request_identity": "Usage rows without a request identity",
+    "inherited_legacy_snapshot_excluded": "Usage snapshots copied from another session",
+    "inherited_native_record_excluded": "Usage records copied from another thread",
+    "fork_baseline_unknown": "Fork snapshots without a known starting point",
+    "counter_reset_unknown_baseline": "Counter resets without a known starting point",
+    "native_legacy_overlap_unresolved": "Older snapshots overlapping newer usage records",
+    "unsupported_usage_schema": "Rows in an unsupported usage format",
+    "unsupported_sql_schema": "Databases in an unsupported format",
+}
+
+
+def _hierarchy(record: dict[str, Any], items: list[dict[str, Any]], titles: dict[tuple, str], agent: object) -> dict[str, Any]:
+    """Role and labels of one session: a recorded parent makes a subagent, a recorded ancestor a branch."""
+    parent = record.get("parent_session_id") or next((r["parent_session_id"] for r in items if r.get("parent_session_id")), None)
+    ancestor = None if parent else record.get("ancestor_session_id")
+    return {"parent_session_id": parent, "role": "subagent" if parent else "branch" if ancestor else "main",
+            "description": record.get("description"), "agent_type": record.get("agent_type"),
+            "subagent_model": record.get("subagent_model"), "ancestor_session_id": ancestor,
+            "ancestor_title": titles.get((agent, ancestor)) if ancestor else None}
+
+
+def _tools_by_session(tools: list[dict[str, Any]], tool_model, loaded: dict[tuple, list[int]]) -> list[dict[str, Any]]:
+    """Tool and skill rows per session, so a Session view never shows period-wide contributors."""
+    grouped: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
+    for row in tools:
+        grouped[(row.get("agent"), row.get("session_id"), row.get("kind", "tool"), row.get("name", "unknown"))].append(row)
+    result = []
+    for (agent, sid, kind, name), items in sorted(grouped.items(), key=lambda item: tuple(str(x) for x in item[0])):
+        def total(field):
+            known = [i[field] for i in items if i.get(field) is not None]
+            return sum(known) if known else None
+        sized = [i for i in items if i.get("argument_chars") is not None or i.get("result_chars") is not None]
+        tokens = sum(estimate_tokens((i.get("argument_chars") or 0) + (i.get("result_chars") or 0), tool_model(i))
+                     for i in sized) if sized else None
+        entry = {"agent": agent, "session_id": sid, "kind": "skill" if kind == "skill" else "tool", "name": name,
+                 "calls": len(items), "argument_chars": total("argument_chars"), "result_chars": total("result_chars"),
+                 "estimated_tokens": tokens}
+        if kind == "skill":
+            size = loaded.get((agent, sid, name))
+            entry["loaded_chars"] = size[0] if size else None
+            if size:
+                entry["estimated_tokens"] = (tokens or 0) + size[1]
+        result.append(entry)
+    return result
+
+
+def _agent_list(agents: list[str]) -> str:
+    names = [AGENT_NAMES.get(a, str(a)) for a in agents]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else "agent"
+
+
+def _local_day(value: str | None, tz, exclusive: bool = False) -> str | None:
+    if not value:
+        return None
+    moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if exclusive:
+        moment -= timedelta(microseconds=1)
+    return moment.astimezone(tz).date().isoformat()
+
+
+def data_used(report: dict[str, Any], data: dict[str, Any], *, command: str, roles: dict[tuple, str],
+              session_records: dict[tuple, dict[str, Any]], tz, source_roots: list[dict[str, str]] | None) -> dict[str, Any]:
+    """What the report was built from, in plain words: scope, sources, counts, exclusions and known gaps."""
+    scope, summary = report["scope"], report["summary"]
+    coverage = report["coverage"]
+    order = list(AGENT_NAMES)
+    agents = sorted({agent for agent, _ in roles if agent} or {s.get("agent") for s in coverage if s.get("agent") in AGENT_NAMES},
+                    key=lambda a: (order.index(a) if a in order else len(order), str(a)))
+    counts = {role: sum(1 for value in roles.values() if value == role) for role in ROLES}
+    session_id = scope.get("session_id")
+    if session_id:
+        main = next(((a, s) for a, s in roles if s == session_id), (agents[0] if agents else None, session_id))
+        subagents = counts["subagent"]
+        text = f"One {AGENT_NAMES.get(main[0], 'agent')} session" + (f" and its {plural(subagents, 'subagent')}" if subagents else "")
+        if roles.get(main) == "branch":
+            text += ", branched from another session whose usage is not included"
+    else:
+        # Name only agents with usage in the period; an agent read without any is a known gap below.
+        used = [a for a in agents if any(r.get("agent") == a for r in report["requests"])]
+        idle_agents = [a for a in agents if a not in used] if report["requests"] else []
+        text = f"All {_agent_list(used or agents)} sessions" if agents else "No sessions"
+        first, last = _local_day(scope.get("since"), tz), _local_day(scope.get("until"), tz, exclusive=True)
+        days = sorted(r["timestamp"] for r in report["requests"] if r.get("timestamp"))
+        if first or last:
+            text += f", {first or 'the first record'} to {last or 'the latest record'}"
+        elif days:
+            text += f" in the collected history, {_local_day(days[0], tz)} to {_local_day(days[-1], tz)}"
+        else:
+            text += " in the collected history"
+    if command == "demo":
+        text = "Synthetic demo data: " + text[0].lower() + text[1:]
+    warnings = report["warnings"]
+    codes: dict[str, int] = defaultdict(int)
+    for warning in warnings:
+        codes[str(warning.get("code"))] += 1
+    excluded = [{"reason": reason, "count": codes[code]} for code, reason in EXCLUDED_REASONS.items() if codes.get(code)]
+    copied = sum(number(session_records.get(key, {}).get("inherited_requests_excluded")) or 0
+                 for key, role in roles.items() if role == "branch")
+    if copied:
+        excluded.append({"reason": "Requests a branch copied from its ancestor session (counted once, in the ancestor)", "count": copied})
+    if report.get("undated_requests_excluded"):
+        excluded.append({"reason": "Requests without a timestamp, outside any date range", "count": report["undated_requests_excluded"]})
+    gaps = ["Other devices, cloud or web runs and deleted histories are not included unless their data was collected or imported."]
+    if session_id:
+        gaps.append("Other sessions in the same period are not included. Ask for a period report to compare.")
+    if not session_id:
+        for agent in idle_agents:
+            gaps.append(f"{AGENT_NAMES.get(agent, agent)} sources were read but have no usage in this period.")
+    in_scope = {sid for _, sid in roles}
+    orphans = sum(1 for key, role in roles.items() if role == "branch"
+                  and session_records.get(key, {}).get("ancestor_session_id") not in in_scope)
+    if orphans:
+        gaps.append(f"{plural(orphans, 'branched session')} copied history from an ancestor session that is not in this report; "
+                    "that ancestor's usage is not added here.")
+    agent_of = {s.get("id"): s.get("agent") for s in coverage}
+    missing: dict[str, int] = defaultdict(int)
+    for warning in warnings:
+        if warning.get("code") in ("no_eligible_sources", "explicit_export_required"):
+            missing[str(agent_of.get(warning.get("source_id")))] += 1
+    for agent, count in sorted(missing.items()):
+        gaps.append(f"No usage files were found at {plural(count, 'source root')} for {AGENT_NAMES.get(agent, agent)}.")
+    if summary.get("accounting_gap_observations"):
+        gaps.append(f"{plural(summary['accounting_gap_observations'], 'accounting-gap observation')} in the selected sources: "
+                    "totals are known lower bounds.")
+    if summary.get("unpriced_requests"):
+        gaps.append(f"{plural(summary['unpriced_requests'], 'request')} use models without a rate card and are not priced.")
+    def total(field):
+        known = [number(s.get(field)) for s in coverage if number(s.get(field)) is not None]
+        return sum(known) if known else None
+    return {"scope_text": text, "command": command, "agents": agents,
+            "source_roots": None if scope.get("share") else source_roots,
+            "sessions_included": counts, "files_seen": total("files_seen"), "files_parsed": total("files_parsed"),
+            "rows_seen": total("rows_seen"), "malformed_rows": total("malformed_rows"),
+            "excluded": excluded, "known_gaps": gaps}
+
+
+def next_prompts(report: dict[str, Any], roles: dict[tuple, str]) -> list[str]:
+    """Three to five short follow-up requests the user can copy to their agent. No identifiers in share mode."""
+    scope = report["scope"]
+    share = bool(scope.get("share"))
+    if scope.get("session_id"):
+        prompts = ["Show this month's usage across all my agents",
+                   "Compare this session with my average session this month"]
+        if any(role == "subagent" for role in roles.values()):
+            prompts.append("Which subagent in this session cost the most, and why?")
+        prompts.append("What fills this session's context, and how can I shrink it?")
+    else:
+        prompts = ["Show the same report for one agent only" if report.get("comparison") else "Compare with the previous month"]
+        costs: dict[str, float] = defaultdict(float)
+        for row in report["sessions"]:
+            costs[str(row.get("agent"))] += row.get("cost_lower_usd") or 0
+        if len(costs) > 1:
+            top_agent = max(costs, key=costs.get)
+            prompts.append(f"Only {AGENT_NAMES.get(top_agent, top_agent)} sessions")
+        mains = [row for row in report["sessions"] if row.get("role", "main") != "subagent"]
+        if mains:
+            top = max(mains, key=lambda row: row.get("cost_lower_usd") or 0)
+            sid = str(top.get("session_id") or "")
+            prompts.append("Analyze the most expensive session in detail" +
+                           ("" if share else f" ({top.get('agent')}:{sid[:8] if len(sid) > 12 else sid})"))
+        prompts.append("Which tools and skills add the most to my context?")
+    if not share:
+        prompts.append("Make a share version of this report for a course")
+    return prompts[:5]
 
 
 def plural(n: int | float, singular: str, many: str | None = None) -> str:
@@ -641,9 +832,15 @@ def plural(n: int | float, singular: str, many: str | None = None) -> str:
     return f"{n:,} {singular if n == 1 else many or singular + 's'}"
 
 
+# Built-in subagent types stay readable in share mode; custom agent names are pseudonymized like tool names.
+PUBLIC_AGENT_TYPES = {"Explore", "Plan", "general-purpose", "statusline-setup", "output-style-setup", "claude-code-guide",
+                      "explorer", "worker", "default", "review", "compact"}
+
+
 def pseudonymize(report: dict[str, Any]) -> dict[str, Any]:
     report = deepcopy(report)
-    sensitive = {"id", "source_id", "session_id", "parent_session_id", "account", "device", "name", "bucket", "task", "provider"}
+    sensitive = {"id", "source_id", "session_id", "parent_session_id", "ancestor_session_id", "account", "device", "name",
+                 "bucket", "task", "provider"}
     names: dict[str, str] = {}
     salt = secrets.token_hex(24)
     public_categories = {"instructions", "skill_catalog", "loaded_skills", "tool_schemas", "user_messages",
@@ -656,8 +853,12 @@ def pseudonymize(report: dict[str, Any]) -> dict[str, Any]:
             for key, item in value.items():
                 if key == "name" and parent == "categories" and item in public_categories:
                     continue
-                if key in ("title", "session_title"):
-                    # Titles are free text that can name clients; the pseudonymized ID is shown instead.
+                if key in ("title", "session_title", "ancestor_title") or (key == "description" and parent == "sessions"):
+                    # Titles and subagent descriptions are free text that can name clients; the pseudonymized ID is shown instead.
+                    value[key] = None
+                elif key == "agent_type" and parent == "sessions" and isinstance(item, str) and item not in PUBLIC_AGENT_TYPES:
+                    value[key] = names.setdefault(item, "item-" + digest(salt, item)[:10])
+                elif key == "source_roots":
                     value[key] = None
                 elif key == "name" and parent == "categories" and isinstance(item, str) and item.startswith("mcp_tools:"):
                     value[key] = "mcp_tools:" + names.setdefault(item, "item-" + digest(salt, item)[:10])
@@ -667,6 +868,9 @@ def pseudonymize(report: dict[str, Any]) -> dict[str, Any]:
                     # "agent:session" keeps its agent and reuses the session's pseudonym, as Current context shows it.
                     agent, _, sid = item.partition(":")
                     value[key] = agent + ":" + names.setdefault(sid, "item-" + digest(salt, sid)[:10])
+                elif key == "label" and parent == "tasks" and item == "unclassified":
+                    # A fixed word, not a name: the dashboard hides the task table when nothing was classified.
+                    continue
                 elif key == "label" and parent in ("sessions", "tasks", "attribution") and isinstance(item, str):
                     value[key] = names.setdefault(item, "item-" + digest(salt, item)[:10])
                 else:

@@ -54,7 +54,7 @@ The report ranks contributors and offers recommendations grounded in observed be
 
 | ID | Requirement |
 | --- | --- |
-| AC-01 | Historical and single-session workflows are separately invocable and each produces JSON, Markdown and HTML reports. |
+| AC-01 | Historical and single-session workflows are separately invocable and each produces HTML and JSON reports, with Markdown and DOCX on request. |
 | AC-02 | The short chat response states scope, measured totals, one supported finding and artifact locations. |
 | AC-03 | Reports show input, cache reads, cache writes, output and reasoning counts where available, without charging reasoning twice. |
 | AC-04 | Repeated collection or overlapping alternative sources do not increase usage for the same identified activity. |

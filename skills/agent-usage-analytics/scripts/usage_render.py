@@ -67,27 +67,58 @@ CONTRIBUTOR_LIMIT = 25
 WARNING_DETAIL_LIMIT = 50
 
 
-def write_reports(report: dict, outdir: Path, prefix: str = "report") -> dict[str, str]:
-    """Write <prefix>.docx/.json/.md/.html and return absolute file paths."""
+FORMATS = ("html", "json", "markdown", "docx")
+DEFAULT_FORMATS = ("html", "json")
+_FORMAT_NAMES = {"html": "html", "json": "json", "md": "markdown", "markdown": "markdown", "docx": "docx", "word": "docx"}
+_SUFFIX = {"html": ".html", "json": ".json", "markdown": ".md", "docx": ".docx"}
+
+
+def parse_formats(value: str | None) -> tuple[str, ...]:
+    """A comma list of html, json, md and docx, or all. JSON is always included: the agent reads it."""
+    if value is None or not str(value).strip():
+        return DEFAULT_FORMATS
+    names = [part.strip().lower() for part in str(value).split(",") if part.strip()]
+    if "all" in names:
+        return FORMATS
+    unknown = [name for name in names if name not in _FORMAT_NAMES]
+    if unknown:
+        raise ValueError("Unknown report format; choose from html, json, md, docx or all")
+    chosen = {_FORMAT_NAMES[name] for name in names} | {"json"}
+    return tuple(name for name in FORMATS if name in chosen)
+
+
+def write_reports(report: dict, outdir: Path, prefix: str = "report",
+                  formats: tuple[str, ...] | list[str] | None = None) -> dict[str, str]:
+    """Write the chosen <prefix>.html/.json/.md/.docx files (JSON always) and return absolute file paths."""
     if not isinstance(report, dict):
         raise TypeError("report must be a dict")
     if not isinstance(prefix, str) or not _PREFIX.fullmatch(prefix):
         raise ValueError("prefix must be a plain file name stem")
+    chosen = [name for name in FORMATS if name in set(formats or DEFAULT_FORMATS) | {"json"}]
     outdir = Path(outdir).expanduser().resolve()
     # Render everything before writing so a failure never leaves mixed artifacts.
-    texts = {"json": render_json(report), "markdown": render_markdown(report),
-             "html": render_html(report)}
-    from usage_docx import render_docx
-    document = render_docx(texts["markdown"])
+    texts: dict[str, str | bytes] = {"json": render_json(report)}
+    if "html" in chosen:
+        texts["html"] = render_html(report)
+    if "markdown" in chosen or "docx" in chosen:
+        markdown = render_markdown(report)
+        if "markdown" in chosen:
+            texts["markdown"] = markdown
+        if "docx" in chosen:
+            from usage_docx import render_docx
+            texts["docx"] = render_docx(markdown)
     outdir.mkdir(parents=True, exist_ok=True)
-    paths = {"json": outdir / f"{prefix}.json", "markdown": outdir / f"{prefix}.md",
-             "html": outdir / f"{prefix}.html"}
-    for key, path in paths.items():
-        with path.open("w", encoding="utf-8", newline="\n") as stream:
-            stream.write(texts[key])
-    paths["docx"] = outdir / f"{prefix}.docx"
-    paths["docx"].write_bytes(document)
-    return {key: str(path) for key, path in paths.items()}
+    paths = {}
+    for key in chosen:
+        path = outdir / f"{prefix}{_SUFFIX[key]}"
+        content = texts[key]
+        if isinstance(content, bytes):
+            path.write_bytes(content)
+        else:
+            with path.open("w", encoding="utf-8", newline="\n") as stream:
+                stream.write(content)
+        paths[key] = str(path)
+    return paths
 
 
 def render_json(report: dict) -> str:
@@ -674,12 +705,83 @@ def _attribution_md(report: dict) -> list[str]:
     return lines
 
 
+def session_tree(report: dict) -> list[dict[str, Any]]:
+    """The selected main session first, then its subagents by cost; each row has its share of the tree cost."""
+    rows = _rows(report.get("sessions"))
+    selected = _obj(report.get("scope")).get("session_id")
+    main = [r for r in rows if r.get("session_id") == selected and r.get("role") != "subagent"]
+    children = sorted((r for r in rows if r.get("role") == "subagent" and r.get("parent_session_id") == selected),
+                      key=lambda r: -(_num(r.get("cost_lower_usd")) or 0))
+    tree = main + children
+    total = sum(_num(r.get("cost_lower_usd")) or 0 for r in tree)
+    return [{**r, "tree_cost_share": 100 * (_num(r.get("cost_lower_usd")) or 0) / total if total else None} for r in tree]
+
+
+def subagent_label(row: dict[str, Any]) -> str:
+    """A subagent is labeled by its recorded description, then its type, then its short ID."""
+    for value in (row.get("description"), row.get("agent_type")):
+        if has_title(value):
+            return md(value, 80)
+    return md(short_id(row.get("session_id")))
+
+
+def _data_used_md(report: dict) -> list[str]:
+    used = _obj(report.get("data_used"))
+    if not used:
+        return []
+    lines = ["## Data used", "", md(used.get("scope_text"), 300), ""]
+    included = _obj(used.get("sessions_included"))
+    lines.append("- Sessions: " + ", ".join(f"{fmt_int(included.get(role))} {role}" for role in ("main", "subagent", "branch")
+                                            if _num(included.get(role))) if any(_num(v) for v in included.values()) else "- Sessions: none")
+    lines.append(f"- Files read: {fmt_int(used.get('files_parsed'))} of {fmt_int(used.get('files_seen'))}; rows read: "
+                 f"{fmt_int(used.get('rows_seen'))}; malformed rows: {fmt_int(used.get('malformed_rows'))}")
+    roots = used.get("source_roots")
+    if isinstance(roots, list) and roots:
+        lines.append("- Source roots: " + "; ".join(f"{md(r.get('agent'))} {md(r.get('path'), 200)}" for r in _rows(roots)))
+    for item in _rows(used.get("excluded")):
+        lines.append(f"- Excluded: {md(item.get('reason'), 200)} ({fmt_int(item.get('count'))})")
+    for gap in used.get("known_gaps") or []:
+        lines.append(f"- Known gap: {md(gap, 300)}")
+    return lines + [""]
+
+
+def _tree_md(report: dict) -> list[str]:
+    tree = session_tree(report)
+    if report.get("mode") != "session" or not tree:
+        return []
+    body = [[("Main: " + session_label(r.get("title"), r.get("session_id"))) if r.get("role") != "subagent"
+             else "Subagent: " + subagent_label(r), md(r.get("agent_type")) if r.get("agent_type") else "-",
+             md(r.get("subagent_model") or r.get("model")), fmt_int(r.get("requests")), fmt_int(row_total(r)),
+             fmt_cost(r.get("cost_lower_usd"), r.get("cost_upper_usd")), fmt_pct(r.get("tree_cost_share"))] for r in tree]
+    lines = ["## Session tree", ""]
+    branch = tree[0] if tree[0].get("role") == "branch" else None
+    if branch:
+        ancestor = branch.get("ancestor_title")
+        lines += ["This session is a branch of " + (session_label(ancestor, branch.get("ancestor_session_id")) if has_title(ancestor)
+                  else md(short_id(branch.get("ancestor_session_id")))) + ". The ancestor's usage is not included.", ""]
+    total = {"requests": sum(_num(r.get("requests")) or 0 for r in tree),
+             "total_tokens": sum(_num(row_total(r)) or 0 for r in tree),
+             "cost_lower_usd": sum(_num(r.get("cost_lower_usd")) or 0 for r in tree),
+             "cost_upper_usd": sum(_num(r.get("cost_upper_usd")) or 0 for r in tree)}
+    body.append(["TOTAL", "", "", fmt_int(total["requests"]), fmt_int(total["total_tokens"]),
+                 fmt_cost(total["cost_lower_usd"], total["cost_upper_usd"]), "100.0%" if total["cost_lower_usd"] else UNKNOWN])
+    return lines + table(["Session", "Type", "Model", "Requests", "Total tokens", "API-equivalent cost", "Share of tree cost"],
+                         body, {3, 4, 5, 6})
+
+
+def _ask_next_md(report: dict) -> list[str]:
+    prompts = [p for p in (report.get("next_prompts") or []) if isinstance(p, str) and p.strip()]
+    if not prompts:
+        return []
+    return ["## Ask next", "", *[f"- {md(p, 200)}" for p in prompts], ""]
+
+
 def render_markdown(report: dict) -> str:
     session = report.get("mode") == "session"
-    sections = ([_context_md, _summary_md, _comparison_md, _insights_md, _contributors_md, _groups_md]
+    sections = ([_data_used_md, _context_md, _summary_md, _tree_md, _comparison_md, _insights_md, _contributors_md, _groups_md]
                 if session else
-                [_summary_md, _comparison_md, _insights_md, _groups_md, _context_md, _contributors_md])
-    sections += [_attribution_md, _quotas_md, _coverage_md, _pricing_md, _methodology_md]
+                [_data_used_md, _summary_md, _comparison_md, _insights_md, _groups_md, _context_md, _contributors_md])
+    sections += [_attribution_md, _quotas_md, _ask_next_md, _coverage_md, _pricing_md, _methodology_md]
     lines = _scope_md(report)
     for section in sections:
         lines += section(report)

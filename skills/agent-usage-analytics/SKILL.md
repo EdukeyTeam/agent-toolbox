@@ -1,11 +1,24 @@
 ---
 name: agent-usage-analytics
-description: Analyze coding-agent token usage, API-equivalent costs, quota observations and individual-session context composition. Use for Codex, Claude Code, Copilot CLI and supported Grok/Antigravity exports, including expensive tools/skills and monthly comparisons. Produces DOCX reports with JSON, Markdown and offline HTML companions.
+description: Analyze coding-agent token usage, API-equivalent costs, quota observations and individual-session context composition. Use for Codex, Claude Code, Copilot CLI and supported Grok/Antigravity exports, including expensive tools/skills and monthly comparisons. Produces an offline HTML report (Overview and Session view) with JSON; Markdown and Word on request.
 ---
 
 # Agent usage analytics
 
 Use deterministic local collection for the numbers, then explain the evidence. Choose one workflow: **historical usage** across sessions, or **context inspection** of one session. A full transcript's cumulative tokens are never a current-context measurement.
+
+## What you can ask
+
+| Request | Command |
+| --- | --- |
+| "How much did this session cost, and what fills its context?" | `session --current` (Codex) or `session --source claude=... --session ID` |
+| "Show this month's usage across all my agents" | `usage` with every discovered `--source`, `--since` and `--until` for the month |
+| "Compare this month with last month" | `usage ... --compare-since ... --compare-until ...` |
+| "Only my Claude Code sessions last week" | `usage --source claude=... --since ... --until ...` |
+| "Which tools and skills add the most to my context?" | `usage ...` (Tools and Skills sections) or `session ...` for one session |
+| "Make a share version for a course" | add `--share` to any report command |
+
+If the request is ambiguous ("make a usage report"), ask one question before running anything, with these choices: this session, this month, a period, one agent, all agents.
 
 ## Run
 
@@ -13,15 +26,17 @@ Resolve `scripts/agent_usage.py` relative to this skill directory, not the user'
 
 ### Report destination
 
-If the user gives a destination, pass that directory as `--out` and honor any requested filename or format. Otherwise omit `--out`: reports go into the current user's **Documents/Agent Analysis/<unique timestamped run>/**, with **`report.docx` as the primary document**. JSON, Markdown and offline HTML are companion artifacts. Each default run gets a separate directory so earlier reports survive.
+If the user gives a destination, pass that directory as `--out` and honor any requested filename or format. Otherwise omit `--out`: reports go into the current user's **Documents/Agent Analysis/<unique timestamped run>/**, with **`report.html` as the primary file** and `report.json` beside it. Each default run gets a separate directory so earlier reports survive.
+
+`--format` takes a comma list of `html`, `json`, `md` and `docx`, or `all`; the default is `html,json`. JSON is always written, because you read it for the chat summary. Write Markdown or Word only when the user asks for them.
 
 Resolve Documents on the machine producing the report. The script uses the Windows Documents known folder (including OneDrive or other redirection), Linux's configured XDG Documents folder, or `~/Documents` on macOS/fallback systems. `--home` selects input data, not the output user. When working through WSL for a requested Windows destination, resolve that Windows user's Documents and pass its mounted path with `--out`.
 
-The working directory, analyzed project, installed skill and a template's folder do not set the report destination. Use a template only for formatting; never inherit its output path or another machine's user profile. For a user-selected DOCX filename, generate in its parent directory and rename `report.docx` to that name.
+The working directory, analyzed project, installed skill and a template's folder do not set the report destination. Use a template only for formatting; never inherit its output path or another machine's user profile. For a user-selected filename, generate in its parent directory and rename the report file to that name.
 
 `usage --store` and `session --store` query the ledger and still create reports in Documents when `--out` is omitted. Ingestion commands (`collect`, `import`, `snapshot`, `capture-codex`) with `--store` stay ledger-only unless `--out` is supplied.
 
-If the user requests another document format, convert the generated DOCX with an available local document tool and deliver that format; changing a filename extension is not conversion.
+For a format the script does not write (PDF, for example), convert a generated file with an available local document tool; changing a filename extension is not conversion.
 
 Discover known data roots, or provide an explicit source. Discovery output stays local and can contain paths. Do not scan the entire home directory or read agent authentication/settings files.
 
@@ -47,7 +62,7 @@ Explicit session example, usable for any supported native adapter:
 python3 scripts/agent_usage.py session --source claude=/path/to/.claude --session SESSION_ID --out /path/to/reports/session
 ```
 
-Use this `session` workflow when the user asks for a "context window analysis of session X". Its HTML report shows a `/context`-style grid of that session's window (system prompt, tools, skills, memory, message types, unattributed residual, free space) with a legend table that explains each category, also for Codex and other agents that lack `/context`. Sessions are labeled by their title (Claude `/rename` or generated title, Codex thread name) with the short ID beside it. Claude Code request logs give the exact text of the anchored request; token counts remain estimates and an unknown window is shown as unknown.
+Use this `session` workflow when the user asks for a "context window analysis of session X". The report covers that main session and its subagents only. Its HTML report shows a `/context`-style grid of that session's window (system prompt, tools, skills, memory, message types, unattributed residual, free space) with a legend table that explains each category, also for Codex and other agents that lack `/context`. Sessions are labeled by their title (Claude `/rename` or generated title, Codex thread name) with the short ID beside it. Claude Code request logs give the exact text of the anchored request; token counts remain estimates and an unknown window is shown as unknown.
 
 Use `--current` only when the current Codex process exposes its thread ID. If unavailable, resolve an explicit session from the owning agent or ask the user to choose. Never select the newest unrelated session. A snapshot describes the last completed observation, not an in-flight prompt.
 
@@ -84,16 +99,18 @@ Read [schema-and-pricing.md](references/schema-and-pricing.md) for normalized im
 
 ## Deliver
 
-Deliver `report.docx` by default, with `report.json`, `report.md` and `report.html` beside it, unless the user requested a different format. The script builds DOCX locally without Word, templates or extra packages. Check the DOCX layout with an available document renderer and open/check the HTML when a browser is available; it must work offline. Give a brief chat answer with scope, measured total or lower bound, quota/context status where supported, one or two findings and the primary DOCX link plus companion links. Add three to five recommendations only when supported by observations; fewer useful findings are better than fabricated advice.
+Deliver `report.html` by default, with `report.json` beside it; add Markdown or Word only when the user asked (`--format md`, `--format docx`). A usage report opens in the Overview, and each session row opens its Session view (main session, subagents, context, tools); a session report opens straight in its Session view. Open and check the HTML when a browser is available; it must work offline. [schema-and-pricing.md](references/schema-and-pricing.md) ("Report views and report fields") lists what each view shows and the JSON fields behind it.
+
+Give a brief chat answer from `report.json`: the scope in `data_used.scope_text`, measured total or lower bound, quota/context status where supported, one or two findings, the HTML link plus the JSON link, and two or three of the `next_prompts` as suggested follow-ups. Add three to five recommendations only when supported by observations; fewer useful findings are better than fabricated advice.
 
 ### Clickable report links
 
-Every file offered to the user must be a **clickable Markdown link**, with a descriptive label such as `Word`, `Detailed Markdown report`, `HTML` or `JSON`. Use the verified absolute file paths returned in `artifacts`; resolve older relative paths against the directory where the command ran. If a file was renamed or converted, link to its final existing path.
+Every file offered to the user must be a **clickable Markdown link**, with a descriptive label such as `HTML report`, `JSON`, `Markdown` or `Word`. Use the verified absolute file paths returned in `artifacts`; resolve older relative paths against the directory where the command ran. If a file was renamed or converted, link to its final existing path.
 
 Use the current client's supported local-file link syntax. In Codex, use an absolute filesystem path as the Markdown target, wrapping paths containing spaces in angle brackets, for example:
 
 ```markdown
-[Word](</home/example/Documents/Agent Analysis/run/report.docx>) · [Detailed Markdown report](</home/example/Documents/Agent Analysis/run/report.md>) · [HTML](</home/example/Documents/Agent Analysis/run/report.html>) · [JSON](</home/example/Documents/Agent Analysis/run/report.json>)
+[HTML report](</home/example/Documents/Agent Analysis/run/report.html>) · [JSON](</home/example/Documents/Agent Analysis/run/report.json>)
 ```
 
 For a client that requires `file:///` URLs, build the URI from the absolute path with `Path(path).resolve().as_uri()` on the file's native OS so drive letters, spaces and Unicode are encoded correctly, then use it as the Markdown target. A plain path in parentheses or backticks, or a relative `docs/...` target, does not satisfy this delivery contract.

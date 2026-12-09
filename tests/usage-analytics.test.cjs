@@ -320,3 +320,136 @@ test('dashboard: the cache hit rate covers only rows that report both counters',
   assert.equal(finish(newMetrics('None')).cache_hit_percent, null);
   assert.match(source, /var cacheHit = isNum\(s\.cache_hit_percent\)/, 'the card shows the covered rate, report or filtered');
 });
+
+// Loads the pure view model (hierarchy, router, session tree, overview roll-up) from the dashboard without a DOM.
+function viewModel() {
+  const source = dashboardSource();
+  const piece = (start, end) => {
+    const from = source.indexOf(start);
+    const to = source.indexOf(end, from + start.length);
+    assert.ok(from >= 0 && to > from, `dashboard section not found: ${start}`);
+    return source.slice(from, to);
+  };
+  const code = [
+    'var scope = {};',
+    piece('  function isNum(v)', '\n  function fmtCompact(v)'),
+    piece('  var METRIC_FIELDS', '\n  // ---- end view model'),
+    piece('  // Sum of already-aggregated rows', '\n\n  function niceMax('),
+  ].join('\n') + '\nthis.api = { sessionIndex, chooseView, routeFor, parseRoute, withInfo, rollUp, buildTree, subagentLabel, growthSeries, treeContributors, dataUsedOf, promptsOf, shortId };';
+  const sandbox = {};
+  vm.runInNewContext(code, sandbox);
+  return sandbox.api;
+}
+
+function usageRow(agent, id, requests, cost, extra) {
+  return Object.assign({ label: `${agent}:${id}`, agent, session_id: id, requests, input_tokens: 1000 * requests, cache_read_tokens: 500 * requests,
+    cache_write_tokens: 0, output_tokens: 100 * requests, reasoning_tokens: 0, total_tokens: 1100 * requests,
+    cost_lower_usd: cost, cost_upper_usd: cost, model: 'model-a' }, extra || {});
+}
+
+// A synthetic usage report: one main session with two subagents, a branch of it and a second main session.
+function hierarchyReport() {
+  const sessions = [
+    { agent: 'claude', session_id: 'main-1', title: 'Main one', role: 'main', parent_session_id: null },
+    { agent: 'claude', session_id: 'agent-aaaaaaaaaaaa0001', role: 'subagent', parent_session_id: 'main-1', description: 'Map the modules', agent_type: 'Explore', subagent_model: 'model-s' },
+    { agent: 'claude', session_id: 'agent-bbbbbbbbbbbb0002', role: 'subagent', parent_session_id: 'main-1', agent_type: 'Plan' },
+    { agent: 'claude', session_id: 'branch-1', title: 'Branch one', role: 'branch', ancestor_session_id: 'main-1', ancestor_title: 'Main one' },
+    { agent: 'codex', session_id: 'main-2', title: 'Main two', role: 'main' },
+  ].map((s) => Object.assign(usageRow(s.agent, s.session_id, 1, 0), s));
+  return { mode: 'usage', scope: {}, sessions, contexts: [], requests: [] };
+}
+
+test('view model: the router opens the Overview, a drill-down or a session report', () => {
+  const { sessionIndex, chooseView, routeFor, parseRoute } = viewModel();
+  const rep = hierarchyReport();
+  const idx = sessionIndex(rep);
+  assert.equal(chooseView(rep, '', idx).view, 'overview');
+  assert.equal(chooseView(rep, '#session=nope%3Ax', idx).view, 'overview', 'an unknown session falls back to the Overview');
+  const drill = chooseView(rep, routeFor('claude:main-1'), idx);
+  assert.deepEqual([drill.view, drill.key, drill.overviewLink], ['session', 'claude:main-1', true]);
+  const sub = chooseView(rep, routeFor('claude:agent-aaaaaaaaaaaa0001'), idx);
+  assert.equal(sub.key, 'claude:main-1', 'a subagent opens the tree of its main session');
+  assert.equal(sub.focus, 'claude:agent-aaaaaaaaaaaa0001');
+  assert.equal(parseRoute('#session=claude%3Amain-1'), 'claude:main-1');
+  assert.equal(parseRoute('#overview'), null);
+  const session = Object.assign(hierarchyReport(), { mode: 'session', scope: { session_id: 'main-1' } });
+  const own = chooseView(session, routeFor('codex:main-2'), sessionIndex(session));
+  assert.deepEqual([own.view, own.key, own.overviewLink], ['session', 'claude:main-1', false], 'a session report never shows another scope');
+});
+
+test('view model: the session tree lists the main session first and sums a TOTAL with cost shares', () => {
+  const { sessionIndex, withInfo, buildTree, subagentLabel } = viewModel();
+  const rep = hierarchyReport();
+  const idx = sessionIndex(rep);
+  const usage = withInfo([usageRow('claude', 'main-1', 6, 3), usageRow('claude', 'agent-aaaaaaaaaaaa0001', 2, 0.5),
+    usageRow('claude', 'agent-bbbbbbbbbbbb0002', 2, 1.5), usageRow('claude', 'branch-1', 4, 2)], idx);
+  const tree = buildTree(usage, idx, 'claude:main-1');
+  assert.deepEqual(Array.from(tree.rows, (r) => r.key), ['claude:main-1', 'claude:agent-bbbbbbbbbbbb0002', 'claude:agent-aaaaaaaaaaaa0001']);
+  assert.equal(tree.subagents, 2);
+  assert.equal(tree.total.requests, 10, 'the branch is not part of the tree');
+  assert.equal(tree.total.cost_lower_usd, 5);
+  assert.deepEqual(Array.from(tree.rows, (r) => r.share), [60, 30, 10]);
+  assert.equal(tree.rows[2].model, 'model-s', 'a subagent shows its recorded model');
+  assert.equal(subagentLabel(tree.rows[2].info), 'Map the modules');
+  assert.equal(subagentLabel(tree.rows[1].info), 'Plan subagent');
+});
+
+test('view model: the Overview rolls subagents into their main session and keeps branches apart', () => {
+  const { sessionIndex, withInfo, rollUp } = viewModel();
+  const rep = hierarchyReport();
+  const idx = sessionIndex(rep);
+  const rolled = rollUp(withInfo([usageRow('claude', 'main-1', 6, 3), usageRow('claude', 'agent-aaaaaaaaaaaa0001', 2, 0.5),
+    usageRow('claude', 'agent-bbbbbbbbbbbb0002', 2, 1.5), usageRow('claude', 'branch-1', 4, 2), usageRow('codex', 'main-2', 1, 0.1)], idx), idx);
+  const byKey = Object.fromEntries(rolled.map((r) => [r.key, r]));
+  assert.deepEqual(Object.keys(byKey).sort(), ['claude:branch-1', 'claude:main-1', 'codex:main-2']);
+  assert.equal(byKey['claude:main-1'].subagents, 2);
+  assert.equal(byKey['claude:main-1'].requests, 10);
+  assert.equal(byKey['claude:main-1'].cost_lower_usd, 5);
+  assert.equal(byKey['claude:branch-1'].role, 'branch');
+  assert.equal(byKey['claude:branch-1'].ancestorKey, 'claude:main-1');
+  assert.equal(rolled[0].key, 'claude:main-1', 'rows stay ranked by total tokens');
+  const orphan = rollUp(withInfo([usageRow('claude', 'agent-aaaaaaaaaaaa0001', 2, 0.5)], idx), idx);
+  assert.deepEqual([orphan[0].key, orphan[0].ownUsage, orphan[0].subagents], ['claude:main-1', false, 1], 'a subagent alone still rolls into its main session');
+});
+
+test('view model: a report written before the hierarchy stays flat and gets a derived data-used block', () => {
+  const { sessionIndex, withInfo, rollUp, chooseView, dataUsedOf, promptsOf } = viewModel();
+  const old = { mode: 'usage', scope: {}, sessions: [{ agent: 'claude', session_id: 'agent-aaaaaaaaaaaa0001', parent_session_id: 'main-1' },
+    { agent: 'claude', session_id: 'main-1' }], coverage: [{ agent: 'claude', files_seen: 3, files_parsed: 2, rows_seen: 40, malformed_rows: 1 }] };
+  const idx = sessionIndex(old);
+  assert.equal(idx.hierarchy, false);
+  const rolled = rollUp(withInfo([usageRow('claude', 'main-1', 1, 1), usageRow('claude', 'agent-aaaaaaaaaaaa0001', 1, 1)], idx), idx);
+  assert.equal(rolled.length, 2, 'without roles every session keeps its own row');
+  assert.equal(chooseView(old, '#session=claude%3Aagent-aaaaaaaaaaaa0001', idx).key, 'claude:agent-aaaaaaaaaaaa0001');
+  const du = dataUsedOf(old);
+  assert.equal(du.derived, true);
+  assert.deepEqual([du.files_seen, du.files_parsed, du.rows_seen, du.malformed_rows], [3, 2, 40, 1]);
+  assert.deepEqual(Array.from(du.agents), ['claude']);
+  assert.equal(promptsOf(old).length, 3);
+  assert.deepEqual(Array.from(promptsOf({ next_prompts: ['A', '', 7, 'B'] })), ['A', 'B']);
+});
+
+test('view model: context growth marks falls over 30% and tools sum over the tree only', () => {
+  const { growthSeries, treeContributors, shortId } = viewModel();
+  const req = (id, t, input) => ({ agent: 'claude', session_id: id, timestamp: `2026-11-02T08:${t}:00Z`, input_tokens: input });
+  const series = growthSeries([req('main-1', '30', 20000), req('main-1', '10', 10000), req('main-1', '40', 13000),
+    req('other', '20', 99999), req('main-1', '50', 15000)], 'claude:main-1');
+  assert.deepEqual(Array.from(series, (g) => g.value), [10000, 20000, 13000, 15000]);
+  assert.deepEqual(Array.from(series, (g) => g.drop), [false, false, true, false]);
+  const tools = treeContributors([
+    { agent: 'claude', session_id: 'main-1', kind: 'tool', name: 'Read', calls: 2, result_chars: 100, estimated_tokens: 40 },
+    { agent: 'claude', session_id: 'sub-1', kind: 'tool', name: 'Read', calls: 1, result_chars: 50, estimated_tokens: 20 },
+    { agent: 'claude', session_id: 'other', kind: 'tool', name: 'Read', calls: 9, result_chars: 900, estimated_tokens: 300 },
+    { agent: 'claude', session_id: 'main-1', kind: 'skill', name: 'write-adr', calls: 1, estimated_tokens: 5, loaded_chars: 900 },
+  ], ['claude:main-1', 'claude:sub-1'], 'tools');
+  assert.equal(tools.length, 1);
+  assert.deepEqual([tools[0].calls, tools[0].result_chars, tools[0].estimated_tokens, tools[0].argument_chars], [3, 150, 60, null]);
+  assert.equal(shortId('agent-a3f9c21d7e8b4f60'), 'agent-a3f9c21d', 'subagent IDs keep characters after their shared prefix');
+});
+
+test('dashboard: untitled sessions show their short ID once and unknown reasoning reads as words', () => {
+  const source = dashboardSource();
+  assert.match(source, /var idTag = hasTitle\(r\.title\) \?/);
+  assert.match(source, /'Reasoning not reported separately'/);
+  assert.doesNotMatch(source, /'Includes reasoning ' \+ fmtInt\(s\.reasoning_tokens\)\),/);
+});

@@ -129,11 +129,17 @@ class Reconciliation(unittest.TestCase):
         self.write(f".codex/sessions/rollout-{parent}.jsonl", [meta(parent), turn(), snapshot(cx_counts(100))])
         self.write(f".codex/sessions/rollout-{child}.jsonl", [meta(parent), snapshot(cx_counts(100)),
             meta(child, forked_from_id=parent), turn(), snapshot(cx_counts(150, 15), at=T2)])
+        # The fork is a branch of the parent: the parent's session report neither collects nor adds it (ADR-002),
+        # and the branch's own report counts only the work after the replayed history.
         for value in (collect("codex", self.root / ".codex", session=parent),
                       self.ledger_sequence(collect("codex", self.root / ".codex"))):
             report = build_report(value, load_rates(), session_id=parent)
-            self.assertEqual(report["summary"]["input_tokens"], 150)
-            self.assertEqual(len(report["contexts"]), 2)
+            self.assertEqual(report["summary"]["input_tokens"], 100)
+            self.assertEqual(len(report["contexts"]), 1)
+        branch = build_report(collect("codex", self.root / ".codex", session=child), load_rates(), session_id=child)
+        self.assertEqual(branch["summary"]["input_tokens"], 50)
+        self.assertEqual(branch["sessions"][0]["role"], "branch")
+        self.assertEqual(branch["sessions"][0]["ancestor_session_id"], parent)
 
     def test_codex_legacy_parent_in_archive_tree(self):
         self.write(".codex/archived_sessions/parent.jsonl", [meta("parent"), snapshot(cx_counts(100))])
