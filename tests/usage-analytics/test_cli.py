@@ -9,7 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "skills" / "agent-usage-analytics" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
-from agent_usage import demo_data
+from sample_data import sample_data as demo_data
 from usage_accounting import build_report, load_rates
 from usage_render import write_reports, render_markdown, render_html
 
@@ -22,7 +22,7 @@ class CLIAndArtifacts(unittest.TestCase):
     def test_report_artifacts_agree_and_embed_data_safely(self):
         report = build_report(demo_data(), load_rates(), now="2026-10-17T00:00:00Z")
         with tempfile.TemporaryDirectory() as temp:
-            paths = write_reports(report, Path(temp))
+            paths = write_reports(report, Path(temp), formats=("html", "markdown"))
             stored = json.loads(Path(paths["json"]).read_text(encoding="utf-8"))
             html = Path(paths["html"]).read_text(encoding="utf-8")
             match = re.search(r'<script[^>]+id="report-data"[^>]*>(.*?)</script>', html, re.S)
@@ -124,7 +124,7 @@ class CLIAndArtifacts(unittest.TestCase):
     def test_empty_inputs_and_credential_filename_are_explicit(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            result = self.run_cli("usage", "--home", root, "--out", root / "empty")
+            result = self.run_cli("usage", "--home", root, "--out", root / "empty", "--format", "md")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(result.stdout)["summary"]["requests"], 0)
             self.assertIn("No", (root / "empty/report.md").read_text())

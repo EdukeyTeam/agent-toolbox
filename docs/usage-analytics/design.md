@@ -96,9 +96,13 @@ Do not confuse API-organization usage with a personal Claude subscription. Grok 
 
 ## Outputs and presentation
 
-The chat response gives scope, measured totals, context/quota status where available, the biggest supported finding and links to artifacts. It stays brief.
+The chat response gives scope (from `data_used.scope_text`), measured totals, context/quota status where available, the biggest supported finding, links to the HTML and JSON files and a few of the report's `next_prompts`. It stays brief.
+
+Each run writes `report.html` (the primary file) and `report.json` ([ADR-002](ADR-002-report-views.md)). `--format` (comma list of `html`, `json`, `md`, `docx`, or `all`) adds Markdown or DOCX on request; JSON is always written because the agent reads it.
 
 Markdown includes coverage, methodology, model/session/day/month tables, context categories, top tools/skills, quota observations, pricing provenance, anomalies and recommendations.
+
+HTML is one app with two views. A usage report opens in the Overview (period summary, trend, main sessions with their subagents rolled in and branches linked to their ancestor, models, tools, skills, quotas when observed, insights); each session row opens its Session view through the URL hash, with a link back. A session report opens only its Session view: one main session and its subagents, the context map with a session picker, the session tree with TOTAL and cost shares, context growth over turns, tools, skills and session insights. No section shows a scope other than the one its heading states. Both views have a data-used strip under the header and a data-used panel (scope sentence, files and rows read, rows excluded with reasons, known gaps), and an Ask next section with copyable follow-up requests.
 
 HTML opens through `file://` without fetching scripts, fonts, chart libraries or data. It includes summary cards, time-series usage and cost charts, a context map, ranked contributor bars, quota observations, comparisons and filterable tables. All charts have numeric tables and accessible labels. Agent/model/date filters operate on embedded request data; context and coverage retain the full report scope. It includes readable light/dark styling and a print layout. Text is escaped; imported labels cannot execute HTML or JavaScript.
 
@@ -135,3 +139,4 @@ Use a task feature branch and explicitly scoped commits. Publication must contai
 | 2026-10-17 | UA-009 | Share pseudonyms used public unsalted hashes | Use an unexported per-report salt, preserving generic category labels | Low-entropy metadata should not be recoverable by a simple dictionary |
 
 | 2026-10-17 | UA-010 | Copilot event precedence could hide a larger SQL history; resolved warnings could persist | Select a dominating SQL alternative without adding sources, flag all discrepancies, distinguish fresh spawns/reconciled boundaries, refresh source warnings and retain all calculation rates | Follow-up Opus implementation review |
+| 2026-12-08 | UA-013 | Separate session and period layouts; subagents listed as peers; DOCX was the primary file; no statement of the data used | One offline app with Overview and Session view sharing components, subagents grouped under their main session, branch copies counted once in the ancestor, a data-used strip and panel, Ask next prompts, HTML + JSON by default with Markdown and DOCX through `--format` ([ADR-002](ADR-002-report-views.md)) | Owner review of real reports: mixed scopes and unclear provenance |

@@ -14,7 +14,7 @@ Practical skills for AI agents, created by [Edukey](https://edukey.ai) and share
 | [legacy-codebase-workflows](skills/legacy-codebase-workflows/SKILL.md) | Investigate and change unfamiliar legacy repositories with local maps, verified source context, optional workers and private retrieval. |
 | [atlassian-onprem-safe](skills/atlassian-onprem-safe/SKILL.md) | Read self-hosted Bitbucket, Jira and Confluence Server/Data Center through local credential wrappers, with human approval for writes. |
 | [cloudflare-safe](skills/cloudflare-safe/SKILL.md) | Let an agent inspect a Cloudflare account through a read-only token it never sees, and propose changes for you to approve. |
-| [agent-usage-analytics](skills/agent-usage-analytics/SKILL.md) | Analyze agent tokens, API-equivalent costs, quotas and individual-session context; save DOCX reports in user Documents with JSON, Markdown and offline HTML companions. |
+| [agent-usage-analytics](skills/agent-usage-analytics/SKILL.md) | Analyze agent tokens, API-equivalent costs, quotas and individual-session context; save an offline HTML report (Overview and Session view) with JSON in user Documents; Markdown and DOCX on request. |
 | [web-performance-audit](skills/web-performance-audit/SKILL.md) | Measure a live page with Chrome DevTools CLI/MCP and Lighthouse (field vs lab vitals, LCP subparts, third parties, INP, memory) and save a Markdown and an interactive HTML report with prioritized fixes in `docs/`. |
 | [course-coach](skills/course-coach/SKILL.md) | A patient AI coach for course participants: explains concepts, finds course materials, helps choose skills, hooks and other agent features, builds a personalized post-course plan with guided setup, and generates branded flashcards, quizzes and cheat sheets. |
 

@@ -13,7 +13,8 @@ from zipfile import ZipFile
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "skills/agent-usage-analytics/scripts"
 sys.path.insert(0, str(SCRIPTS))
-from agent_usage import main, demo_data
+from agent_usage import main
+from sample_data import sample_data as demo_data
 from usage_accounting import build_report, load_rates
 from usage_render import write_reports
 
@@ -42,7 +43,8 @@ class ReportDelivery(unittest.TestCase):
                         self.assertEqual(main([*arguments, "--store", str(ledger)]), 0)
                     result = json.loads(stdout.getvalue())
                     self.assertEqual(result["summary"]["requests"], requests)
-                    self.assertEqual(set(result["artifacts"]), {"docx", "json", "markdown", "html"})
+                    # ADR-002: HTML first; JSON beside it. Markdown and Word only with --format.
+                    self.assertEqual(set(result["artifacts"]), {"json", "html"})
                     for value in result["artifacts"].values():
                         path = Path(value)
                         self.assertEqual(path.parent.parent, documents.resolve() / "Agent Analysis")
@@ -58,8 +60,8 @@ class ReportDelivery(unittest.TestCase):
                     with contextlib.redirect_stdout(stdout):
                         self.assertEqual(main(["demo"]), 0)
                     results.append(json.loads(stdout.getvalue())["artifacts"])
-            first = Path(results[0]["docx"])
-            second = Path(results[1]["docx"])
+            first = Path(results[0]["html"])
+            second = Path(results[1]["html"])
             self.assertEqual(first.parent.parent, documents.resolve() / "Agent Analysis")
             self.assertNotEqual(first, second)
             self.assertTrue(first.is_file())
@@ -72,12 +74,12 @@ class ReportDelivery(unittest.TestCase):
                 stdout = io.StringIO()
                 with contextlib.redirect_stdout(stdout):
                     self.assertEqual(main(["demo", "--out", str(requested)]), 0)
-            self.assertEqual(Path(json.loads(stdout.getvalue())["artifacts"]["docx"]), requested.resolve() / "report.docx")
+            self.assertEqual(Path(json.loads(stdout.getvalue())["artifacts"]["html"]), requested.resolve() / "report.html")
 
     def test_relative_destination_returns_absolute_existing_artifact_paths(self):
         with tempfile.TemporaryDirectory() as temp:
             result = subprocess.run(
-                [sys.executable, str(SCRIPTS / "agent_usage.py"), "demo", "--out", "reports with spaces"],
+                [sys.executable, str(SCRIPTS / "agent_usage.py"), "demo", "--out", "reports with spaces", "--format", "all"],
                 cwd=temp, capture_output=True, encoding="utf-8", timeout=30,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -94,8 +96,8 @@ class ReportDelivery(unittest.TestCase):
         label = r"Zażółć <script> & | backslash\ label"
         report["tools"][0]["name"] = label
         with tempfile.TemporaryDirectory() as temp:
-            paths = write_reports(report, Path(temp))
-            self.assertIn("docx", paths)
+            paths = write_reports(report, Path(temp), formats=("docx",))
+            self.assertEqual(set(paths), {"docx", "json"}, "JSON is always written beside a requested format")
             with ZipFile(paths["docx"]) as archive:
                 for name in archive.namelist():
                     if name.endswith((".xml", ".rels")):

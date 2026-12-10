@@ -275,7 +275,9 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(len(data["usage"]), 1)
         self.assertEqual(data["usage"][0]["input_tokens"], 50)
         self.assertEqual(data["usage"][0]["session_id"], "child")
-        self.assertEqual(data["sessions"][0]["parent_session_id"], "parent")
+        # A plain fork is a branch that names its ancestor, not a subagent of it (ADR-002).
+        self.assertEqual(data["sessions"][0]["parent_session_id"], None)
+        self.assertEqual((data["sessions"][0]["role"], data["sessions"][0]["ancestor_session_id"]), ("branch", "parent"))
 
     def test_codex_unknown_fork_excludes_unattributable_snapshots(self):
         path = self.write("fork.jsonl", [meta(forked_from_id="parent"), snapshot(cx_counts(500)),
