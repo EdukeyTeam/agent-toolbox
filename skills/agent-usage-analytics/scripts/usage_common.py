@@ -316,9 +316,15 @@ ROLES = ("main", "subagent", "branch")
 
 def merge_hierarchy(old: dict[str, Any], new: dict[str, Any]) -> None:
     """Two copies of one session record: keep every recorded hierarchy field; a recorded subagent or branch role
-    outranks a default main role, and the larger count of excluded copied requests wins."""
+    outranks a default main role, and the larger count of excluded copied requests wins.
+
+    An explicit branch role settles the lineage: a collector version without branches recorded a fork as a subagent of
+    the session it copied history from, and a copy that still carries that parent must not turn the branch back."""
+    authority = new if new.get("role") == "branch" else old if old.get("role") == "branch" else None
     for field in HIERARCHY_FIELDS:
-        if old.get(field) is None and new.get(field) is not None:
+        if authority is not None and field in ("parent_session_id", "ancestor_session_id"):
+            old[field] = authority.get(field)
+        elif old.get(field) is None and new.get(field) is not None:
             old[field] = new[field]
     if new.get("role") in ("subagent", "branch") and old.get("role") in (None, "main"):
         old["role"] = new["role"]

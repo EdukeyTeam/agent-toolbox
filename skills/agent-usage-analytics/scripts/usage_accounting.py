@@ -453,12 +453,12 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
     if start and end and start >= end:
         raise ValueError("The start must be earlier than the exclusive end")
     data = merge(data)
+    _align_branch_rows(data)
     all_rows = [{**row, **price(row, card)} for row in data["usage"]]
-    related_sessions = {(r.get("agent"), r.get("session_id")) for r in data["sessions"]
-                        if r.get("parent_session_id") == session_id} if session_id else set()
+    # A session report covers the selected session and every subagent below it, however deep the spawn chain.
+    tree_ids = _descendants(data, session_id) if session_id else set()
     def session_scope(row):
-        return (not session_id or row.get("session_id") == session_id or row.get("parent_session_id") == session_id
-                or (row.get("agent"), row.get("session_id")) in related_sessions)
+        return not session_id or row.get("session_id") in tree_ids or row.get("parent_session_id") in tree_ids
     def in_scope(row, time_key="timestamp", account_scope=False):
         if not account_scope and not session_scope(row):
             return False
@@ -565,10 +565,17 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
     summary["accounting_gap_observations"] = sum(w.get("code") in gap_codes for w in selected_warnings)
     if summary["accounting_gap_observations"]:
         summary["count_quality"] = "known lower bound"
-    scope_sessions = {(s.get("agent"), s.get("session_id")) for s in data["sessions"]
-                      if (not session_id or s.get("session_id") == session_id or s.get("parent_session_id") == session_id)
-                      and (not start or not s.get("end") or s["end"] >= start)
-                      and (not end or not s.get("start") or s["start"] < end)} | {(r.get("agent"), r.get("session_id")) for r in rows}
+    # Sessions in the report are those with usage in scope; a session report also counts every session it observed
+    # the context of. A dated period never adopts an undated session, and sessions without usage are named as a gap
+    # instead of being counted.
+    active = {(r.get("agent"), r.get("session_id")) for r in rows}
+    observed = {(c.get("agent"), c.get("session_id")) for c in contexts} if session_id else set()
+    candidates = {(s.get("agent"), s.get("session_id")) for s in data["sessions"]
+                  if session_scope(s) and (not (start or end) or s.get("start") or s.get("end"))
+                  and (not start or not s.get("end") or s["end"] >= start)
+                  and (not end or not s.get("start") or s["start"] < end)}
+    scope_sessions = active | observed | (candidates if session_id and not (start or end) else set())
+    idle = (candidates | {(c.get("agent"), c.get("session_id")) for c in contexts}) - scope_sessions
     summary["sessions"] = len(scope_sessions)
     comparison = None
     if compare_since or compare_until:
@@ -648,8 +655,16 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
     report["tools_by_session"] = tools_by_session
     roles = {key: _hierarchy(session_records.get(key, {}), [r for r in rows if (r.get("agent"), r.get("session_id")) == key],
                              titles, key[0])["role"] for key in scope_sessions}
+    # Context observations carry their session's hierarchy too: a branch whose requests were all copied has no usage row.
+    for context in contexts:
+        key = (context.get("agent"), context.get("session_id"))
+        if key in roles:
+            info = _hierarchy(session_records.get(key, {}), [], titles, key[0])
+            context.update(role=roles[key], ancestor_session_id=info["ancestor_session_id"],
+                           ancestor_title=info["ancestor_title"])
     report["data_used"] = data_used(report, data, command=command or ("session" if session_id else "usage"), roles=roles,
-                                    session_records=session_records, tz=tz, source_roots=source_roots)
+                                    session_records=session_records, tz=tz, source_roots=source_roots,
+                                    idle_sessions=len(idle))
     report["next_prompts"] = next_prompts(report, roles)
     return pseudonymize(report) if share else report
 
@@ -680,6 +695,33 @@ def _hierarchy(record: dict[str, Any], items: list[dict[str, Any]], titles: dict
             "description": record.get("description"), "agent_type": record.get("agent_type"),
             "subagent_model": record.get("subagent_model"), "ancestor_session_id": ancestor,
             "ancestor_title": titles.get((agent, ancestor)) if ancestor else None}
+
+
+def _align_branch_rows(data: dict[str, Any]) -> None:
+    """Rows of a recorded branch carry no parent. Ledger rows written before branches were recorded keep the ancestor
+    as the parent of a fork, which would roll a branch into the session it copied history from."""
+    branches = {(s.get("agent"), s.get("session_id")) for s in data["sessions"] if s.get("role") == "branch"}
+    if not branches:
+        return
+    for kind in ("usage", "contexts"):
+        data[kind] = [{**row, "parent_session_id": None}
+                      if (row.get("agent"), row.get("session_id")) in branches and row.get("parent_session_id") is not None
+                      else row for row in data[kind]]
+
+
+def _descendants(data: dict[str, Any], session_id: str) -> set[str]:
+    """The session and every subagent below it, following recorded parents; a parent cycle cannot loop."""
+    children: dict[str, set[str]] = defaultdict(set)
+    for row in data["sessions"] + data["usage"] + data["contexts"]:
+        if row.get("parent_session_id") and row.get("session_id"):
+            children[row["parent_session_id"]].add(row["session_id"])
+    seen, stack = {session_id}, [session_id]
+    while stack:
+        for child in children.get(stack.pop(), ()):
+            if child not in seen:
+                seen.add(child)
+                stack.append(child)
+    return seen
 
 
 def _tools_by_session(tools: list[dict[str, Any]], tool_model, loaded: dict[tuple, list[int]]) -> list[dict[str, Any]]:
@@ -722,18 +764,21 @@ def _local_day(value: str | None, tz, exclusive: bool = False) -> str | None:
 
 
 def data_used(report: dict[str, Any], data: dict[str, Any], *, command: str, roles: dict[tuple, str],
-              session_records: dict[tuple, dict[str, Any]], tz, source_roots: list[dict[str, str]] | None) -> dict[str, Any]:
+              session_records: dict[tuple, dict[str, Any]], tz, source_roots: list[dict[str, str]] | None,
+              idle_sessions: int = 0) -> dict[str, Any]:
     """What the report was built from, in plain words: scope, sources, counts, exclusions and known gaps."""
     scope, summary = report["scope"], report["summary"]
     coverage = report["coverage"]
     order = list(AGENT_NAMES)
-    agents = sorted({agent for agent, _ in roles if agent} or {s.get("agent") for s in coverage if s.get("agent") in AGENT_NAMES},
+    # Every agent whose sources were read, with or without usage: the scope sentence names only those with usage.
+    agents = sorted({agent for agent, _ in roles if agent} | {s.get("agent") for s in coverage if s.get("agent") in AGENT_NAMES},
                     key=lambda a: (order.index(a) if a in order else len(order), str(a)))
     counts = {role: sum(1 for value in roles.values() if value == role) for role in ROLES}
     session_id = scope.get("session_id")
     if session_id:
         main = next(((a, s) for a, s in roles if s == session_id), (agents[0] if agents else None, session_id))
-        subagents = counts["subagent"]
+        # A report for one subagent counts the subagents below it, never the selected session itself.
+        subagents = sum(1 for key, role in roles.items() if role == "subagent" and key != main)
         text = f"One {AGENT_NAMES.get(main[0], 'agent')} session" + (f" and its {plural(subagents, 'subagent')}" if subagents else "")
         if roles.get(main) == "branch":
             text += ", branched from another session whose usage is not included"
@@ -769,12 +814,14 @@ def data_used(report: dict[str, Any], data: dict[str, Any], *, command: str, rol
     if not session_id:
         for agent in idle_agents:
             gaps.append(f"{AGENT_NAMES.get(agent, agent)} sources were read but have no usage in this period.")
-    in_scope = {sid for _, sid in roles}
     orphans = sum(1 for key, role in roles.items() if role == "branch"
-                  and session_records.get(key, {}).get("ancestor_session_id") not in in_scope)
+                  and (key[0], session_records.get(key, {}).get("ancestor_session_id")) not in roles)
     if orphans:
         gaps.append(f"{plural(orphans, 'branched session')} copied history from an ancestor session that is not in this report; "
                     "that ancestor's usage is not added here.")
+    if idle_sessions:
+        gaps.append(f"{plural(idle_sessions, 'session')} in this period recorded no usage and "
+                    f"{'is' if idle_sessions == 1 else 'are'} not counted.")
     agent_of = {s.get("id"): s.get("agent") for s in coverage}
     missing: dict[str, int] = defaultdict(int)
     for warning in warnings:
@@ -815,12 +862,21 @@ def next_prompts(report: dict[str, Any], roles: dict[tuple, str]) -> list[str]:
         if len(costs) > 1:
             top_agent = max(costs, key=costs.get)
             prompts.append(f"Only {AGENT_NAMES.get(top_agent, top_agent)} sessions")
-        mains = [row for row in report["sessions"] if row.get("role", "main") != "subagent"]
-        if mains:
-            top = max(mains, key=lambda row: row.get("cost_lower_usd") or 0)
-            sid = str(top.get("session_id") or "")
+        # Rank by the same tree totals the Overview shows: a subagent's cost belongs to the session that started it.
+        parents = {(row.get("agent"), row.get("session_id")): row.get("parent_session_id")
+                   for row in report["sessions"] if row.get("role") == "subagent" and row.get("parent_session_id")}
+        tree_cost: dict[tuple, float] = defaultdict(float)
+        for row in report["sessions"]:
+            owner, seen = (row.get("agent"), row.get("session_id")), set()
+            while owner in parents and owner not in seen:
+                seen.add(owner)
+                owner = (owner[0], parents[owner])
+            tree_cost[owner] += row.get("cost_lower_usd") or 0
+        if tree_cost:
+            (top_agent, top_sid), _ = max(tree_cost.items(), key=lambda item: item[1])
+            sid = str(top_sid or "")
             prompts.append("Analyze the most expensive session in detail" +
-                           ("" if share else f" ({top.get('agent')}:{sid[:8] if len(sid) > 12 else sid})"))
+                           ("" if share else f" ({top_agent}:{sid[:8] if len(sid) > 12 else sid})"))
         prompts.append("Which tools and skills add the most to my context?")
     if not share:
         prompts.append("Make a share version of this report for a course")

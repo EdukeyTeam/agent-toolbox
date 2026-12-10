@@ -186,6 +186,8 @@ class Observations:
         self.end: str | None = None
         self.parent: str | None = None
         self.calls: dict[str, JSON] = {}
+        # Tool name per call ID, also for calls copied from an ancestor, which are not recorded as invocations here.
+        self.call_names: dict[str, str] = {}
         self.pending_results: dict[str, int] = {}
         self.title: str | None = None
         self.title_source: str | None = None
@@ -212,6 +214,8 @@ class Observations:
                "result_chars": self.pending_results.pop(key, None),
                "detection": "inferred_file_read" if inferred else "explicit"}
         self.calls[key + (":skill" if kind == "skill" else "")] = row
+        if kind == "tool" and name is not None:
+            self.call_names.setdefault(key, str(name))
         # Observe a recorded SKILL.md read without interpreting shell syntax or running it.
         if kind == "tool":
             text = args if isinstance(args, str) else compact_json(args)
@@ -235,8 +239,10 @@ class Observations:
         else:
             self.pending_results[str(key)] = size
 
-    def compact(self, at: str | None, replacement: object = None) -> None:
-        self.compactions += 1
+    def compact(self, at: str | None, replacement: object = None, counted: bool = True) -> None:
+        # A compaction copied into a branch happened in its ancestor: it resets the context but is not counted here.
+        if counted:
+            self.compactions += 1
         self.inv.reset(isinstance(replacement, list))
         if isinstance(replacement, list):
             for i, item in enumerate(replacement):
@@ -248,6 +254,7 @@ class Observations:
         if kind in ("function_call", "custom_tool_call", "tool_use"):
             args = pick(item, "arguments", "input")
             self.inv.add(key, args if isinstance(args, str) else compact_json(args), category="tool_arguments")
+            self.call_names[str(pick(item, "call_id", "id") or key)] = str(item.get("name", ""))
             if observe_tools:
                 self.tool(pick(item, "call_id", "id") or key, item.get("name"), args, at)
                 if str(item.get("name", "")).lower() in ("skill", "load_skill", "invoke_skill"):
@@ -261,9 +268,8 @@ class Observations:
                               pick(parsed, "skill", "name"), None, at, kind="skill")
         elif kind in ("function_call_output", "custom_tool_call_output", "tool_result"):
             output = pick(item, "output", "content")
-            call = self.calls.get(str(pick(item, "call_id", "tool_use_id")), {})
-            self.inv.add(key, output, category="subagent_reports" if str(call.get("name", "")).lower()
-                         in SUBAGENT_TOOLS else "tool_results")
+            name = self.call_names.get(str(pick(item, "call_id", "tool_use_id")), "")
+            self.inv.add(key, output, category="subagent_reports" if name.lower() in SUBAGENT_TOOLS else "tool_results")
             if observe_tools:
                 self.result(pick(item, "call_id", "tool_use_id"), output)
         elif kind == "agent_message":
@@ -392,8 +398,9 @@ def _codex(path: Path, data: JSON, source: JSON, device: str, account: str,
         role = spawn.get("agent_role", meta.get("agent_role"))
         obs.description = clean_title(nickname)
         obs.agent_type = safe_name(role, "") or (safe_name(kind, "") if isinstance(kind, str) else "") or None
-    # Replay detection compares with the rollout this one copied history from: its parent or its ancestor.
-    lineage = obs.parent or obs.ancestor
+    # Replay detection compares with the rollout this one copied history from (forked_from_id), which can differ from
+    # the spawn parent that groups a subagent; without a fork record it is the parent or the ancestor.
+    lineage = identifier(pick(meta, "forked_from_id"), "") or obs.ancestor or obs.parent
     parent_snapshots: set[str] = set()
     if lineage and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", lineage):
         # Legacy forks can replay snapshots AFTER their own metadata. Compare
@@ -1040,12 +1047,14 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
                 titles[kind] = title
             continue
         at = stamp(row)
-        obs.tick(at)
+        # Copied rows keep the ancestor's times; the branch's own period starts with its own rows.
+        if not forked:
+            obs.tick(at)
         if row.get("type") == "subagent_completed" or row.get("subtype") == "subagent_completed":
             continue
         if row.get("subtype") == "compact_boundary" or row.get("type") == "compact_boundary":
             # Retained history stays unknown until the compaction summary row records it.
-            obs.compact(at)
+            obs.compact(at, counted=not forked)
             log.compacted()
             anchor_ref = anchor_mid = response_mid = response_visible = anchor_visible = None
             continue
@@ -1083,7 +1092,9 @@ def _claude(path: Path, data: JSON, source: JSON, device: str, account: str,
                     obs.inv.add(f"{block_id}:{i}", b.get("text"),
                                 str(message.get("role", row.get("type", "user"))))
                 elif b.get("type") in ("tool_use", "tool_result"):
-                    obs.item(b, at, f"{block_id}:{i}")
+                    # Copied calls stay in the branch's context but were invoked in the ancestor, so they are not
+                    # tool or skill invocations of the branch.
+                    obs.item(b, at, f"{block_id}:{i}", observe_tools=not forked)
                 elif b.get("type") == "thinking" and isinstance(b.get("thinking"), str):
                     obs.inv.add(f"{block_id}:{i}", b["thinking"], category="reasoning")
         raw = obj(message.get("usage"))

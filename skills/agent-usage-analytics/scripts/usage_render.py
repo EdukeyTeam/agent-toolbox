@@ -78,11 +78,12 @@ def parse_formats(value: str | None) -> tuple[str, ...]:
     if value is None or not str(value).strip():
         return DEFAULT_FORMATS
     names = [part.strip().lower() for part in str(value).split(",") if part.strip()]
+    # A typo never disappears behind "all", and a list of empty names is not a silent JSON-only request.
+    unknown = [name for name in names if name not in _FORMAT_NAMES and name != "all"]
+    if unknown or not names:
+        raise ValueError("Unknown report format; choose from html, json, md, docx or all")
     if "all" in names:
         return FORMATS
-    unknown = [name for name in names if name not in _FORMAT_NAMES]
-    if unknown:
-        raise ValueError("Unknown report format; choose from html, json, md, docx or all")
     chosen = {_FORMAT_NAMES[name] for name in names} | {"json"}
     return tuple(name for name in FORMATS if name in chosen)
 
@@ -96,6 +97,11 @@ def write_reports(report: dict, outdir: Path, prefix: str = "report",
         raise ValueError("prefix must be a plain file name stem")
     chosen = [name for name in FORMATS if name in set(formats or DEFAULT_FORMATS) | {"json"}]
     outdir = Path(outdir).expanduser().resolve()
+    # A share version never sits beside an older unshared file of the same report that it does not replace.
+    stale = [outdir / f"{prefix}{_SUFFIX[key]}" for key in FORMATS if key not in chosen]
+    if _obj(report.get("scope")).get("share") and any(path.exists() for path in stale):
+        raise ValueError("The output directory holds an earlier report file this share version would not replace; "
+                         "choose a fresh --out directory")
     # Render everything before writing so a failure never leaves mixed artifacts.
     texts: dict[str, str | bytes] = {"json": render_json(report)}
     if "html" in chosen:
@@ -149,11 +155,14 @@ def category_info(name: object) -> tuple[str, str]:
 
 
 def short_id(value: object) -> str:
+    """Eight characters of an ID; a subagent (agent-) or pseudonymized (item-) ID keeps eight after its prefix."""
     text = str(value or "")
     agent, sep, sid = text.partition(":")
     if not sep:
         agent, sid = "", text
-    return (agent + ":" if agent else "") + (sid[:8] if len(sid) > 12 else sid)
+    prefix = next((p for p in ("agent-", "item-") if sid.startswith(p)), "")
+    rest = sid[len(prefix):]
+    return (agent + ":" if agent else "") + prefix + (rest[:8] if len(rest) > 12 else rest)
 
 
 def has_title(title: object) -> bool:
@@ -391,8 +400,11 @@ def _groups_md(report: dict) -> list[str]:
         rows = sorted(rows, key=lambda row: str(row.get("label"))) if key in ("daily", "monthly") else _by_total(rows)
         shown = rows[:GROUP_LIMIT]
         if key == "sessions":
+            # A subagent is named as the child of its main session, never as a peer.
             headers = [label, "Agent", "Model"] + METRIC_HEADERS
-            body = [[session_label(row.get("title"), row.get("label")), md(row.get("agent")), md(row.get("model"))] + _metric_cells(row)
+            body = [[(f"Subagent of {md(short_id(row.get('parent_session_id')))}: {subagent_label(row)}"
+                      if row.get("role") == "subagent" else session_label(row.get("title"), row.get("label"))),
+                     md(row.get("agent")), md(row.get("model"))] + _metric_cells(row)
                     for row in shown]
             numeric = set(range(3, len(headers)))
         else:
@@ -706,15 +718,41 @@ def _attribution_md(report: dict) -> list[str]:
 
 
 def session_tree(report: dict) -> list[dict[str, Any]]:
-    """The selected main session first, then its subagents by cost; each row has its share of the tree cost."""
+    """The selected session first, then every subagent below it by cost; each row has its share of the tree cost.
+
+    The selected session can itself be a subagent. An unpriced row has an unknown share, not 0%."""
     rows = _rows(report.get("sessions"))
     selected = _obj(report.get("scope")).get("session_id")
-    main = [r for r in rows if r.get("session_id") == selected and r.get("role") != "subagent"]
-    children = sorted((r for r in rows if r.get("role") == "subagent" and r.get("parent_session_id") == selected),
-                      key=lambda r: -(_num(r.get("cost_lower_usd")) or 0))
-    tree = main + children
-    total = sum(_num(r.get("cost_lower_usd")) or 0 for r in tree)
-    return [{**r, "tree_cost_share": 100 * (_num(r.get("cost_lower_usd")) or 0) / total if total else None} for r in tree]
+    main = [r for r in rows if r.get("session_id") == selected]
+    below, frontier = set(), {selected}
+    while frontier:
+        frontier = {r.get("session_id") for r in rows if r.get("role") == "subagent" and r.get("parent_session_id") in frontier
+                    and r.get("session_id") not in below and r.get("session_id") != selected}
+        below |= frontier
+    children = sorted((r for r in rows if r.get("session_id") in below), key=lambda r: -(_known_cost(r, "cost_lower_usd") or 0))
+    tree = main[:1] + children
+    total = _sum_known(_known_cost(r, "cost_lower_usd") for r in tree)
+    return [{**r, "tree_cost_share": 100 * _known_cost(r, "cost_lower_usd") / total
+             if total and _known_cost(r, "cost_lower_usd") is not None else None} for r in tree]
+
+
+def _known_cost(row: dict[str, Any], field: str) -> int | float | None:
+    """A grouped row's cost, or None when none of its requests was priced (the stored sum is then 0, not a price)."""
+    if _num(row.get("priced_requests")) == 0 and (_num(row.get("unpriced_requests")) or 0) > 0:
+        return None
+    return _num(row.get(field))
+
+
+def _sum_known(values) -> int | float | None:
+    """The sum of the known numbers, or None when no value is known: missing data is never shown as zero."""
+    known = [n for n in (_num(v) for v in values) if n is not None]
+    return sum(known) if known else None
+
+
+def observed_model(row: dict[str, Any]) -> object:
+    """The priced, attributed model of the usage rows; a subagent's recorded alias only when no usage model is known."""
+    model = row.get("model")
+    return model if model not in (None, "", "unknown", "Unknown") else row.get("subagent_model") or model
 
 
 def subagent_label(row: dict[str, Any]) -> str:
@@ -751,19 +789,22 @@ def _tree_md(report: dict) -> list[str]:
         return []
     body = [[("Main: " + session_label(r.get("title"), r.get("session_id"))) if r.get("role") != "subagent"
              else "Subagent: " + subagent_label(r), md(r.get("agent_type")) if r.get("agent_type") else "-",
-             md(r.get("subagent_model") or r.get("model")), fmt_int(r.get("requests")), fmt_int(row_total(r)),
-             fmt_cost(r.get("cost_lower_usd"), r.get("cost_upper_usd")), fmt_pct(r.get("tree_cost_share"))] for r in tree]
+             md(observed_model(r)), fmt_int(r.get("requests")), fmt_int(row_total(r)),
+             fmt_cost(_known_cost(r, "cost_lower_usd"), _known_cost(r, "cost_upper_usd")), fmt_pct(r.get("tree_cost_share"))]
+            for r in tree]
     lines = ["## Session tree", ""]
     branch = tree[0] if tree[0].get("role") == "branch" else None
     if branch:
         ancestor = branch.get("ancestor_title")
         lines += ["This session is a branch of " + (session_label(ancestor, branch.get("ancestor_session_id")) if has_title(ancestor)
                   else md(short_id(branch.get("ancestor_session_id")))) + ". The ancestor's usage is not included.", ""]
-    total = {"requests": sum(_num(r.get("requests")) or 0 for r in tree),
-             "total_tokens": sum(_num(row_total(r)) or 0 for r in tree),
-             "cost_lower_usd": sum(_num(r.get("cost_lower_usd")) or 0 for r in tree),
-             "cost_upper_usd": sum(_num(r.get("cost_upper_usd")) or 0 for r in tree)}
-    body.append(["TOTAL", "", "", fmt_int(total["requests"]), fmt_int(total["total_tokens"]),
+    total = {"requests": _sum_known(r.get("requests") for r in tree),
+             "total_tokens": _sum_known(row_total(r) for r in tree),
+             "cost_lower_usd": _sum_known(_known_cost(r, "cost_lower_usd") for r in tree),
+             "cost_upper_usd": _sum_known(_known_cost(r, "cost_upper_usd") for r in tree)}
+    # A sum that leaves out unknown rows is a subtotal of the known rows, and says so.
+    partial = total["cost_lower_usd"] is not None and any(_known_cost(r, "cost_lower_usd") is None for r in tree)
+    body.append(["TOTAL (priced rows only)" if partial else "TOTAL", "", "", fmt_int(total["requests"]), fmt_int(total["total_tokens"]),
                  fmt_cost(total["cost_lower_usd"], total["cost_upper_usd"]), "100.0%" if total["cost_lower_usd"] else UNKNOWN])
     return lines + table(["Session", "Type", "Model", "Requests", "Total tokens", "API-equivalent cost", "Share of tree cost"],
                          body, {3, 4, 5, 6})

@@ -27,7 +27,7 @@ Report JSON adds:
 - `next_prompts`: three to five follow-up requests for Ask next and the chat answer; share mode leaves out session IDs.
 - `tools_by_session`: tool and skill rows per session, used by a Session view opened from a period report.
 
-Reports written before these fields still open: their sessions stay flat and the data-used panel is built from the coverage table. `--share` also pseudonymizes subagent descriptions, ancestor titles, custom agent types and source roots; built-in agent types and the `unclassified` task label stay readable.
+Reports written before these fields still open: their sessions stay flat and the data-used panel is built from the coverage table. A ledger written before branches were recorded keeps the older attribution of a fork until its sources are collected again (`collect --store`, or any `--store` report that reads them): the newer session record makes it a branch, its rows lose the parent the older record named, and a Claude Code request the older collector recorded under a branch moves to the ancestor. `--share` also pseudonymizes subagent descriptions, ancestor titles, custom agent types and source roots; built-in agent types and the `unclassified` task label stay readable.
 
 Quota observations use `id`, `agent`, `account`, `bucket`, `window_minutes`, `resets_at`, `used_percent`, `observed_at`, `origin` and `source_id`. All timestamps are aware ISO-8601 values; aliases identify accounts without exposing real account IDs.
 

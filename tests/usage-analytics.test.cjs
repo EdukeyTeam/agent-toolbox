@@ -292,7 +292,7 @@ test('agent usage analytics: Python accounting, adapters and CLI contracts', () 
 
 test('dashboard: the section bar uses short labels and keeps full headings as titles', () => {
   const source = dashboardSource();
-  assert.match(source, /summary: isSession \? 'Lifetime usage' : 'Summary', tasks: 'Categories'/);
+  assert.match(source, /summary: isSession \? \(bounded\(\) \? 'Period usage' : 'Lifetime usage'\) : 'Summary', tasks: 'Categories'/);
   assert.match(source, /coverage: 'Coverage & warnings', method: 'Methodology'/);
   assert.match(source, /text: TOC_LABELS\[key\] \|\| secs\[key\]\.title, title: secs\[key\]\.title/);
 });
@@ -335,7 +335,7 @@ function viewModel() {
     piece('  function isNum(v)', '\n  function fmtCompact(v)'),
     piece('  var METRIC_FIELDS', '\n  // ---- end view model'),
     piece('  // Sum of already-aggregated rows', '\n\n  function niceMax('),
-  ].join('\n') + '\nthis.api = { sessionIndex, chooseView, routeFor, parseRoute, withInfo, rollUp, buildTree, subagentLabel, growthSeries, treeContributors, dataUsedOf, promptsOf, shortId };';
+  ].join('\n') + '\nthis.api = { sessionIndex, chooseView, routeFor, parseRoute, withInfo, rollUp, buildTree, subagentLabel, growthSeries, treeContributors, dataUsedOf, promptsOf, shortId, mainKeyOf, treeMembers, countSessions };';
   const sandbox = {};
   vm.runInNewContext(code, sandbox);
   return sandbox.api;
@@ -389,7 +389,10 @@ test('view model: the session tree lists the main session first and sums a TOTAL
   assert.equal(tree.total.requests, 10, 'the branch is not part of the tree');
   assert.equal(tree.total.cost_lower_usd, 5);
   assert.deepEqual(Array.from(tree.rows, (r) => r.share), [60, 30, 10]);
-  assert.equal(tree.rows[2].model, 'model-s', 'a subagent shows its recorded model');
+  assert.equal(tree.rows[2].model, 'model-a', 'the observed, priced model of the usage rows wins over the recorded alias');
+  const unnamed = buildTree(withInfo([usageRow('claude', 'main-1', 1, 0),
+    usageRow('claude', 'agent-aaaaaaaaaaaa0001', 1, 0, { model: 'Unknown' })], idx), idx, 'claude:main-1');
+  assert.equal(unnamed.rows[1].model, 'model-s', 'the recorded alias is used only when no usage model is known');
   assert.equal(subagentLabel(tree.rows[2].info), 'Map the modules');
   assert.equal(subagentLabel(tree.rows[1].info), 'Plan subagent');
 });
@@ -452,4 +455,39 @@ test('dashboard: untitled sessions show their short ID once and unknown reasonin
   assert.match(source, /var idTag = hasTitle\(r\.title\) \?/);
   assert.match(source, /'Reasoning not reported separately'/);
   assert.doesNotMatch(source, /'Includes reasoning ' \+ fmtInt\(s\.reasoning_tokens\)\),/);
+});
+
+test('dashboard: coverage names the session behind each source and its role', () => {
+  const source = dashboardSource();
+  assert.match(source, /\{ label: 'Session', value: sessionRoleText \}/);
+  assert.match(source, /info\.role === 'subagent' \? ', subagent of ' \+ shortId\(info\.parent\)/);
+  assert.match(source, /info\.role === 'branch' \? ', branch of ' \+/);
+});
+
+
+
+test('view model: nested subagents stay in their main session tree and counts use rolled-up sessions', () => {
+  const { sessionIndex, withInfo, rollUp, buildTree, mainKeyOf, countSessions } = viewModel();
+  const rep = { mode: 'usage', scope: {}, contexts: [], requests: [], sessions: [
+    { agent: 'claude', session_id: 'root', title: 'Root', role: 'main' },
+    { agent: 'claude', session_id: 'mid', role: 'subagent', parent_session_id: 'root', agent_type: 'Plan' },
+    { agent: 'claude', session_id: 'leaf', role: 'subagent', parent_session_id: 'mid', agent_type: 'Explore' },
+    { agent: 'claude', session_id: 'solo', title: 'Solo', role: 'main' }].map((s) => Object.assign(usageRow(s.agent, s.session_id, 1, 1), s)) };
+  const idx = sessionIndex(rep);
+  const info = withInfo([usageRow('claude', 'root', 6, 3), usageRow('claude', 'mid', 2, 1), usageRow('claude', 'leaf', 2, 1),
+    usageRow('claude', 'solo', 1, 0.5)], idx);
+  assert.equal(mainKeyOf(idx, 'claude:leaf'), 'claude:root', 'a subagent of a subagent belongs to the top main session');
+  assert.deepEqual(Array.from(rollUp(info, idx), (r) => r.key).sort(), ['claude:root', 'claude:solo'], 'no phantom main row for the nested subagent');
+  const tree = buildTree(info, idx, 'claude:root');
+  assert.deepEqual(Array.from(tree.rows, (r) => r.key).sort(), ['claude:leaf', 'claude:mid', 'claude:root']);
+  assert.equal(tree.total.requests, 10, 'the nested subagent is not lost');
+  assert.equal(JSON.stringify(countSessions(withInfo([usageRow('claude', 'leaf', 2, 1)], idx), idx)), '{"mains":1,"subagents":1}',
+    'a subagent-only selection still names one session');
+});
+
+test('dashboard: the skip link keeps the view, legacy session reports keep their scope and drill-downs name lower bounds', () => {
+  const source = dashboardSource();
+  assert.match(source, /if \(href === '#main'\) \{ mainEl\.scrollIntoView/);
+  assert.match(source, /var legacy = isSessionReport && !IDX\.hierarchy;/);
+  assert.match(source, /var gaps = isSessionReport \? obj\(report\.summary\)\.accounting_gap_observations : gapCount\(warnings\);/);
 });

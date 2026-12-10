@@ -59,6 +59,7 @@ h3 { font-size: 1rem; font-weight: 640; }
 p { margin: 0; }
 .masthead { background: var(--surface); border-bottom: 1px solid var(--border); }
 .masthead-inner { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; padding-top: 22px; padding-bottom: 14px; flex-wrap: wrap; }
+.masthead-inner > div:first-child { flex: 1 1 28rem; min-width: 0; }
 .eyebrow { color: var(--accent); font-size: .78rem; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 4px; }
 .scope { color: var(--muted); margin-top: 6px; }
 .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
@@ -79,7 +80,7 @@ main:focus { outline: none; }
 .section-head { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
 .section-head .lead { color: var(--muted); font-size: .9rem; flex-basis: 100%; }
 .section-body > * + * { margin-top: 14px; }
-.filters { position: sticky; top: 0; z-index: 5; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px 16px; margin-bottom: 18px; }
+.filters { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px 16px; margin-bottom: 18px; }
 .filter-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
 .field { display: flex; flex-direction: column; gap: 3px; font-size: .8rem; color: var(--muted); }
 .field.inline { flex-direction: row; align-items: center; gap: 8px; }
@@ -161,7 +162,7 @@ table.data tfoot th, table.data tfoot td { border-top: 2px solid var(--border); 
 .presets { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; font-size: .8rem; color: var(--muted); }
 .presets .btn { font-size: .78rem; padding: 3px 9px; }
 .presets .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-.presets .btn:disabled { opacity: .45; cursor: not-allowed; }
+.presets .btn:disabled { opacity: .6; border-style: dashed; cursor: not-allowed; }
 .two-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .two-col > * { min-width: 0; }
 @media (min-width: 900px) { .two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -187,10 +188,16 @@ svg.meter { display: block; width: 100%; height: 10px; border-radius: 5px; }
 .insight p { font-size: .88rem; margin-top: 4px; }
 .insight .label { color: var(--muted); font-weight: 600; }
 .table-block > * + * { margin-top: 6px; }
-.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px;
+  /* Scroll shadows: an edge darkens only where more columns are hidden that way. */
+  background: linear-gradient(to right, var(--surface) 30%, transparent) left / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 30%, transparent) right / 32px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, .22), transparent) left / 12px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, .22), transparent) right / 12px 100% no-repeat scroll; }
+table.data tbody tr:hover { background: var(--surface-2); }
 table.data { border-collapse: collapse; width: 100%; font-size: .84rem; }
 table.data caption { text-align: left; font-weight: 620; font-size: .85rem; padding: 10px 12px 6px; color: var(--text); }
-table.data th, table.data td { padding: 7px 12px; border-top: 1px solid var(--border); text-align: left; vertical-align: top; }
+table.data th, table.data td { padding: 7px 9px; border-top: 1px solid var(--border); text-align: left; vertical-align: top; }
 table.data thead th { background: var(--surface-2); color: var(--muted); font-weight: 600; font-size: .78rem; white-space: nowrap; }
 table.data tbody th { font-weight: 560; overflow-wrap: break-word; word-break: normal; min-width: 7.5rem; max-width: 22rem; }
 table.data .num { text-align: right; white-space: nowrap; }
@@ -202,6 +209,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
 .view-nav { margin-bottom: 6px; font-size: .85rem; }
 .back-link, .session-link, .du-link { color: var(--accent); text-decoration: none; font-weight: 600; }
 .back-link:hover, .session-link:hover, .du-link:hover { text-decoration: underline; }
+.open-link::after { content: " \203A"; font-weight: 700; }
+.du-link { white-space: nowrap; }
 .du-strip { background: var(--info-bg); border: 1px solid var(--info-border); border-radius: 10px; padding: 9px 14px; font-size: .88rem; margin-bottom: 18px; overflow-wrap: anywhere; }
 .du-strip strong { font-weight: 650; }
 .du-extra { color: var(--muted); }
@@ -212,6 +221,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
 .branch-note { font-size: .78rem; color: var(--muted); }
 .tree-main { font-weight: 650; }
 .tree-sub { padding-left: 1.1rem; display: inline-block; }
+.tree-id { display: block; white-space: nowrap; }
 .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); background: var(--surface-2); border-radius: 999px; padding: 4px 6px 4px 12px; font-size: .86rem; max-width: 100%; }
 .chip-text { overflow-wrap: anywhere; }
@@ -237,6 +247,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   .field select, .field input { min-width: 0; width: 100%; }
   table.data th.name-cell, table.data td.name-cell { min-width: 8.5rem; }
   .filter-row .field { flex: 1 1 140px; }
+  .field.inline { flex-direction: column; align-items: stretch; gap: 3px; }
 }
 @media print {
   :root, :root[data-theme="dark"], :root:not([data-theme="light"]) {
@@ -338,9 +349,9 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   function shortId(v) {
     var s = text(v), i = s.indexOf(':');
     var head = i >= 0 ? s.slice(0, i + 1) : '', id = i >= 0 ? s.slice(i + 1) : s;
-    // Claude Code subagent IDs share an agent- prefix, so their short form keeps eight characters after it.
-    if (/^agent-[0-9a-z]{12,}$/i.test(id)) return head + id.slice(0, 14);
-    return head + (id.length > 12 ? id.slice(0, 8) : id);
+    // Subagent (agent-) and share-mode (item-) IDs share a prefix, so their short form keeps eight characters after it.
+    var prefix = /^(agent|item)-/i.exec(id), rest = prefix ? id.slice(prefix[0].length) : id;
+    return head + (prefix ? prefix[0] : '') + (rest.length > 12 ? rest.slice(0, 8) : rest);
   }
   function plural(n, one, many) { return fmtInt(n) + ' ' + (n === 1 ? one : (many || one + 's')); }
   function hasTitle(t) { return typeof t === 'string' && t.trim() !== ''; }
@@ -510,7 +521,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       var key = sessionKey(r);
       if (byKey[key]) { if (!byKey[key].title && hasTitle(r.title)) byKey[key].title = r.title; return; }
       var parent = hierarchy ? parentKeyOf(r) : null;
-      byKey[key] = entry(r, parent ? 'subagent' : 'main', parent);
+      // A branch whose requests were all copied has only its context observation, which carries its lineage.
+      byKey[key] = entry(r, parent ? 'subagent' : (r.role === 'branch' ? 'branch' : 'main'), parent);
     });
     // A subagent whose main session has no row of its own still gets a main entry to group under.
     Object.keys(byKey).forEach(function (key) {
@@ -522,14 +534,21 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     });
     return { hierarchy: hierarchy, byKey: byKey };
   }
+  // The main session at the top of a subagent's spawn chain, however deep; a malformed parent cycle stops the walk.
   function mainKeyOf(idx, key) {
-    var s = idx.byKey[key];
-    return s && s.role === 'subagent' && s.parent && idx.byKey[s.parent] ? s.parent : key;
+    var seen = {}, k = key;
+    while (!seen[k]) {
+      seen[k] = true;
+      var s = idx.byKey[k];
+      if (!s || s.role !== 'subagent' || !s.parent || !idx.byKey[s.parent]) break;
+      k = s.parent;
+    }
+    return k;
   }
-  // The main session first, then its subagents in a stable order.
+  // The main session first, then every subagent below it in a stable order.
   function treeMembers(idx, mainKey) {
     return [mainKey].concat(Object.keys(idx.byKey).filter(function (k) {
-      return k !== mainKey && idx.byKey[k].role === 'subagent' && idx.byKey[k].parent === mainKey;
+      return k !== mainKey && idx.byKey[k].role === 'subagent' && mainKeyOf(idx, k) === mainKey;
     }).sort());
   }
   function parseRoute(hash) {
@@ -568,7 +587,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     var groups = {}, order = [];
     sessionRows.forEach(function (r) {
       var info = idx.byKey[r.key] || {};
-      var mk = info.role === 'subagent' && info.parent ? info.parent : r.key;
+      var mk = info.role === 'subagent' && info.parent ? mainKeyOf(idx, r.key) : r.key;
       if (!groups[mk]) { groups[mk] = { own: null, subs: [] }; order.push(mk); }
       if (mk === r.key) groups[mk].own = r; else groups[mk].subs.push(r);
     });
@@ -584,23 +603,43 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   }
   function uniqList(list) { return list.filter(function (v, i) { return list.indexOf(v) === i; }); }
   // Session view rows: the main session first, then its subagents by cost, each with its share of the tree cost, and a TOTAL.
-  function buildTree(sessionRows, idx, mainKey) {
-    var byKey = {};
+  // members overrides the tree, as for a session report written before the hierarchy, whose sessions are all in scope.
+  function buildTree(sessionRows, idx, mainKey, members) {
+    var byKey = {}, all = members || treeMembers(idx, mainKey);
     sessionRows.forEach(function (r) { byKey[r.key] = r; });
-    var members = treeMembers(idx, mainKey).filter(function (k, i) { return i === 0 || byKey[k]; });
+    members = all.filter(function (k, i) { return i === 0 || byKey[k]; });
     var list = members.map(function (k) {
       var info = idx.byKey[k] || { key: k, role: 'main' };
       var base = byKey[k] || Object.assign(totalRow([], k), { requests: 0 });
       return Object.assign({}, base, { key: k, label: k, info: info, isMain: k === mainKey, agent: info.agent || base.agent,
         session_id: hasId(info.session_id) ? info.session_id : base.session_id, title: info.title || base.title,
-        model: info.subagent_model || base.model });
+        // The priced, attributed model of the requests; the recorded alias (opus) only when no request names one.
+        model: hasModel(base.model) ? base.model : (info.subagent_model || base.model) });
     });
     var head = list.slice(0, 1), rest = list.slice(1).sort(byField('cost_lower_usd'));
     list = head.concat(rest);
     var total = totalRow(list, 'TOTAL');
     var cost = total.cost_lower_usd;
     list.forEach(function (r) { r.share = isNum(cost) && cost > 0 && isNum(r.cost_lower_usd) ? 100 * r.cost_lower_usd / cost : null; });
-    return { main: list[0], rows: list, total: total, subagents: list.length - 1, members: treeMembers(idx, mainKey) };
+    return { main: list[0], rows: list, total: total, subagents: list.length - 1, members: all };
+  }
+  function hasModel(m) { return typeof m === 'string' && m !== '' && m !== 'Unknown' && m !== 'unknown'; }
+  // Main sessions and subagents of per-session rows, counted as the Overview table counts them.
+  function countSessions(list, idx) {
+    var info = withInfo(list, idx);
+    return { mains: rollUp(info, idx).length, subagents: info.filter(function (r) { return r.role === 'subagent'; }).length };
+  }
+  // Warning codes that make totals a known lower bound, as in the Python report.
+  var GAP_CODES = ['fork_baseline_unknown', 'native_legacy_overlap_unresolved', 'source_unreadable', 'malformed_or_partial_line',
+    'malformed_json', 'explicit_export_required', 'missing_request_identity', 'unsupported_usage_schema', 'checkpoint_exceeds_requests',
+    'unsupported_sql_schema', 'grok_turn_usage_unavailable', 'counter_reset_unknown_baseline', 'sql_jsonl_discrepancy',
+    'sql_snapshot_unreadable', 'missing_request_id_message_fallback', 'grok_aggregate_unavailable_without_turns',
+    'agy_aggregate_time_unavailable'];
+  function gapCount(warnings) { return warnings.filter(function (w) { return GAP_CODES.indexOf(w.code) >= 0; }).length; }
+  // An MCP tool (mcp__server__tool) leads with its own name, so several tools of one server stay apart when cut short.
+  function toolLabel(name) {
+    var s = text(name), m = /^mcp__(.+?)__(.+)$/.exec(s);
+    return m ? m[2] + ' (' + m[1] + ')' : s;
   }
   // A subagent is labeled by its recorded description, then its type, then its short ID.
   function subagentLabel(info) {
@@ -737,16 +776,24 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   }
   // Session view data: one main session and its subagents, never period-wide figures.
   function sessionViewData(mainKey) {
-    var members = treeMembers(IDX, mainKey), keep = {};
+    // A session report written before the hierarchy holds only its own session tree, but its subagents are flat:
+    // every session in it is in scope.
+    var legacy = isSessionReport && !IDX.hierarchy;
+    var members = legacy ? [mainKey].concat(Object.keys(IDX.byKey).filter(function (k) { return k !== mainKey; }).sort())
+      : treeMembers(IDX, mainKey), keep = {};
     members.forEach(function (k) { keep[k] = true; });
     var list = requests.filter(function (x) { return keep[x.key]; });
     var summary = newMetrics('All');
     list.forEach(function (x) { addTo(summary, x.r); });
     summary = finish(summary);
+    // A report without request rows still has per-session totals.
+    var stored = rows(report.sessions).filter(function (r) { return keep[sessionKey(r)]; });
+    var sessionRows = list.length ? withInfo(groupBy(list, function (x) { return x.key; }), IDX)
+      : withInfo(stored.map(function (r) { return Object.assign({}, r, { label: sessionKey(r) }); }), IDX);
+    if (!list.length && stored.length) summary = Object.assign(totalRow(stored, 'All'), { priced_requests: sumKnown(stored, function (r) { return r.priced_requests; }),
+      unpriced_requests: sumKnown(stored, function (r) { return r.unpriced_requests; }) });
     if (!list.length && isSessionReport && Object.keys(obj(report.summary)).length) summary = obj(report.summary);
-    var gaps = obj(report.summary).accounting_gap_observations;
-    if (isSessionReport && isNum(gaps) && gaps > 0) { summary.accounting_gap_observations = gaps; summary.count_quality = 'known lower bound'; }
-    var tree = buildTree(withInfo(groupBy(list, function (x) { return x.key; }), IDX), IDX, mainKey);
+    var tree = buildTree(sessionRows, IDX, mainKey, legacy ? members : null);
     var order = {};
     members.forEach(function (k, i) { order[k] = i; });
     var ctxs = rows(report.contexts).filter(function (c) { return keep[sessionKey(c)]; })
@@ -759,6 +806,9 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     ctxs.forEach(function (c) { if (hasId(c.source_id)) sourceIds[String(c.source_id)] = true; });
     var sources = isSessionReport ? rows(report.coverage) : rows(report.coverage).filter(function (s) { return sourceIds[String(s.id)]; });
     var warnings = isSessionReport ? rows(report.warnings) : rows(report.warnings).filter(function (w) { return sourceIds[String(w.source_id)]; });
+    // A gap in this session's own sources makes its totals a lower bound, in a drill-down as in a session report.
+    var gaps = isSessionReport ? obj(report.summary).accounting_gap_observations : gapCount(warnings);
+    if (isNum(gaps) && gaps > 0) { summary.accounting_gap_observations = gaps; summary.count_quality = 'known lower bound'; }
     var times = list.map(function (x) { return x.r.timestamp; }).filter(function (t) { return typeof t === 'string' && t; }).sort();
     return { key: mainKey, members: members, list: list, summary: summary, tree: tree, contexts: ctxs, tools: tools, skills: skills,
       growth: growthSeries(rows(report.requests), mainKey), sources: sources, warnings: warnings,
@@ -905,7 +955,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       var bar = sv('svg', { viewBox: '0 0 100 10', preserveAspectRatio: 'none', class: 'bar-svg', 'aria-hidden': 'true', focusable: 'false' },
         sv('rect', { x: 0, y: 0, width: 100, height: 10, class: 'track' }),
         pct ? sv('rect', { x: 0, y: 0, width: pct.toFixed(2), height: 10, class: cls }) : null);
-      return el('li', null, el('span', { class: 'bl-label', title: it.label, text: trunc(it.label, 60) }), bar,
+      return el('li', null, el('span', { class: 'bl-label', title: it.title || it.label, text: trunc(it.label, 60) }), bar,
         el('span', { class: 'bl-value', text: isNum(it.value) ? valueFmt(it.value) : 'Unknown' }),
         it.note ? el('span', { class: 'bl-note', text: it.note }) : null);
     }));
@@ -1155,15 +1205,20 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     if (scope.share) holder.appendChild(el('span', { class: 'badge', text: 'Share mode: identifying labels pseudonymized' }));
     if (tzFallback) holder.appendChild(el('span', { class: 'badge warn', text: 'Timezone unavailable in this browser; filters group by UTC' }));
   }
+  // The period as inclusive calendar days of the report timezone, as the data-used strip and the date filter show it.
   function periodText() {
-    if (scope.since || scope.until) return 'Period ' + (scope.since ? fmtTime(scope.since) : 'start of the data') + ' to ' + (scope.until ? fmtTime(scope.until) : 'latest record');
+    if (scope.since || scope.until) {
+      var last = scope.until ? dayKey(new Date(Date.parse(scope.until) - 1).toISOString()) : null;
+      return 'Period ' + (scope.since ? dayKey(scope.since) || fmtTime(scope.since) : 'start of the data') + ' to ' +
+        (scope.until ? last || fmtTime(scope.until) : 'latest record') + ' (' + tzName + ' days)';
+    }
     var days = uniq(requests.map(function (x) { return x.day; }).filter(Boolean));
     return days.length ? 'All collected data, ' + days[0] + ' to ' + days[days.length - 1] : 'All collected data';
   }
   // "6 sessions, 3 subagents" for a list of per-session rows.
   function sessionCountText(list) {
-    var info = withInfo(list, IDX), subs = info.filter(function (r) { return r.role === 'subagent'; }).length;
-    return plural(info.length - subs, 'session') + (subs ? ' + ' + plural(subs, 'subagent') : '');
+    var c = countSessions(list, IDX);
+    return plural(c.mains, 'session') + (c.subagents ? ' + ' + plural(c.subagents, 'subagent') : '');
   }
   function renderOverviewHeader() {
     var s = obj(report.summary);
@@ -1213,8 +1268,10 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     row('Report type', du.command === 'demo' ? 'Demo (synthetic data)' : (du.command === 'session' ? 'Session report' : 'Usage report (period)'));
     row('Agents', Array.isArray(du.agents) && du.agents.length ? du.agents.map(agentName).join(', ') : 'Unknown');
     if (du.sessions_included) row('Sessions included', includedText(du.sessions_included));
-    row('Files', fmtInt(du.files_parsed) + ' read of ' + fmtInt(du.files_seen) + ' found');
-    row('Rows', fmtInt(du.rows_seen) + ' read; ' + fmtInt(du.malformed_rows) + ' malformed');
+    // Source files are scanned whole: with a date range these counts cover every date in the sources.
+    var scanned = scope.since || scope.until ? ' (all dates in the sources)' : '';
+    row('Files', fmtInt(du.files_parsed) + ' read of ' + fmtInt(du.files_seen) + ' found' + scanned);
+    row('Rows', fmtInt(du.rows_seen) + ' read; ' + fmtInt(du.malformed_rows) + ' malformed' + scanned);
     var roots = rows(du.source_roots);
     if (roots.length) row('Source roots', roots.map(function (r) { return text(r.agent) + ': ' + trunc(text(r.path), 160); }).join('; '));
     else if (scope.share) row('Source roots', 'Hidden in share mode');
@@ -1356,7 +1413,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   function sessionCell(r) {
     if (r.isTotal) return text(r.label);
     var named = hasTitle(r.title) ? text(r.title) : 'Session ' + shortId(r.session_id);
-    var link = el('a', { href: routeFor(r.key), class: 'session-link', title: 'Open the Session view of ' + text(r.key) }, trunc(named, 90));
+    var link = el('a', { href: routeFor(r.key), class: 'session-link open-link', title: 'Open the Session view of ' + text(r.key) }, trunc(named, 90));
     var extra = [];
     if (r.subagents) extra.push(el('span', { class: 'pill', text: '+' + plural(r.subagents, 'subagent') }));
     if (r.role === 'branch') {
@@ -1401,7 +1458,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     var block = el('div');
     if (!sorted.length) { block.appendChild(empty('No ' + kind + ' observed in this selection.')); return block; }
     block.appendChild(barList(sorted.slice(0, 10).map(function (r) {
-      return { label: text(r.name), value: r.estimated_tokens, note: plural(r.calls, 'call') + ' - ' + text(r.agent) +
+      return { label: toolLabel(r.name), title: text(r.name), value: r.estimated_tokens, note: plural(r.calls, 'call') + ' - ' + text(r.agent) +
         (kind === 'skills' && isNum(r.loaded_chars) ? ' - loaded text ' + fmtInt(r.loaded_chars) + ' characters' : '') };
     }), title + ' by estimated visible tokens', fmtCompact, kind === 'tools' ? 'c3' : 'c2'));
     var columns = [
@@ -1420,7 +1477,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     var total = { isTotal: true, name: 'Total (' + plural(sorted.length, kind === 'skills' ? 'skill' : 'tool') + ')', calls: 0 };
     ['argument_chars', 'result_chars', 'estimated_tokens', 'loaded_chars'].forEach(function (f) { total[f] = sumKnown(sorted, function (r) { return r[f]; }); });
     sorted.forEach(function (r) { if (isNum(r.calls)) total.calls += r.calls; });
-    block.appendChild(dataTable(title + ' (visible content proxies)', columns, sorted, 15, total));
+    block.appendChild(dataTable(title + ' (visible content size, not billed cost)', columns, sorted, 15, total));
     if (kind === 'skills') {
       block.appendChild(note('Loaded skill text is the skill\'s text in the latest context, from the Claude Code request log. Unknown means it was not measured: the estimate then covers only the skill tool\'s own output, often a short acknowledgement, not the skill\'s size.'));
     }
@@ -1457,7 +1514,9 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       ctxs.forEach(function (c, i) {
         var info = IDX.byKey[sessionKey(c)] || { role: 'main', session_id: c.session_id, title: c.title };
         var sub = sessionKey(c) !== d.key;
-        var label = sub ? '   └ ' + sessionName(info) + ' (' + shortId(c.session_id) + ')'
+        // An unlabeled subagent is already named by its short ID.
+        var named = hasTitle(info.description) || hasTitle(info.agent_type);
+        var label = sub ? '   └ ' + sessionName(info) + (named ? ' (' + shortId(c.session_id) + ')' : '')
           : sessionText(info.title || c.title, c.session_id, 60);
         var option = el('option', { value: String(i), text: label + ' - ' + fmtTime(c.observed_at) });
         if (i === index) option.selected = true;
@@ -1465,11 +1524,25 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       });
       select.addEventListener('change', function () { drawContext(holder, ctxs[Number(select.value)]); });
       body.appendChild(el('div', { class: 'field inline no-print' }, el('label', { for: 'context-select', text: 'Session shown' }), select));
+      // The session tree opens a subagent's context here.
+      d.showContext = function (key) {
+        var i = ctxs.findIndex(function (c) { return sessionKey(c) === key; });
+        if (i < 0) return false;
+        select.value = String(i);
+        drawContext(holder, ctxs[i]);
+        scrollToSection('context');
+        return true;
+      };
     }
     body.appendChild(holder);
     drawContext(holder, ctxs[index]);
   }
 
+  var RETENTION = { 'recorded-visible-history': 'History after the last compaction is visible',
+    'unknown-after-compaction': 'History kept after compaction is unknown' };
+  function retentionText(v) { return RETENTION[v] || (hasId(v) ? 'Retention: ' + text(v) : 'Retention unknown'); }
+  var QUALITY = { reported: 'size measured by the agent', unavailable: 'size not measured', estimated: 'size estimated' };
+  function qualityText(v) { return QUALITY[v] || 'quality ' + text(v); }
   function drawContext(holder, c) {
     holder.textContent = '';
     var used = isNum(c.used_tokens) ? c.used_tokens : null;
@@ -1485,13 +1558,14 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
 
     holder.appendChild(el('div', { class: 'cards' },
       card('Measured context', fmtInt(used), basisLabel(c.basis), { accent: 'teal' }),
-      card('Context window', fmtInt(win), occupancy),
+      card('Context window', fmtInt(win), win === null ? 'Window size not recorded in this agent\'s logs' : occupancy),
       card('Free space', used !== null && win !== null ? fmtInt(Math.max(0, win - used)) : 'Unknown',
-        used !== null && win !== null && used > win ? 'Measured use exceeds the window by ' + fmtInt(used - win) + '; the window size may be stale' : 'Window minus measured context'),
-      card('Compactions', fmtInt(compactions), 'Retention: ' + text(c.retention_status), { accent: 'purple' })));
+        used !== null && win !== null && used > win ? 'Measured use exceeds the window by ' + fmtInt(used - win) + '; the window size may be stale'
+          : (win === null ? 'Needs the window size' : 'Window minus measured context')),
+      card('Compactions', fmtInt(compactions), retentionText(c.retention_status), { accent: 'purple' })));
     if (hasTitle(c.title)) holder.appendChild(el('h3', { class: 'session-title', text: text(c.title) }));
     holder.appendChild(el('p', { class: 'meta', text: 'Session ' + text(c.session_id) + ' - ' + text(c.agent) + ', ' + text(c.model) +
-      ' - observed ' + fmtTime(c.observed_at) + ' - quality ' + text(c.quality) }));
+      ' - observed ' + fmtTime(c.observed_at) + ' - ' + qualityText(c.quality) }));
     if (c.composition_source === 'request_log' || c.composition_source === 'request_log_partial') {
       var gaps = [];
       if (isNum(c.request_log_unresolved_messages) && c.request_log_unresolved_messages > 0) gaps.push(plural(c.request_log_unresolved_messages, 'message') + ' did not resolve, so conversation categories use visible rows where those are larger');
@@ -1667,6 +1741,27 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       out.push({ title: 'Largest tool content: ' + text(tools[0].name), evidence: fmtInt(tools[0].result_chars) + ' result characters across ' + plural(tools[0].calls, 'call') + ' (about ' + fmtInt(tools[0].estimated_tokens) + ' tokens of visible content).',
         action: 'Narrow repeated reads or bound result sizes. This measures visible text, not the tool\'s full causal cost.' });
     }
+    // The same checks as the period report, on this session tree's own rows only.
+    var recorded = d.contexts.reduce(function (a, c) { return a + (isNum(c.compactions) ? c.compactions : 0); }, 0);
+    if (recorded && !drops) {
+      out.push({ title: 'Compaction affects context interpretation', evidence: plural(recorded, 'recorded compaction') + ' in this session tree.',
+        action: 'Use the latest measured request and retained-history estimates; lifetime usage is a separate total.' });
+    }
+    var unverified = d.list.reduce(function (a, x) {
+      return a + (x.r.model_attribution === 'recorded' || x.r.model_attribution === 'user_override' ? 0 : reqCount(x.r));
+    }, 0);
+    if (unverified) {
+      out.push({ title: 'Confirm historical model routes', evidence: plural(unverified, 'request uses', 'requests use') + ' reported model labels without confirmed provider attribution.',
+        action: 'If GLM or another proxy served an Opus-labeled session, supply a confirmed attribution map before interpreting its API-equivalent cost.' });
+    }
+    if (isNum(s.unpriced_requests) && s.unpriced_requests > 0) {
+      out.push({ title: 'Pricing coverage is incomplete', evidence: plural(s.unpriced_requests, 'request has', 'requests have') + ' unknown models or billing dimensions.',
+        action: 'Supply a verified rate card or retain these requests as unpriced; the displayed cost covers only priced work.' });
+    }
+    if (d.contexts.some(function (c) { return isNum(c.unattributed_tokens) && c.unattributed_tokens < 0; })) {
+      out.push({ title: 'Visible estimate exceeds its measured anchor', evidence: 'At least one context estimate has a negative residual.',
+        action: 'Treat composition as uncertain: pruning, serialization and the heuristic can differ. Categories were not rescaled.' });
+    }
     return out;
   }
 
@@ -1677,8 +1772,13 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     body.appendChild(dataTable('Session tree', [
       { label: 'Session', cls: 'name-cell', value: function (r) {
         if (r.isTotal) return 'TOTAL';
-        if (r.isMain) return [el('span', { class: 'tree-main', text: sessionName(r.info) }), ' ', el('span', { class: 'session-id', text: shortId(r.session_id) })];
-        return [el('span', { class: 'tree-sub' }, '└ ', subagentLabel(r.info)), ' ', el('span', { class: 'session-id', text: shortId(r.session_id) })];
+        // An untitled session or unlabeled subagent is already named by its short ID, so the ID is not repeated.
+        var id = el('span', { class: 'session-id', text: shortId(r.session_id) });
+        if (r.isMain) return [el('span', { class: 'tree-main', text: sessionName(r.info) }), hasTitle(r.info.title) ? ' ' : null, hasTitle(r.info.title) ? id : null];
+        var label = subagentLabel(r.info), named = hasTitle(r.info.description) || hasTitle(r.info.agent_type);
+        var hasCtx = d.contexts.some(function (c) { return sessionKey(c) === r.key; });
+        var name = hasCtx ? el('a', { href: '#context', class: 'session-link', 'data-context': r.key, title: 'Show this subagent\'s context' }, label) : label;
+        return el('span', { class: 'tree-sub' }, '└ ', name, named ? el('span', { class: 'session-id tree-id', text: shortId(r.session_id) }) : null);
       } },
       { label: 'Type', cls: 'nowrap', value: function (r) { return r.isTotal ? '' : r.isMain ? (r.info.role === 'branch' ? 'Main (branch)' : 'Main') : (hasTitle(r.info.agent_type) ? text(r.info.agent_type) : 'Subagent'); } },
       { label: 'Model', cls: 'nowrap', value: function (r) { return r.isTotal ? '' : text(r.model); } },
@@ -1730,11 +1830,22 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     ], series.slice().reverse(), 15));
   }
 
+  // The session a source file belongs to and its role: the per-session list behind the counts in Data used.
+  function sessionRoleText(r) {
+    var info = IDX.byKey[text(r.agent) + ':' + text(r.session_id)];
+    if (!info) return hasId(r.session_id) ? shortId(text(r.agent) + ':' + text(r.session_id)) + ', not in this report' : '-';
+    var own = info.role === 'subagent' ? subagentLabel(info) : sessionName(info);
+    var role = !IDX.hierarchy ? '' : info.role === 'subagent' ? ', subagent of ' + shortId(info.parent)
+      : info.role === 'branch' ? ', branch of ' + shortId(text(info.agent) + ':' + text(info.ancestor_session_id || ''))
+      : ', main session';
+    return trunc(own, 44) + role;
+  }
   function renderCoverage(sec, sources, warnings) {
     var body = sec.body;
     if (sources.length) {
       body.appendChild(dataTable('Sources', [
         { label: 'Source', value: function (r) { return trunc(text(r.id), 12); } },
+        { label: 'Session', value: sessionRoleText },
         { label: 'Agent', value: function (r) { return text(r.agent); } },
         { label: 'Device', value: function (r) { return text(r.device); } },
         { label: 'Origin', value: function (r) { return text(r.origin); } },
@@ -1769,13 +1880,14 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     ], warnings, 20));
   }
 
-  // showAttribution is false in a Session view drawn from a period report: that table covers the whole period.
-  function renderMethod(sec, showAttribution) {
+  // attribution holds the rows of this view's own scope; view is 'overview' or 'session'.
+  function renderMethod(sec, attribution, view) {
     var body = sec.body;
     var pricing = obj(report.pricing);
-    if (showAttribution) {
+    if (attribution.length) {
     body.appendChild(el('h3', {text: 'Provider and model attribution'}));
-    body.appendChild(note('Harness labels can hide GLM or another proxy route. Reported models are unverified reference comparisons. Confirm historical routes with an attribution map; provider mismatches remain unpriced. This table shows the full report scope.'));
+    body.appendChild(note('Harness labels can hide GLM or another proxy route. Reported models are unverified reference comparisons. Confirm historical routes with an attribution map; provider mismatches remain unpriced. ' +
+      (view === 'session' ? 'This table covers this session and its subagents.' : 'This table shows the full report scope.')));
     body.appendChild(dataTable('Provider and model attribution', [
       {label:'Agent', value:function(r){return text(r.agent);}},
       {label:'Provider', value:function(r){return text(r.provider);}},
@@ -1783,7 +1895,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       {label:'Effective model', value:function(r){return text(r.model);}},
       {label:'Basis', value:function(r){return text(r.model_attribution);}},
       {label:'Requests',num:true,value:function(r){return fmtInt(r.requests);}}
-    ], rows(report.attribution), 50));
+    ], attribution, 50));
     }
     body.appendChild(el('ul', { class: 'method' }, [
       'Input tokens include cache reads and cache writes; ordinary input is input minus both.',
@@ -1798,9 +1910,9 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       'Tool and skill figures are visible content sizes and invocation counts, not causal charges.',
       'Quota figures are provider observations with their own windows and resets.',
       'Subagents are grouped under the session that started them, labeled by their recorded description and type. A branch (fork) names the session it was branched from; its copied history is counted only in that ancestor.',
-      'The Session view shows one main session and its subagents only. The Overview lists main sessions, with subagent usage and cost included in their main session.',
-      'Filters recompute summary, trend, model, session and, when available, task figures from the embedded request rows. Without filters every figure equals the report totals in the JSON and Markdown files.'
-    ].map(function (s) { return el('li', { text: s }); })));
+      'The Session view shows one main session and its subagents only. The Overview lists main sessions, with subagent usage and cost included in their main session.'
+    ].concat(view === 'overview' ? ['Filters recompute summary, trend, model, session and, when available, task figures from the embedded request rows. Without filters every figure equals the report totals in the JSON and Markdown files.'] : [])
+      .map(function (s) { return el('li', { text: s }); })));
     var items = Array.isArray(pricing.sources) ? pricing.sources : (pricing.sources ? [pricing.sources] : []);
     var list = el('ul', { class: 'source-list' });
     items.forEach(function (item) {
@@ -1931,10 +2043,11 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     markPresets(range.lo, range.hi);
     return { node: bar, status: status };
   }
-  function statusText(v) {
-    if (!v.filtered) return 'No filter: showing report totals for all ' + fmtInt(requests.length) + ' request rows. Quotas, coverage and insights always show the full report.';
+  function statusText(v, quotas) {
+    var fixed = quotas ? 'Quotas, coverage and insights' : 'Coverage and insights';
+    if (!v.filtered) return 'No filter: showing report totals for all ' + fmtInt(requests.length) + ' request rows. ' + fixed + ' always show the full report.';
     var s = 'Filtered: ' + fmtInt(v.matched) + ' of ' + fmtInt(requests.length) + ' request rows. Summary, trend, sessions, models' +
-      (hasTask ? ', tasks' : '') + ' are recomputed; tools and skills follow the agent filter only. Quotas, coverage and insights are unfiltered.';
+      (hasTask ? ', tasks' : '') + ' are recomputed; tools and skills follow the agent filter only. ' + fixed + ' are unfiltered.';
     if (state.from || state.to) {
       var undated = requests.filter(function (x) { return x.day === null; }).length;
       if (undated) s += ' ' + fmtInt(undated) + ' rows without a timestamp are excluded by the date filter.';
@@ -1955,11 +2068,16 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   }
 
   // Every section of both views. A view mounts only its own sections, so no heading shows another view's scope.
+  // A dated report holds only the requests inside its period, so a Session view never calls them lifetime usage.
+  function bounded() { return Boolean(scope.since || scope.until); }
   function buildSections(isSession, d) {
-    var treeTitle = d && d.tree.subagents ? 'Lifetime usage of this session and its subagents' : 'Lifetime usage of this session';
+    var subject = d && d.tree.subagents ? 'this session and its subagents' : 'this session';
+    var treeTitle = bounded() ? 'Usage of ' + subject + ' in the report period' : 'Lifetime usage of ' + subject;
+    var sessionLead = bounded() ? 'Requests of this session tree inside the report period; earlier or later requests are not in this file. The current context is shown separately above.'
+      : LEADS.sessionSummary;
     return {
       context: section('context', 'Current context', LEADS.context),
-      summary: section('summary', isSession ? treeTitle : 'Summary', isSession ? LEADS.sessionSummary : LEADS.summary),
+      summary: section('summary', isSession ? treeTitle : 'Summary', isSession ? sessionLead : LEADS.summary),
       tree: section('tree', 'Session tree', LEADS.tree),
       growth: section('growth', 'Context growth over turns', LEADS.growth),
       trend: section('trend', 'Usage over time', LEADS.trend),
@@ -1971,7 +2089,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       quotas: section('quotas', 'Quotas', LEADS.quotas),
       insights: section('insights', isSession ? 'Session insights' : 'Insights'),
       asknext: section('asknext', 'Ask next', LEADS.asknext),
-      dataused: section('dataused', 'Data used', LEADS.dataused),
+      dataused: section('dataused', isSession && !isSessionReport ? 'Data used by the period report' : 'Data used', LEADS.dataused),
       coverage: section('coverage', 'Coverage and warnings'),
       method: section('method', 'Methodology and pricing')
     };
@@ -1980,7 +2098,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     var toc = document.getElementById('toc');
     toc.textContent = '';
     // Short navigation labels keep the section bar on one line; the full heading stays on each section.
-    var TOC_LABELS = { summary: isSession ? 'Lifetime usage' : 'Summary', tasks: 'Categories', context: 'Context', tree: 'Session tree',
+    var TOC_LABELS = { summary: isSession ? (bounded() ? 'Period usage' : 'Lifetime usage') : 'Summary', tasks: 'Categories', context: 'Context', tree: 'Session tree',
       growth: 'Context growth', asknext: 'Ask next', dataused: 'Data used', insights: 'Insights', coverage: 'Coverage & warnings', method: 'Methodology' };
     order.forEach(function (key) {
       if (extras[key]) { mainEl.appendChild(extras[key]); return; }
@@ -2001,8 +2119,12 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     var link = event.target && event.target.closest ? event.target.closest('a[href^="#"]') : null;
     if (!link) return;
     var href = link.getAttribute('href');
-    if (href === '#overview' || href.indexOf('#session=') === 0 || href === '#main') return;
+    if (href === '#overview' || href.indexOf('#session=') === 0) return;
     event.preventDefault();
+    // The skip link moves focus without touching the hash, which holds the view.
+    if (href === '#main') { mainEl.scrollIntoView({ block: 'start' }); mainEl.focus({ preventScroll: true }); return; }
+    var key = link.getAttribute('data-context');
+    if (key && currentView && currentView.showContext && currentView.showContext(key)) return;
     scrollToSection(href.slice(1));
   });
 
@@ -2015,6 +2137,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     });
     secs.trend.head.insertBefore(el('div', { class: 'segmented no-print', role: 'group', 'aria-label': 'Trend period' }, toggles), secs.trend.head.children[1] || null);
     var filters = buildFilters(update);
+    currentView = null;
     var classified = rows(report.tasks).some(function (t) { return text(t.label).toLowerCase() !== 'unclassified'; });
     var observed = rows(report.quotas).length || rows(report.quota_estimates).length;
     var order = ['strip', 'filters', 'summary', 'trend', 'sessions', 'models', 'tools', 'skills']
@@ -2028,7 +2151,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     renderDataUsed(secs.dataused, du);
     if (observed) renderQuotas(secs.quotas);
     renderCoverage(secs.coverage, rows(report.coverage), rows(report.warnings));
-    renderMethod(secs.method, true);
+    renderMethod(secs.method, rows(report.attribution), 'overview');
     var current = null;
     function update() {
       current = computeView();
@@ -2040,7 +2163,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
       var narrowed = isFiltered() && (state.model || state.from || state.to) ? 'Tools and skills follow the agent filter only; model and date filters do not apply to them.' : null;
       renderContributors(secs.tools, current.tools, 'tools', narrowed);
       renderContributors(secs.skills, current.skills, 'skills', narrowed);
-      if (filters.status) filters.status.textContent = statusText(current);
+      if (filters.status) filters.status.textContent = statusText(current, observed);
     }
     toggles.forEach(function (b) {
       b.addEventListener('click', function () { trendMode = b.getAttribute('data-mode'); renderTrend(secs.trend, current, toggles); });
@@ -2051,6 +2174,7 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   function renderSessionView(choice) {
     var d = sessionViewData(choice.key);
     d.focus = choice.focus;
+    currentView = d;
     renderSessionHeader(d);
     var secs = buildSections(true, d);
     var info = d.info, strip = [];
@@ -2075,21 +2199,36 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     renderGrowth(secs.growth, d);
     renderContributors(secs.tools, d.tools, 'tools', null);
     renderContributors(secs.skills, d.skills, 'skills', null);
-    var insights = sessionInsights(d);
-    if (isSessionReport) insights = insights.concat(rows(report.insights).filter(function (it) { return text(it.title).indexOf('Largest observed tool content') !== 0; }));
-    renderInsights(secs.insights, insights);
+    // Both Session views compute their insights from the session tree's own rows, so they always agree.
+    renderInsights(secs.insights, scope.share ? rows(report.insights) : sessionInsights(d));
     var prompts = isSessionReport ? promptsOf(report) : [
-      'Make a session report for ' + (scope.share ? 'this session' : 'session ' + shortId(info.session_id)) + ' with its context map',
+      'Make a standalone session report for ' + (scope.share ? 'this session' : 'session ' + shortId(info.session_id)) +
+        (d.contexts.length ? '' : ' with its context map'),
       'Compare this session with my average session this month'
     ].concat(d.tree.subagents ? ['Which subagent in this session cost the most, and why?'] : [],
       ['What fills this session\'s context, and how can I shrink it?']);
     renderAskNext(secs.asknext, prompts);
     renderDataUsed(secs.dataused, DATA_USED, isSessionReport ? null : 'This session comes from a period report. The panel describes that whole report; the sections above show only this session and its subagents.');
     renderCoverage(secs.coverage, d.sources, d.warnings);
-    renderMethod(secs.method, isSessionReport);
+    // A drill-down's attribution table covers this session tree only, like every other section of the view.
+    renderMethod(secs.method, isSessionReport ? rows(report.attribution) : attributionOf(d.list), 'session');
+  }
+  function attributionOf(list) {
+    var map = {}, out = [];
+    list.forEach(function (x) {
+      var r = x.r, key = [r.agent, r.provider || 'unverified provider', r.reported_model || r.model || 'unknown', r.model || 'unknown',
+        r.model_attribution || 'reported'].map(text).join('\u0000');
+      if (!map[key]) {
+        var parts = key.split('\u0000');
+        map[key] = { agent: parts[0], provider: parts[1], reported_model: parts[2], model: parts[3], model_attribution: parts[4], requests: 0 };
+        out.push(map[key]);
+      }
+      map[key].requests += reqCount(r);
+    });
+    return out.sort(function (a, b) { return b.requests - a.requests; });
   }
 
-  var shown = null;
+  var shown = null, currentView = null;
   function render(force) {
     var choice = chooseView(report, window.location.hash, IDX);
     var id = choice.view + ':' + (choice.key || '') + ':' + (choice.focus || '');

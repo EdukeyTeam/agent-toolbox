@@ -260,7 +260,8 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--format", default="html,json", help="Comma list of html, json, md, docx, or all (default html,json). "
                        "report.json is always written with any report, because the agent reads it")
         p.add_argument("--input", type=Path)
-        p.add_argument("--agent", choices=AGENTS, default="claude")
+        p.add_argument("--agent", choices=AGENTS, help="Owning agent of a snapshot export (snapshot only; default claude). "
+                       "To report one agent, pass only its --source AGENT=PATH")
         p.add_argument("--session", dest="session_id")
         p.add_argument("--current", action="store_true")
         p.add_argument("--since", help="Inclusive date/time in --timezone")
@@ -288,6 +289,9 @@ def main(argv: list[str] | None = None) -> int:
             args.session_id = args.session_id or os.environ.get("CODEX_THREAD_ID")
             if not args.session_id:
                 raise ValueError("Current session identity is unavailable; provide --session and a source")
+        if args.agent and args.command != "snapshot":
+            # Silently reporting every agent would answer "only Codex" with all agents.
+            raise ValueError("--agent applies to snapshot only; select one agent with --source AGENT=PATH")
         if args.command == "session" and not args.session_id:
             raise ValueError("Session inspection requires --session ID or --current")
         if args.input and args.source:
@@ -305,8 +309,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "snapshot" and not args.input:
                 raise ValueError("Snapshot requires --input owning-agent-export.json")
             raw = capture_codex() if args.command == "capture-codex" else json.loads(guarded_path(str(args.input)).read_text(encoding="utf-8-sig"))
-            data = native_snapshot(raw, "codex" if args.command == "capture-codex" else args.agent, args.account)
-            roots = [{"agent": "codex" if args.command == "capture-codex" else args.agent,
+            snapshot_agent = "codex" if args.command == "capture-codex" else args.agent or "claude"
+            data = native_snapshot(raw, snapshot_agent, args.account)
+            roots = [{"agent": snapshot_agent,
                       "path": "codex app-server" if args.command == "capture-codex" else str(args.input)}]
         else:
             from usage_collectors import collect

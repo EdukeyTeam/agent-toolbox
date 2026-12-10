@@ -141,6 +141,7 @@ class Ledger:
         self.connection.execute("BEGIN IMMEDIATE")
         try:
             refreshed = {r["id"] for r in value["sources"] if r.get("files_parsed") == 1}
+            branches = {(s.get("agent"), s.get("session_id")) for s in value["sessions"] if s.get("role") == "branch"}
             if refreshed:
                 for key, raw in self.connection.execute("SELECT id,data FROM usage_analytics_records WHERE kind='warnings'").fetchall():
                     if json.loads(raw).get("source_id") in refreshed:
@@ -154,6 +155,14 @@ class Ledger:
                         older[kind] = [json.loads(previous[0])]
                         newer[kind] = [row]
                         row = merge(older, newer)[kind][0]
+                        stored, fresh = older[kind][0], newer[kind][0]
+                        if (kind == "usage" and stored.get("agent") == "claude" and fresh.get("session_id")
+                                and (stored.get("agent"), stored.get("session_id")) in branches
+                                and stored.get("session_id") != fresh.get("session_id")):
+                            # A Claude Code request is identified once across copies of a transcript. A collector
+                            # version without branches could record a request copied into a branch under that branch;
+                            # it belongs to the session the current collector records it under.
+                            row.update(session_id=fresh["session_id"], parent_session_id=fresh.get("parent_session_id"))
                     self.connection.execute("INSERT INTO usage_analytics_records VALUES (?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data",
                                             (kind, row["id"], json.dumps(row, allow_nan=False)))
             self.connection.commit()
