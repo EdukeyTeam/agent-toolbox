@@ -458,7 +458,8 @@ def build_report(data: dict[str, Any], card: dict[str, Any], *, since: str | Non
     # A session report covers the selected session and every subagent below it, however deep the spawn chain.
     tree_ids = _descendants(data, session_id) if session_id else set()
     def session_scope(row):
-        return not session_id or row.get("session_id") in tree_ids or row.get("parent_session_id") in tree_ids
+        return (not session_id or (row.get("agent"), row.get("session_id")) in tree_ids
+                or (row.get("agent"), row.get("parent_session_id")) in tree_ids)
     def in_scope(row, time_key="timestamp", account_scope=False):
         if not account_scope and not session_scope(row):
             return False
@@ -709,13 +710,16 @@ def _align_branch_rows(data: dict[str, Any]) -> None:
                       else row for row in data[kind]]
 
 
-def _descendants(data: dict[str, Any], session_id: str) -> set[str]:
-    """The session and every subagent below it, following recorded parents; a parent cycle cannot loop."""
-    children: dict[str, set[str]] = defaultdict(set)
-    for row in data["sessions"] + data["usage"] + data["contexts"]:
+def _descendants(data: dict[str, Any], session_id: str) -> set[tuple[Any, str]]:
+    """The selected session and every subagent below it, following recorded parents within the same agent; a parent
+    cycle cannot loop. IDs are paired with the agent, so a same-named session of another agent stays apart."""
+    children: dict[tuple[Any, str], set[tuple[Any, str]]] = defaultdict(set)
+    rows = data["sessions"] + data["usage"] + data["contexts"]
+    for row in rows:
         if row.get("parent_session_id") and row.get("session_id"):
-            children[row["parent_session_id"]].add(row["session_id"])
-    seen, stack = {session_id}, [session_id]
+            children[(row.get("agent"), row["parent_session_id"])].add((row.get("agent"), row["session_id"]))
+    seen: set[tuple[Any, str]] = {(row.get("agent"), session_id) for row in rows if row.get("session_id") == session_id}
+    stack = list(seen)
     while stack:
         for child in children.get(stack.pop(), ()):
             if child not in seen:

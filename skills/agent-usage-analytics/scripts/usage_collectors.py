@@ -358,8 +358,38 @@ def codex_lineage(meta: JSON) -> tuple[object, object, JSON, object]:
     return parent or (fork if kind is not None else None), None, spawn, kind
 
 
+def _codex_tree(path: Path, selected: str) -> set[str]:
+    """The selected Codex session and every subagent below it, however deep, from rollout metadata alone.
+
+    Subagents have their own UUID filenames and can spawn subagents in turn. Only the first line of each rollout is
+    read; a branch of the selected session is a separate session and is not part of the tree."""
+    roots = [p for p in (path / "sessions", path / "archived_sessions") if p.is_dir()]
+    if path.name in ("sessions", "archived_sessions"):
+        roots = [path]
+    children: dict[object, list[str]] = defaultdict(list)
+    for root in roots:
+        for candidate in root.glob("**/*.jsonl"):
+            if not candidate.is_file() or candidate.is_symlink():
+                continue
+            try:
+                with candidate.open(encoding="utf-8-sig") as stream:
+                    first = obj(json.loads(stream.readline()))
+            except (OSError, ValueError, UnicodeError):
+                continue
+            payload = obj(first.get("payload")) if first.get("type") == "session_meta" else {}
+            if payload.get("id"):
+                children[codex_lineage(payload)[0]].append(str(payload["id"]))
+    tree, stack = {str(selected)}, [str(selected)]
+    while stack:
+        for sid in children.get(stack.pop(), ()):
+            if sid not in tree:
+                tree.add(sid)
+                stack.append(sid)
+    return tree
+
+
 def _codex(path: Path, data: JSON, source: JSON, device: str, account: str,
-           selected: str | None) -> None:
+           tree: set[str] | None) -> None:
     # First pass retains metadata/numbers only, so replay ownership and forward model
     # joins are known without retaining an entire transcript in memory.
     meta: JSON = {}
@@ -383,8 +413,8 @@ def _codex(path: Path, data: JSON, source: JSON, device: str, account: str,
                 first_native = line, p
     sid = identifier(pick(meta, "id", "session_id", "thread_id"), path.stem)
     parent, ancestor, spawn, kind = codex_lineage(meta)
-    # A session report covers the selected session and its subagents; a branch of it is a separate session.
-    if selected and sid != selected and parent != selected:
+    # A session report covers the selected session and every subagent below it; a branch of it is a separate session.
+    if tree is not None and sid not in tree and parent not in tree:
         return
     source["session_id"] = sid
     # Re-reading a stream is intentional, but parsing coverage counts source rows once.
@@ -1527,6 +1557,8 @@ def _discover(agent: str, path: Path, selected: str | None) -> list[Path]:
         elif (path / "usage.json").is_file() or (path / "signals.json").is_file():
             roots = [path]
         patterns = ("**/usage.json", "**/signals.json")
+    tree = (_codex_tree(path, selected) if agent == "codex" and selected
+            and re.fullmatch(r"[a-fA-F0-9-]{36}", str(selected)) else None)
     found: set[Path] = set()
     for root in roots:
         for pattern in patterns:
@@ -1537,15 +1569,15 @@ def _discover(agent: str, path: Path, selected: str | None) -> list[Path]:
                     if (selected and agent == "codex" and
                             re.fullmatch(r"[a-fA-F0-9-]{36}", selected) and
                             candidate.name.startswith("rollout-") and selected not in candidate.stem):
-                        # Children have their own UUID filenames. Inspect only
+                        # Subagents have their own UUID filenames and spawn subagents in turn. Inspect only
                         # metadata rather than parsing unrelated full rollouts.
                         related = False
                         try:
                             with candidate.open(encoding="utf-8-sig") as stream:
                                 first = obj(json.loads(stream.readline()))
                             p = obj(first.get("payload")) if first.get("type") == "session_meta" else {}
-                            # Subagents belong to the selected session; a branch of it does not.
-                            related = codex_lineage(p)[0] == selected or p.get("id") == selected
+                            # The selected session and every subagent below it; a branch of it does not.
+                            related = p.get("id") in tree
                         except (OSError, ValueError, UnicodeError):
                             pass
                         if not related:
@@ -1588,11 +1620,12 @@ def collect(agent: str, path: Path, device: str = "local", account: str = "local
         return data
     sql: list[tuple[Path, JSON]] = []
     event_sessions: set[str] = set()
+    codex_tree = _codex_tree(path, session) if agent == "codex" and session else None
     for file in files:
         source = source_info(file, agent, device, origin="imported" if agent == "agy" else "local")
         data["sources"].append(source)
         if agent == "codex":
-            _codex(file, data, source, device, account, session)
+            _codex(file, data, source, device, account, codex_tree)
         elif agent == "claude":
             _claude(file, data, source, device, account, session)
         elif agent == "copilot":

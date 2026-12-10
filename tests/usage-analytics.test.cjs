@@ -491,3 +491,21 @@ test('dashboard: the skip link keeps the view, legacy session reports keep their
   assert.match(source, /var legacy = isSessionReport && !IDX\.hierarchy;/);
   assert.match(source, /var gaps = isSessionReport \? obj\(report\.summary\)\.accounting_gap_observations : gapCount\(warnings\);/);
 });
+
+test('view model: a report for a subagent covers what it spawned, and growth plots single requests only', () => {
+  const { sessionIndex, treeMembers, growthSeries } = viewModel();
+  const rep = { mode: 'session', scope: { session_id: 'mid' }, contexts: [], requests: [], sessions: [
+    { agent: 'claude', session_id: 'mid', role: 'subagent', parent_session_id: 'root', agent_type: 'Plan' },
+    { agent: 'claude', session_id: 'leaf', role: 'subagent', parent_session_id: 'mid', agent_type: 'Explore' }]
+    .map((s) => Object.assign(usageRow(s.agent, s.session_id, 1, 1), s)) };
+  const idx = sessionIndex(rep);
+  assert.deepEqual(Array.from(treeMembers(idx, 'claude:mid')), ['claude:mid', 'claude:leaf'],
+    'the selected subagent heads its own tree even though its main session is only a placeholder');
+  const point = (t, input, extra) => Object.assign({ agent: 'claude', session_id: 'mid', timestamp: `2026-11-02T08:${t}:00Z`, input_tokens: input }, extra || {});
+  const rows = [point('10', 20000), point('20', 10000), point('30', 300000, { unit: 'session', request_count: 20 })];
+  assert.deepEqual(growthSeries(rows, 'claude:mid').map((g) => g.value), [20000, 10000],
+    'a session total is not one prompt and cannot mark a compaction');
+  const source = dashboardSource();
+  assert.match(source, /renderInsights\(secs\.insights, sessionInsights\(d\)\);/);
+});
+

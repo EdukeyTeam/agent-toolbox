@@ -547,9 +547,20 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   }
   // The main session first, then every subagent below it in a stable order.
   function treeMembers(idx, mainKey) {
-    return [mainKey].concat(Object.keys(idx.byKey).filter(function (k) {
-      return k !== mainKey && idx.byKey[k].role === 'subagent' && mainKeyOf(idx, k) === mainKey;
-    }).sort());
+    // Walk up from each subagent and stop at mainKey, so a report for a subagent covers what it spawned in turn,
+    // even when its own main session is only a placeholder here.
+    function below(k) {
+      var seen = {}, cur = k;
+      while (!seen[cur]) {
+        seen[cur] = true;
+        var s = idx.byKey[cur];
+        if (!s || s.role !== 'subagent' || !s.parent) return false;
+        if (s.parent === mainKey) return true;
+        cur = s.parent;
+      }
+      return false;
+    }
+    return [mainKey].concat(Object.keys(idx.byKey).filter(function (k) { return k !== mainKey && below(k); }).sort());
   }
   function parseRoute(hash) {
     var m = /^#?session=(.+)$/.exec(typeof hash === 'string' ? hash : '');
@@ -654,8 +665,14 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   }
   // Prompt size per request of one session (input includes cache reads and writes), in request order. A fall of more
   // than 30% from the previous request marks a likely compaction.
+  // One prompt size per point: a session or turn aggregate stands for several requests and is not one of them.
+  function perRequest(r) {
+    return (!hasId(r.unit) || r.unit === 'request') && !(isNum(r.request_count) && r.request_count > 1);
+  }
   function growthSeries(reqRows, key) {
-    var list = reqRows.filter(function (r) { return sessionKey(r) === key && isNum(r.input_tokens); }).slice();
+    var list = reqRows.filter(function (r) {
+      return sessionKey(r) === key && isNum(r.input_tokens) && perRequest(r);
+    }).slice();
     list.sort(function (a, b) {
       var x = typeof a.timestamp === 'string' ? a.timestamp : '\uffff', y = typeof b.timestamp === 'string' ? b.timestamp : '\uffff';
       return x < y ? -1 : (x > y ? 1 : 0);
@@ -1791,7 +1808,15 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
   // A small line chart of prompt size by request, with likely compactions marked.
   function renderGrowth(sec, d) {
     var body = sec.body, series = d.growth;
-    if (series.length < 2) { body.appendChild(empty('Too few measured requests to show growth.', 'The chart needs at least two requests of the main session with input counts.')); return; }
+    var totals = d.list.some(function (x) {
+      return sessionKey(x.r) === d.tree.main.key && isNum(x.r.input_tokens) && !perRequest(x.r);
+    });
+    if (series.length < 2) {
+      body.appendChild(empty(totals ? 'Context growth needs one point per request.' : 'Too few measured requests to show growth.',
+        totals ? 'This report holds session or turn totals for the main session, so the prompt size of a single request cannot be plotted.'
+          : 'The chart needs at least two requests of the main session with input counts.'));
+      return;
+    }
     var W = 760, H = 240, ml = 62, mr = 14, mt = 14, mb = 34, pw = W - ml - mr, ph = H - mt - mb;
     var peak = series.reduce(function (a, g) { return Math.max(a, g.value); }, 0);
     var top = niceMax(peak > 0 ? peak : 1);
@@ -2200,7 +2225,8 @@ footer { color: var(--faint); font-size: .8rem; padding: 0 20px 32px; text-align
     renderContributors(secs.tools, d.tools, 'tools', null);
     renderContributors(secs.skills, d.skills, 'skills', null);
     // Both Session views compute their insights from the session tree's own rows, so they always agree.
-    renderInsights(secs.insights, scope.share ? rows(report.insights) : sessionInsights(d));
+    // Both Session views compute their insights from this tree's own rows, which share mode has already pseudonymized.
+    renderInsights(secs.insights, sessionInsights(d));
     var prompts = isSessionReport ? promptsOf(report) : [
       'Make a standalone session report for ' + (scope.share ? 'this session' : 'session ' + shortId(info.session_id)) +
         (d.contexts.length ? '' : ' with its context map'),

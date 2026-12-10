@@ -147,6 +147,10 @@ class LegacyLedger(unittest.TestCase):
 
 
 class SessionCounts(unittest.TestCase):
+    setUp = fixtures.CollectorTests.setUp
+    tearDown = fixtures.CollectorTests.tearDown
+    write = fixtures.CollectorTests.write
+
     def test_period_counts_only_sessions_with_usage_and_never_adopts_undated_sessions(self):
         data = normalize_import({"schema_version": 1, "usage": [usage("busy", 100, at="2026-11-03T10:00:00Z")], "sessions": [
             {"agent": "claude", "session_id": "busy", "start": "2026-11-03T09:00:00Z", "end": "2026-11-03T11:00:00Z"},
@@ -203,6 +207,34 @@ class SessionCounts(unittest.TestCase):
         self.assertEqual([r["session_id"] for r in session_tree(report)][0], "main")
         self.assertEqual(len(session_tree(report)), 3)
         build_report(data, load_rates(), session_id="loop-a")
+
+    def test_codex_session_report_collects_subagents_to_any_depth(self):
+        grand = "44444444-4444-4444-8444-444444444444"
+        self.write(f".codex/sessions/rollout-{PARENT}.jsonl", [meta(PARENT), turn(), snapshot(cx_counts(100))])
+        self.write(f".codex/sessions/rollout-{CHILD}.jsonl", [
+            meta(CHILD, source={"subagent": {"thread_spawn": {"parent_thread_id": PARENT, "depth": 1}}}), turn(), snapshot(cx_counts(50))])
+        self.write(f".codex/sessions/rollout-{grand}.jsonl", [
+            meta(grand, source={"subagent": {"thread_spawn": {"parent_thread_id": CHILD, "depth": 2}}}), turn(), snapshot(cx_counts(30))])
+        self.write(f".codex/sessions/rollout-{FORK}.jsonl", [meta(FORK, forked_from_id=PARENT), turn(), snapshot(cx_counts(70))])
+        selected = collect("codex", self.root / ".codex", session=PARENT)
+        self.assertEqual({s["session_id"] for s in selected["sessions"]}, {PARENT, CHILD, grand}, "a grandchild is not dropped")
+        with tempfile.TemporaryDirectory() as out, contextlib.redirect_stdout(io.StringIO()):
+            code = main(["session", "--source", f"codex={self.root / '.codex'}", "--session", PARENT, "--out", out])
+            self.assertEqual(code, 0)
+            report = json.loads((Path(out) / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(s["session_id"] for s in report["sessions"]), sorted([CHILD, PARENT, grand]))
+        self.assertEqual(report["summary"]["requests"], 3)
+
+    def test_session_report_keeps_a_same_named_session_of_another_agent_apart(self):
+        data = normalize_import({"schema_version": 1, "usage": [usage("main", 100), usage("worker", 50, parent="main"),
+            usage("worker", 900, agent="codex", rid="codex-worker")], "sessions": [
+            {"agent": "claude", "session_id": "main", "role": "main"},
+            {"agent": "claude", "session_id": "worker", "parent_session_id": "main", "role": "subagent"},
+            {"agent": "codex", "session_id": "worker", "role": "main"}]})
+        report = build_report(data, load_rates(), session_id="main")
+        self.assertEqual({(s["agent"], s["session_id"]) for s in report["sessions"]},
+                         {("claude", "main"), ("claude", "worker")}, "an unrelated Codex session with the same ID stays apart")
+        self.assertEqual(report["summary"]["input_tokens"], 150)
 
     def test_branch_ancestor_from_another_agent_is_not_in_scope(self):
         data = normalize_import({"schema_version": 1, "usage": [usage("x", 100, agent="codex"), usage("br", 10)], "sessions": [
