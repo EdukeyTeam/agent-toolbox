@@ -880,7 +880,7 @@ def next_prompts(report: dict[str, Any], roles: dict[tuple, str]) -> list[str]:
             (top_agent, top_sid), _ = max(tree_cost.items(), key=lambda item: item[1])
             sid = str(top_sid or "")
             prompts.append("Analyze the most expensive session in detail" +
-                           ("" if share else f" ({top_agent}:{sid[:8] if len(sid) > 12 else sid})"))
+                           ("" if share else f" ({top_agent}:{sid})"))
         prompts.append("Which tools and skills add the most to my context?")
     if not share:
         prompts.append("Make a share version of this report for a course")

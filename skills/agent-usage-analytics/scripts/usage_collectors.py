@@ -377,8 +377,11 @@ def _codex_tree(path: Path, selected: str) -> set[str]:
             except (OSError, ValueError, UnicodeError):
                 continue
             payload = obj(first.get("payload")) if first.get("type") == "session_meta" else {}
-            if payload.get("id"):
-                children[codex_lineage(payload)[0]].append(str(payload["id"]))
+            # The collector reads a rollout's own ID from id, session_id or thread_id; malformed metadata in an
+            # unrelated rollout must not stop the report, so IDs are validated before they become keys.
+            own = identifier(pick(payload, "id", "session_id", "thread_id"), "")
+            if own:
+                children[identifier(codex_lineage(payload)[0], "")].append(own)
     tree, stack = {str(selected)}, [str(selected)]
     while stack:
         for sid in children.get(stack.pop(), ()):
@@ -1577,7 +1580,7 @@ def _discover(agent: str, path: Path, selected: str | None) -> list[Path]:
                                 first = obj(json.loads(stream.readline()))
                             p = obj(first.get("payload")) if first.get("type") == "session_meta" else {}
                             # The selected session and every subagent below it; a branch of it does not.
-                            related = p.get("id") in tree
+                            related = identifier(pick(p, "id", "session_id", "thread_id"), "") in tree
                         except (OSError, ValueError, UnicodeError):
                             pass
                         if not related:

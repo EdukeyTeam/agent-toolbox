@@ -802,12 +802,15 @@ def _tree_md(report: dict) -> list[str]:
              "total_tokens": _sum_known(row_total(r) for r in tree),
              "cost_lower_usd": _sum_known(_known_cost(r, "cost_lower_usd") for r in tree),
              "cost_upper_usd": _sum_known(_known_cost(r, "cost_upper_usd") for r in tree)}
-    # A sum that leaves out unknown rows is a subtotal of the known rows, and says so.
-    partial = total["cost_lower_usd"] is not None and any(_known_cost(r, "cost_lower_usd") is None for r in tree)
-    body.append(["TOTAL (priced rows only)" if partial else "TOTAL", "", "", fmt_int(total["requests"]), fmt_int(total["total_tokens"]),
+    # A sum that leaves out unpriced requests, a whole row or part of one, is a subtotal of the priced requests and
+    # says so. A session that switched from a priced model to an unpriced one is still incomplete.
+    def incomplete(r: dict[str, Any]) -> bool:
+        return _known_cost(r, "cost_lower_usd") is None or (_num(r.get("unpriced_requests")) or 0) > 0
+    partial = total["cost_lower_usd"] is not None and any(incomplete(r) for r in tree)
+    body.append(["TOTAL (priced requests only)" if partial else "TOTAL", "", "", fmt_int(total["requests"]), fmt_int(total["total_tokens"]),
                  fmt_cost(total["cost_lower_usd"], total["cost_upper_usd"]), "100.0%" if total["cost_lower_usd"] else UNKNOWN])
-    return lines + table(["Session", "Type", "Model", "Requests", "Total tokens", "API-equivalent cost", "Share of tree cost"],
-                         body, {3, 4, 5, 6})
+    return lines + table(["Session", "Type", "Model", "Requests", "Total tokens", "API-equivalent cost",
+                          "Share of priced cost" if partial else "Share of tree cost"], body, {3, 4, 5, 6})
 
 
 def _ask_next_md(report: dict) -> list[str]:

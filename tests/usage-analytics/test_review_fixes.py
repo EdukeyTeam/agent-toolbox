@@ -67,6 +67,22 @@ class BranchCopies(unittest.TestCase):
         self.assertEqual(names, [("skill", "write-adr"), ("tool", "Read"), ("tool", "Skill")])
 
 
+    def test_codex_session_report_survives_malformed_parent_ids_in_unrelated_rollouts(self):
+        bad = {"type": "session_meta", "timestamp": T0, "payload": {"id": FORK, "source": {
+            "subagent": {"thread_spawn": {"parent_thread_id": {"bad": 1}}}}}}
+        self.write(f".codex/sessions/rollout-{FORK}.jsonl", [bad])
+        self.write(f".codex/sessions/rollout-{PARENT}.jsonl", [meta(PARENT), turn(), snapshot(cx_counts(100))])
+        data = collect("codex", self.root / ".codex", session=PARENT)
+        self.assertEqual([s["session_id"] for s in data["sessions"]], [PARENT])
+
+    def test_codex_subagent_rollout_naming_itself_with_thread_id_is_collected(self):
+        self.write(f".codex/sessions/rollout-{PARENT}.jsonl", [meta(PARENT), turn(), snapshot(cx_counts(100))])
+        self.write(f".codex/sessions/rollout-{CHILD}.jsonl", [
+            {"type": "session_meta", "timestamp": T0, "payload": {"thread_id": CHILD, "source": {
+                "subagent": {"thread_spawn": {"parent_thread_id": PARENT, "depth": 1}}}}}, turn(), snapshot(cx_counts(50))])
+        data = collect("codex", self.root / ".codex", session=PARENT)
+        self.assertEqual({s["session_id"] for s in data["sessions"]}, {PARENT, CHILD})
+
     def test_codex_replay_detection_reads_the_forked_rollout_not_the_spawn_parent(self):
         # A subagent spawned by PARENT whose history was copied from FORK: the replayed snapshots are FORK's.
         spawn = {"subagent": {"thread_spawn": {"parent_thread_id": PARENT, "depth": 1}}}
@@ -281,7 +297,21 @@ class PromptsAndMarkdown(unittest.TestCase):
         report = build_report(partial, load_rates(), session_id="main")
         tree = {r["session_id"]: r["tree_cost_share"] for r in session_tree(report)}
         self.assertEqual(tree, {"main": 100.0, "agent-a1": None}, "an unpriced subagent has an unknown share, not 0%")
-        self.assertIn("| TOTAL (priced rows only) |", render_markdown(report))
+        self.assertIn("| TOTAL (priced requests only) |", render_markdown(report))
+
+    def test_session_tree_markdown_marks_a_total_partial_when_part_of_a_session_is_unpriced(self):
+        data = normalize_import({"schema_version": 1, "usage": [
+            usage("main", 100), usage("main", 50, model="unpriced-model-x", rid="main-unpriced")],
+            "sessions": [{"agent": "claude", "session_id": "main", "role": "main"}]})
+        text = render_markdown(build_report(data, load_rates(), session_id="main"))
+        self.assertIn("| TOTAL (priced requests only) |", text)
+        self.assertIn("Share of priced cost", text)
+
+    def test_most_expensive_session_prompt_carries_the_full_session_id(self):
+        top = "88349cb5-129a-4815-9ba6-af69b8761e42"
+        data = normalize_import({"schema_version": 1, "usage": [usage(top, 500), usage("small-main", 10)], "sessions": [
+            {"agent": "claude", "session_id": top, "role": "main"}, {"agent": "claude", "session_id": "small-main", "role": "main"}]})
+        self.assertIn(f"Analyze the most expensive session in detail (claude:{top})", build_report(data, load_rates())["next_prompts"])
 
     def test_session_tree_markdown_shows_the_observed_model_not_the_alias(self):
         data = normalize_import({"schema_version": 1, "usage": [usage("main", 100), usage("agent-a1", 50, parent="main")],
