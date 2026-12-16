@@ -11,7 +11,7 @@ A short, condensed video of the finished feature, attached to its pull request. 
 
 ## Requirements
 
-- `playwright-cli` with its video commands. Read the playwright-cli skill's `references/video-recording.md` for `video-start`, `video-chapter`, `video-stop`, cursor options and hero scripts; this skill does not repeat them.
+- `playwright-cli` with its video commands. Read the playwright-cli skill's (`playwright-cli install --skills`) `references/video-recording.md` for `video-start`, `video-chapter`, `video-stop`, cursor options and hero scripts; this skill does not repeat them.
 - Python 3.8 or later and an ffmpeg with the `freezedetect` and `signalstats` filters and the `libx264` encoder. Playwright's bundled ffmpeg lacks them. The script uses `ffmpeg` from PATH (or `--ffmpeg <path>`). Without one, run it through uv with a pinned imageio-ffmpeg, which leaves the global Python untouched: `uv run --no-project --with imageio-ffmpeg==0.8.2 python <skill>/scripts/condense_video.py raw.webm demo.mp4`. The script stops with a clear message when no candidate has the filters.
 - `gh` 2.99 or later for `--attach`. Check with `gh pr comment --help`.
 
