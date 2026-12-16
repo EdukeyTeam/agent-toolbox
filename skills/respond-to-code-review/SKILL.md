@@ -30,7 +30,7 @@ If a finding remains unclear after checking code and documentation, or reviewers
 
 Signal over noise: when fixing comments on docs, prompts or skills, tighten or rephrase the existing text instead of adding to it; never add examples, scripts, sections or caveats only to satisfy a reviewer.
 
-Decline with a one-line **Not changed** reason any finding that is pre-existing or outside the PR's scope, depends on an unlikely or hypothetical sequence, or is a style preference. Always fix a confirmed defect or regression.
+Decline with a one-line **Not changed** reason any finding that is pre-existing or outside the PR's scope, depends on an unlikely or hypothetical sequence, or is a style preference. Always fix a confirmed defect or regression in the PR's changes.
 
 Stop iterating with a review bot after two rounds, or earlier when a rerun raises only narrower variants of handled findings or critiques of your own fixes: answer what is left as **Not changed**, stop pushing and waiting, and report readiness to the user.
 
