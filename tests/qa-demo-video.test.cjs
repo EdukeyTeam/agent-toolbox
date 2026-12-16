@@ -37,3 +37,13 @@ test('qa-demo-video attaches the video to the pull request instead of committing
   assert.doesNotMatch(instructions, /git add|docs\/qa\//);
   assert.ok(instructions.split('\n').length <= 100, 'keep SKILL.md short');
 });
+
+test('qa-demo-video reviews short feedback and the whole video, with portable commands', () => {
+  const instructions = fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8');
+  assert.doesNotMatch(instructions, /%N/, 'date +%s.%N is GNU-only; macOS prints a literal N');
+  assert.match(instructions, /python3 -c 'import time; print\(time\.time\(\)\)'/);
+  assert.match(instructions, /toast/i, 'review cuts for short UI feedback');
+  assert.match(instructions, /spinner/i, 'review cuts for short UI feedback');
+  assert.match(instructions, /ffmpeg -i demo\.mp4 -vf fps=1 /, 'give the command that samples the whole condensed video');
+  assert.match(instructions, /synthetic/i, 'keep the synthetic-data-only rule');
+});

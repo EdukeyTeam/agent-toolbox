@@ -27,7 +27,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import asdict, dataclass
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 # Mean per-frame luma change (0-255 scale) treated as real motion. Idle frames
 # measure below 0.01 and a blinking caret stays well below 1.
@@ -37,6 +37,10 @@ REQUIRED_ENCODERS = ("libx264",)
 # Longer filter graphs go through a file to stay under command-line limits.
 INLINE_GRAPH_LIMIT = 20000
 CRF_STEPS = (0, 4, 8)
+# A chapter frame is the last frame in this many seconds up to its target time.
+FRAME_WINDOW = 1.0
+# Plan times closer than this count as equal.
+EPSILON = 1e-3
 NUM = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 FFMPEG_HELP = """No usable ffmpeg found. It needs the freezedetect and signalstats filters and the libx264 encoder.
 Playwright's bundled ffmpeg lacks them. Options:
@@ -82,6 +86,18 @@ def parse_ydif(log: str) -> List[Tuple[float, float]]:
             samples.append((current, float(match.group(1))))
             current = None
     return samples
+
+
+def video_duration(samples: Sequence[Tuple[float, float]]) -> Optional[float]:
+    """End of the last decoded video frame: its time plus the usual frame interval.
+
+    The container duration can be longer, for example when an audio track outlasts the video.
+    """
+    times = sorted(t for t, _ in samples)
+    steps = sorted(b - a for a, b in zip(times, times[1:]) if b > a)
+    if not steps:
+        return None
+    return times[-1] + steps[len(steps) // 2]
 
 
 def _hms(hours: str, minutes: str, seconds: str) -> float:
@@ -144,7 +160,7 @@ def build_segments(freezes: Iterable[Tuple[float, float]], duration: float, min_
             continue
         middle_start = max(start + margin, position)
         middle_end = min(end - margin, duration)
-        if middle_end - middle_start <= 1e-3:
+        if middle_end - middle_start <= EPSILON:
             continue
         segments.append(Segment(position, middle_start, 1.0))
         if max_middle > 0:
@@ -152,7 +168,12 @@ def build_segments(freezes: Iterable[Tuple[float, float]], duration: float, min_
             segments.append(Segment(middle_start, middle_end, factor))
         position = middle_end
     segments.append(Segment(position, duration, 1.0))
-    return [segment for segment in segments if segment.end - segment.start > 1e-3]
+    return [segment for segment in segments if segment.end - segment.start > EPSILON]
+
+
+def reaches_end(segment: Segment, duration: float) -> bool:
+    """Whether the plan keeps the recording's tail in this segment."""
+    return segment.end >= duration - EPSILON
 
 
 def output_time(t: float, segments: Sequence[Segment]) -> float:
@@ -176,18 +197,29 @@ def condensed_parts(segments: Sequence[Segment], duration: float) -> List[Tuple[
     parts = [(s.start, s.end, (s.end - s.start) / s.speed) for s in segments if s.speed != 1]
     edges = [0.0] + [edge for s in segments for edge in (s.start, s.end)] + [duration]
     for gap_start, gap_end in zip(edges[::2], edges[1::2]):
-        if gap_end - gap_start > 1e-3:
+        if gap_end - gap_start > EPSILON:
             parts.append((gap_start, gap_end, 0.0))
     return sorted(parts)
 
 
-def build_filtergraph(segments: Sequence[Segment], width: int) -> str:
+def cut_lines(segments: Sequence[Segment], duration: float) -> List[str]:
+    """One line per sped-up or dropped part, in recording time, to check against the raw recording."""
+    lines = []
+    for number, (start, end, shown) in enumerate(condensed_parts(segments, duration), 1):
+        result = "dropped" if shown == 0 else "shown for %.2f s" % shown
+        lines.append("cut %d: source %.2f-%.2f s (%.2f s), %s at %.2f s in the output" % (
+            number, start, end, end - start, result, output_time(start, segments)))
+    return lines
+
+
+def build_filtergraph(segments: Sequence[Segment], width: int, duration: float) -> str:
     """Trim, retime and join the segments, then scale to at most width with even sides."""
     count = len(segments)
     parts = ["[0:v]setpts=PTS-STARTPTS,split=%d%s" % (count, "".join("[s%d]" % i for i in range(count)))]
     for i, segment in enumerate(segments):
-        # The last part runs to the real end even if the container under-reports its duration.
-        end = "" if i == count - 1 else ":end=%.3f" % segment.end
+        # A part that keeps the tail runs to the last frame even if the duration is slightly short;
+        # every other part, including a last part before a dropped tail, stops at its planned end.
+        end = "" if reaches_end(segment, duration) else ":end=%.3f" % segment.end
         retime = "PTS-STARTPTS" if segment.speed == 1 else "(PTS-STARTPTS)/%.4f" % segment.speed
         parts.append("[s%d]trim=start=%.3f%s,setpts=%s[v%d]" % (i, segment.start, end, retime, i))
     scale = "scale=w=trunc(min(iw\\,%d)/2)*2:h=-2" % width
@@ -196,10 +228,9 @@ def build_filtergraph(segments: Sequence[Segment], width: int) -> str:
     return ";".join(parts)
 
 
-def cut_check(samples: Sequence[Tuple[float, float]], segments: Sequence[Segment]) -> dict:
+def cut_check(samples: Sequence[Tuple[float, float]], segments: Sequence[Segment], duration: float) -> dict:
     """Frame differences inside the condensed parts versus the parts kept at normal speed."""
-    normal = [(s.start, s.end if i < len(segments) - 1 else float("inf"))
-              for i, s in enumerate(segments) if s.speed == 1]
+    normal = [(s.start, float("inf") if reaches_end(s, duration) else s.end) for s in segments if s.speed == 1]
     cut: List[float] = []
     kept: List[float] = []
     for t, ydif in samples:
@@ -294,6 +325,42 @@ def graph_args(ffmpeg: str, graph: str, workdir: str) -> List[str]:
     return ["-filter_complex_script", path]
 
 
+def same_file(a: str, b: str) -> bool:
+    """Whether two paths name one file: equal after resolving links and '..', or the same existing file."""
+    if os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b)):
+        return True
+    try:
+        return os.path.samefile(a, b)  # hard links, case-insensitive file systems
+    except OSError:  # one of them does not exist yet
+        return False
+
+
+def path_conflicts(reads: Dict[str, str], writes: Dict[str, str]) -> List[str]:
+    """Each file this run would write that is also another file it reads or writes."""
+    problems = []
+    seen = list(reads.items())
+    for role, path in writes.items():
+        for other_role, other in seen:
+            if same_file(path, other):
+                problems.append("%s and %s are the same file: %s" % (other_role, role, path))
+        seen.append((role, path))
+    return problems
+
+
+def extract_frame(ffmpeg: str, video: str, t: float, path: str, log_path: str, timeout: float) -> bool:
+    """Write the last frame at or before t as a PNG; False when there is none.
+
+    Seeking straight to t would return the first frame at or after t, which does not exist past the last frame.
+    """
+    if os.path.exists(path):
+        os.remove(path)  # a frame left by an earlier run in the same work folder must not count
+    t = round(max(t, 0.0), 3)
+    start = round(max(t - FRAME_WINDOW, 0.0), 3)
+    run_ffmpeg([ffmpeg, "-hide_banner", "-nostdin", "-nostats", "-y", "-ss", "%.3f" % start, "-i", video,
+                "-t", "%.3f" % (t - start + 0.001), "-update", "1", path], log_path, timeout)
+    return os.path.isfile(path) and os.path.getsize(path) > 0
+
+
 def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "frame"
 
@@ -348,23 +415,34 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 raise SystemExit(str(exc)) from None
     ffmpeg = find_ffmpeg(args.ffmpeg)
     workdir = args.workdir or tempfile.mkdtemp(prefix="qa-demo-video-")
-    os.makedirs(workdir, exist_ok=True)
     log_path = os.path.join(workdir, "condense.log")
-    open(log_path, "w", encoding="utf-8").close()
     map_path = args.map or os.path.join(workdir, "cutmap.json")
+    reads = {"input": args.src}
+    if args.chapters:
+        reads["chapters"] = args.chapters
+    writes = {"output": args.dst, "log": log_path, "cut map": map_path}
+    if not args.dry_run:
+        writes["filter graph"] = os.path.join(workdir, "filter.txt")
+    conflicts = path_conflicts(reads, writes)
+    if conflicts:
+        raise SystemExit("Nothing was written. Choose different paths:\n  " + "\n  ".join(conflicts))
+    os.makedirs(workdir, exist_ok=True)
+    open(log_path, "w", encoding="utf-8").close()
 
     detect = "setpts=PTS-STARTPTS,freezedetect=n=%gdB:d=%g,signalstats,metadata=mode=print:key=lavfi.signalstats.YDIF" % (
         args.noise, args.min_dur)
     log = run_ffmpeg([ffmpeg, "-hide_banner", "-nostdin", "-nostats", "-i", args.src, "-map", "0:v:0",
                       "-vf", detect, "-f", "null", "-"], log_path, args.timeout)
     samples = parse_ydif(log)
-    duration = parse_duration(log) or (samples[-1][0] if samples else None)
+    # Plan on the video stream that was analysed; the container may run longer, for example with audio.
+    container_duration = parse_duration(log)
+    duration = video_duration(samples) or container_duration
     if not duration:
         raise SystemExit("could not read the recording's duration; see %s" % log_path)
     source_info = parse_video_info(log)
     freezes = parse_freezes(log, duration)
     segments = build_segments(freezes, duration, args.min_dur, args.margin, args.speed, args.max_middle)
-    check = cut_check(samples, segments)
+    check = cut_check(samples, segments, duration)
     report = {
         "source": os.path.abspath(args.src), "output": os.path.abspath(args.dst), "ffmpeg": ffmpeg,
         "settings": {key: getattr(args, key) for key in ("noise", "min_dur", "margin", "speed", "max_middle", "width")},
@@ -379,12 +457,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     }
     print("ffmpeg: %s" % ffmpeg)
     print("input: %s, %.1f s%s" % (args.src, duration, ", %s %dx%d" % source_info if source_info else ""))
+    if container_duration and container_duration - duration > 0.5:
+        print("note: the file runs %.1f s, but its video ends at %.1f s; only the video is used" % (
+            container_duration, duration))
     print("still stretches: %d found, %d condensed" % (len(freezes), len(report["condensed"])))
+    for line in cut_lines(segments, duration):
+        print(line)
     print("expected output: %.1f s" % report["expected_duration"])
 
     status = 0
     if not args.dry_run:
-        graph = graph_args(ffmpeg, build_filtergraph(segments, args.width), workdir)
+        graph = graph_args(ffmpeg, build_filtergraph(segments, args.width, duration), workdir)
         limit = args.max_mb * 1_000_000
         attempts = []
         for step in CRF_STEPS:
@@ -421,19 +504,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             targets = [(c["output_time"] + args.frame_offset, c["title"]) for c in report["chapters"]]
         else:
             targets = [(out_duration * share, "at-%d-percent" % (share * 100)) for share in (0.25, 0.5, 0.75)]
-        frames = []
+        frames, missing = [], []
         for index, (t, title) in enumerate(targets, 1):
-            t = min(max(t, 0.0), max(out_duration - 0.1, 0.0))
+            t = min(max(t, 0.0), out_duration)
             frame = os.path.join(frames_dir, "%02d-%s.png" % (index, slug(title)))
-            run_ffmpeg([ffmpeg, "-hide_banner", "-nostdin", "-nostats", "-y", "-ss", "%.3f" % t, "-i", args.dst,
-                        "-frames:v", "1", frame], log_path, args.timeout)
-            frames.append(frame)
-            if index <= len(report["chapters"]):
-                report["chapters"][index - 1]["frame"] = frame
-        report["frames"] = frames
+            if extract_frame(ffmpeg, args.dst, t, frame, log_path, args.timeout):
+                frames.append(frame)
+                if index <= len(report["chapters"]):
+                    report["chapters"][index - 1]["frame"] = frame
+            else:
+                missing.append({"title": title, "output_time": round(t, 3)})
+        report.update(frames=frames, missing_frames=missing)
 
     for chapter in report["chapters"]:
         print("chapter %s -> %s  %s" % (fmt(chapter["source_time"]), fmt(chapter["output_time"]), chapter["title"]))
+    for item in report.get("missing_frames", []):
+        print("WARNING: no frame at or before %s in the output for %s; check that moment by hand" % (
+            fmt(item["output_time"]), item["title"]))
     print("frame check: max luma difference in condensed parts %.3f (motion >= %.1f), %d condensed frames with motion" % (
         check["max_ydif_condensed"], MOTION_YDIF, check["condensed_frames_with_motion"]))
     if not samples:
