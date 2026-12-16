@@ -1,6 +1,6 @@
 # Edukey Agent Toolbox
 
-Practical skills for AI agents, created by [Edukey](https://edukey.ai) and shared with our course participants, clients, and the wider community. The first skills help developers plan software, capture website design systems, respond to code review, work safely with Cloudflare, and keep learning after a course. We plan to add business skills and plugin bundles for easier installation.
+Practical skills for AI agents, created by [Edukey](https://edukey.ai) and shared with our course participants, clients, and the wider community. The first skills help developers plan software, capture website design systems, respond to code review, record demo videos for pull requests, work safely with Cloudflare, and keep learning after a course. We plan to add business skills and plugin bundles for easier installation.
 
 ## Available skills
 
@@ -11,6 +11,7 @@ Practical skills for AI agents, created by [Edukey](https://edukey.ai) and share
 | [write-adr](skills/write-adr/SKILL.md) | Write Architecture Decision Records (ADRs) covering system design, data models, API contracts, diagrams, and testing strategy. |
 | [create-design-system](skills/create-design-system/SKILL.md) | Extract design tokens, a screenshot, and available brand assets from a website. |
 | [respond-to-code-review](skills/respond-to-code-review/SKILL.md) | Address and answer review comments on GitHub, GitLab, or Bitbucket pull and merge requests. |
+| [qa-demo-video](skills/qa-demo-video/SKILL.md) | Plan, record and condense a short demo video of a web app's UI for a pull request when screenshots cannot show the behaviour, then attach it with `gh`. |
 | [legacy-codebase-workflows](skills/legacy-codebase-workflows/SKILL.md) | Investigate and change unfamiliar legacy repositories with local maps, verified source context, optional workers and private retrieval. |
 | [atlassian-onprem-safe](skills/atlassian-onprem-safe/SKILL.md) | Read self-hosted Bitbucket, Jira and Confluence Server/Data Center through local credential wrappers, with human approval for writes. |
 | [cloudflare-safe](skills/cloudflare-safe/SKILL.md) | Let an agent inspect a Cloudflare account through a read-only token it never sees, and propose changes for you to approve. |
@@ -26,7 +27,7 @@ The recommended installer is the [skills CLI](https://skills.sh/). You need Node
 npx --yes skills@latest add EdukeyTeam/agent-toolbox --skill create-design-system
 ```
 
-Replace `create-design-system` with `write-agents-md`, `write-prd`, `write-adr`, `respond-to-code-review`, `legacy-codebase-workflows`, `cloudflare-safe`, `agent-usage-analytics`, `web-performance-audit`, `course-coach`, or `atlassian-onprem-safe` to install another skill. The installer asks which agent to target when needed. To make a skill available in every project for your user account, add `-g`:
+Replace `create-design-system` with `write-agents-md`, `write-prd`, `write-adr`, `respond-to-code-review`, `qa-demo-video`, `legacy-codebase-workflows`, `cloudflare-safe`, `agent-usage-analytics`, `web-performance-audit`, `course-coach`, or `atlassian-onprem-safe` to install another skill. The installer asks which agent to target when needed. To make a skill available in every project for your user account, add `-g`:
 
 ```bash
 npx --yes skills@latest add EdukeyTeam/agent-toolbox --skill create-design-system -g
