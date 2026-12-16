@@ -19,12 +19,20 @@ Work from the actual review comments and current code. Verify claims before chan
 **Required on every use:** Identify the review platform and read its procedure before collecting feedback: [GitHub](references/github.md), [GitLab](references/gitlab.md), or [Bitbucket](references/bitbucket.md). Read the matching reference even if you have used this skill before; it contains the platform's collection, reply, and resolution steps. Skip the other platforms' references; read a one-time setup guide only when setup is needed.
 
 1. **Collect all feedback.** Read review summaries, inline comments and replies, unresolved threads, and CI status. Check for newer comments after the last push. Human and bot reviewers vary by repository; never assume Copilot, Codex, Claude, or any other bot is configured.
-2. **Verify each finding.** Inspect the relevant code and reproduce the behavior or run a focused check where possible. For claims about a library or API, consult current documentation. Mark each finding as valid, already addressed, unclear, or unsupported; explain the evidence for anything not changed.
+2. **Verify each finding.** Inspect the relevant code and reproduce the behavior or run a focused check where possible. For claims about a library or API, consult current documentation. Mark each finding as valid, already addressed, out of scope, unclear, or unsupported; explain the evidence for anything not changed.
 3. **Make focused fixes when requested.** Follow the repository's branch, commit, and test rules. Keep independent fixes reviewable. Do not change unrelated behavior to satisfy a comment, and do not claim a fix until its relevant check passes.
 4. **Respond to the review.** Post one consolidated reply covering every finding, with fixes, evidence, and reasons for items not changed. This is the default even when findings came from several reviewers. Reply in individual threads only when the user asks, or the platform or repository requires thread-specific replies or resolution. Avoid duplicate replies.
 5. **Check readiness.** Confirm the latest checks and review status for the current head. **Immediately before every merge, re-fetch all comment sources (reviews, inline comments, conversation comments, threads), even if you checked minutes ago;** any comment or review that is new or edited compared with what you processed and posted, and any unresolved thread, blocks the merge until it is processed. Never filter comments out by author: agents often post through the human's own account, so a comment from the authenticated account can be the human's review. Merge only when the user has authorized merging, including authorization already given in the conversation. Addressing comments alone does not authorize a merge.
 
 If a finding remains unclear after checking code and documentation, or reviewers contradict each other or a user decision, explain the conflict and ask for the missing decision. Never apply an unverified suggestion merely to close a thread.
+
+## Triage and stopping
+
+Signal over noise: when fixing comments on docs, prompts or skills, tighten or rephrase the existing text instead of adding to it; never add examples, scripts, sections or caveats only to satisfy a reviewer.
+
+Decline with a one-line **Not changed** reason any finding that is pre-existing or outside the PR's scope, depends on an unlikely or hypothetical sequence, or is a style preference.
+
+Stop iterating with a review bot after two rounds, or earlier when a rerun raises only narrower variants of handled findings or critiques of your own fixes: answer what is left as **Not changed**, stop pushing and waiting, and report readiness to the user.
 
 ## Waiting for reviews
 
