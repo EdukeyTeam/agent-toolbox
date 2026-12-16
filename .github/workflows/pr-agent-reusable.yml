@@ -10,8 +10,10 @@
 # - Permissions granted to the calling job: contents: read, issues: write, pull-requests: write.
 # - Secret: OPENROUTER_API_KEY (required).
 # - Inputs: all optional; an empty model means the default. Values are validated before use.
-# Automatic: /review and /improve when a PR is opened, reopened or marked ready (auto-review,
-# auto-improve), and /review on every push (review-on-push). /describe and /ask run only on
+# Automatic: /review when a PR is opened, reopened or marked ready (auto-review). /improve
+# (auto-improve) and /review on every push (review-on-push) are opt-in: re-reviewing each push
+# drew ever narrower findings on the fixes themselves, so a later review runs on a /review
+# comment. /describe and /ask run only on
 # command, from users with write access; /describe answers in a comment unless describe-edits-pr.
 name: PR-Agent Review (reusable)
 
@@ -52,7 +54,7 @@ on:
         description: Maximum review findings (1 to 50).
         type: string
         required: false
-        default: '10'
+        default: '5'
       auto-review:
         description: Run /review when a PR is opened, reopened or marked ready for review.
         type: boolean
@@ -62,12 +64,12 @@ on:
         description: Run /improve when a PR is opened, reopened or marked ready for review.
         type: boolean
         required: false
-        default: true
+        default: false
       review-on-push:
         description: Run /review again on every push to the PR.
         type: boolean
         required: false
-        default: true
+        default: false
       describe-edits-pr:
         description: >-
           Let /describe rewrite the PR title and description. By default (false) it posts its
@@ -144,7 +146,7 @@ env:
   # findings, so it stays on.
   PR_REVIEWER__PERSISTENT_COMMENT: 'true'
   PR_REVIEWER__FINAL_UPDATE_MESSAGE: 'false'
-  # Same cap as Claude Review by default. v0.50.0 has no confidence-floor setting for /review.
+  # Fewer, stronger findings by default. v0.50.0 has no confidence-floor setting for /review.
   PR_REVIEWER__NUM_MAX_FINDINGS: ${{ inputs.num-max-findings }}
   # Each finding is also posted inline, and deduplicated across runs.
   PR_REVIEWER__INLINE_KEY_ISSUES: 'true'
@@ -161,6 +163,8 @@ env:
   PR_REVIEWER__EXTRA_INSTRUCTIONS: |
     Follow REVIEW.md from the repository context: its severity levels, what to check and what not to report.
     Verify each finding against the surrounding code; give file:line evidence and a concrete failing scenario.
+    Zero findings is the preferred outcome when no concrete defect remains.
+    On a rerun, report only unfixed Important findings or concrete defects in new commits; skip style preferences, hypothetical edge cases, and text added only to answer an earlier finding.
     Never claim that unexecuted tests passed.
     ${{ inputs.extra-instructions }}
   PR_CODE_SUGGESTIONS__PERSISTENT_COMMENT: 'true'

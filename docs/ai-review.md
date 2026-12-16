@@ -7,7 +7,7 @@ This repository reviews its pull requests with two AI reviewers. Both are reusab
   - It verifies each finding against the surrounding code, reads CI results for the reviewed commit and checks documentation.
   - It posts inline comments and one summary.
 - **PR-Agent**: [`pr-agent-reusable.yml`](../.github/workflows/pr-agent-reusable.yml). The open-source [PR-Agent](https://github.com/The-PR-Agent/pr-agent) uses any model on [OpenRouter](https://openrouter.ai) (GPT-6.2 Sol by default).
-  - `/review` and `/improve` run when a pull request is opened, and `/review` runs again on every push.
+  - `/review` runs when a pull request is opened; comment `/review` to review again after fixes, and `/improve` for code suggestions.
   - `/describe` and `/ask` run when a maintainer comments the command.
 
 Both read your review rules from `REVIEW.md` on the default branch. Neither one approves, merges, pushes or edits the pull request.
@@ -175,10 +175,10 @@ For a manual run, add a `workflow_dispatch` trigger with `pr_number` and `tool` 
 | `max-tokens` | `250000` | Input token budget per model call (1,000 to 1,050,000). GPT-6.2 Sol costs twice as much per input token, and 1.5 times as much per output token, for a whole request above 272,000 input tokens, so the default stays under that line. Larger pull requests are reviewed in chunks. |
 | `ai-timeout` | `600` | Seconds per model call (30 to 3,600). High reasoning is slow. |
 | `timeout-minutes` | `60` | Job timeout (10 to 360). |
-| `num-max-findings` | `10` | Maximum review findings (1 to 50). |
+| `num-max-findings` | `5` | Maximum review findings (1 to 50). |
 | `auto-review` | `true` | Run `/review` when a pull request is opened, reopened or marked ready. |
-| `auto-improve` | `true` | Run `/improve` at the same points. |
-| `review-on-push` | `true` | Run `/review` again on every push. |
+| `auto-improve` | `false` | Run `/improve` at the same points. |
+| `review-on-push` | `false` | Run `/review` again on every push. Off by default: re-reviewing every fix push did not converge. |
 | `describe-edits-pr` | `false` | When false, `/describe` posts its description as a comment and leaves your PR title and description alone. Set it to true to let `/describe` rewrite them. |
 | `extra-instructions` | empty | Your own instructions for `/review` and `/improve` (up to 4,000 characters). |
 | `repo-context-files` | `[["AGENTS.md","CLAUDE.md"],["REVIEW.md"]]` | JSON list of instruction files read from the default branch; an inner list means "the first of these that exists". |
