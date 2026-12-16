@@ -50,6 +50,8 @@ const cases = [
   ['Atlassian Python tests', ['tests/test_atlassian_onprem.py'], ['atlassian', 'node']],
   ['Atlassian fake server fixture', ['tests/fixtures/atlassian_fake_server.py'], ['atlassian', 'node']],
   ['Atlassian instructions', ['skills/atlassian-onprem-safe/SKILL.md'], ['node', 'package']],
+  ['demo video script', ['skills/qa-demo-video/scripts/condense_video.py'], ['node', 'package']],
+  ['demo video Python tests', ['tests/test_qa_demo_video.py'], ['node']],
   ['Atlassian Windows workflow', ['.github/workflows/test-atlassian-windows.yml'], ['atlassian', 'node', 'workflow']],
   ['other skill instructions', ['skills/write-prd/SKILL.md'], ['node', 'package']],
   ['usage analytics script', ['skills/agent-usage-analytics/scripts/usage_accounting.py'], ['node', 'package', 'usage']],
