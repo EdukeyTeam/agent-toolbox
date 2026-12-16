@@ -1,6 +1,6 @@
 # PR-Agent review for this repository: calls the reusable workflow, which holds all review logic.
-# Reviews run through OpenRouter (secret OPENROUTER_API_KEY). Automatic /review and /improve when
-# a PR is opened, /review on every push; /describe and /ask on command. Setup: docs/ai-review.md.
+# Reviews run through OpenRouter (secret OPENROUTER_API_KEY). Automatic /review when a PR is
+# opened; comment /review to review again; /improve, /describe and /ask on command. Setup: docs/ai-review.md.
 name: PR-Agent Review
 
 on:

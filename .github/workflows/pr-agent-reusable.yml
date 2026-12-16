@@ -164,7 +164,7 @@ env:
     Follow REVIEW.md from the repository context: its severity levels, what to check and what not to report.
     Verify each finding against the surrounding code; give file:line evidence and a concrete failing scenario.
     Zero findings is the preferred outcome when no concrete defect remains.
-    On a rerun, report only unfixed Important findings or concrete defects in new commits; skip style preferences, hypothetical edge cases, and text added only to answer an earlier finding.
+    On a rerun, report only unfixed Important findings or concrete defects in new commits; skip style preferences and hypothetical edge cases, including those about text added to answer an earlier finding.
     Never claim that unexecuted tests passed.
     ${{ inputs.extra-instructions }}
   PR_CODE_SUGGESTIONS__PERSISTENT_COMMENT: 'true'
