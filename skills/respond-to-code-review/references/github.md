@@ -36,6 +36,22 @@ Match each thread's first comment URL to the REST comments. Read all pages befor
 
 Check out the PR's source branch before editing; fetching alone does not switch branches. Follow the repository's commit and test rules. For a consolidated reply, write the exact text to a file and use `gh pr comment <number> --body-file <file>`. For a reply attached to a specific inline comment, use GitHub's [review-comment reply endpoint](https://docs.github.com/en/rest/pulls/comments#create-a-reply-for-a-review-comment).
 
-After pushing, recheck comments and checks. Request another review only when needed and supported by that repository. If the user wants to enable optional bot reviewers, follow the [one-time review bot setup guide](review-bots.md). Merge only with the user's authorization and the repository's required checks and approvals. Right before `gh pr merge`, run the three `gh api` REST calls and the `reviewThreads` GraphQL query above again, plus `gh pr checks`. Compare each comment's `updated_at` (which also catches edits) and each review's `submitted_at` with the time you last collected feedback, not the time of your reply, so nothing posted while you worked slips through. Editing a review summary does not change `submitted_at`, so also compare each review body with the version you processed. Treat every thread with `isResolved: false` as open. Do not drop any author with a filter such as `select(.user.login != ...)`, because agent replies and the human's own review comments can come from the same account.
+After pushing, recheck comments and checks. Request another review only when needed and supported by that repository. If the user wants to enable optional bot reviewers, follow the [one-time review bot setup guide](review-bots.md). Merge only with the user's authorization and the repository's required checks and approvals.
+
+To check before merging, compare snapshots rather than timestamps: a comment posted while you were collecting, or a review summary edited later (its `submitted_at` does not change), would slip past a time comparison. Take the first snapshot when you collect the feedback you will process, and read the feedback from it; take the second immediately before `gh pr merge`:
+
+```bash
+# Replace OWNER, REPO, and NUMBER with the PR's actual values.
+snapshot() {
+  for ep in pulls/NUMBER/reviews pulls/NUMBER/comments issues/NUMBER/comments; do
+    gh api --paginate "repos/OWNER/REPO/$ep" --jq '.[] | {id, at: (.updated_at // .submitted_at), body} | @json'
+  done | sort
+}
+snapshot > processed.jsonl   # when collecting
+snapshot > current.jsonl     # right before merging
+diff processed.jsonl current.jsonl
+```
+
+Every added or changed line is feedback you have not processed. Your own replies appear too: recognise them by the IDs or URLs your reply commands returned, never by author, because agent replies and the human's own review comments can come from the same account, so never add a filter such as `select(.user.login != ...)`. Also rerun the `reviewThreads` query (every thread with `isResolved: false` is open) and `gh pr checks`.
 
 Official references: [pull request reviews](https://docs.github.com/en/rest/pulls/reviews), [review comments](https://docs.github.com/en/rest/pulls/comments), [review-thread fields](https://docs.github.com/en/graphql/reference/objects#pullrequestreviewthread), [issue comments](https://docs.github.com/en/rest/issues/comments), and [GitHub CLI API usage](https://cli.github.com/manual/gh_api).
