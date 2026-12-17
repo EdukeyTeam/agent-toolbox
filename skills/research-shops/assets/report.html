@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Shop research</title>
+<style>
+:root { color-scheme: light dark; --bg:#f3f4f1; --card:#fff; --ink:#1c2321; --soft:#5d6864; --line:#d8ddd8; --accent:#0f6b5c; --on:#fff; --warn:#9a4b12; --warnbg:#fbeee2; }
+@media (prefers-color-scheme: dark) { :root { --bg:#141917; --card:#1e2522; --ink:#e8eeea; --soft:#a3b0aa; --line:#35403b; --accent:#6fd0bb; --on:#10201c; --warn:#f2b37d; --warnbg:#39281a; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif; }
+header, .layout { max-width:1280px; margin:0 auto; padding:24px 20px; }
+header { padding-bottom:0; }
+h1 { margin:0 0 8px; font-size:1.8rem; line-height:1.2; text-wrap:balance; }
+h2 { margin:0; font-size:1.25rem; line-height:1.3; }
+a { color:var(--accent); }
+p { margin:0 0 8px; max-width:75ch; }
+.summary { white-space:pre-line; }
+.needs { background:var(--warnbg); color:var(--warn); padding:12px 16px; border-radius:8px; margin:12px 0; }
+.needs ul { margin:4px 0 0; padding-left:20px; }
+.layout { display:grid; grid-template-columns:260px minmax(0,1fr); gap:24px; align-items:start; }
+aside { position:sticky; top:16px; max-height:calc(100vh - 32px); overflow:auto; display:grid; gap:14px; }
+label, legend { font-size:.875rem; color:var(--soft); }
+label.field { display:grid; gap:4px; }
+label.check { display:flex; gap:8px; align-items:center; color:var(--ink); }
+input, select, button { font:inherit; color:inherit; }
+input[type=search], input[type=number], select { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:var(--card); }
+input[type=range], input[type=checkbox] { accent-color:var(--accent); }
+input[type=range] { width:100%; margin:4px 0; }
+#filters[open] summary { margin-bottom:12px; }
+.stack { display:grid; gap:14px; }
+button { padding:7px 12px; border:1px solid var(--line); border-radius:6px; background:var(--card); cursor:pointer; }
+button:hover { border-color:var(--accent); }
+button[aria-pressed=true], button.main { background:var(--accent); border-color:var(--accent); color:var(--on); }
+:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+fieldset { border:0; padding:0; margin:0; display:grid; gap:8px; }
+details summary { cursor:pointer; }
+.row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.count { color:var(--soft); margin:0 0 12px; }
+.offer { background:var(--card); border:1px solid var(--line); border-radius:10px; margin-bottom:18px; padding:16px; display:grid; grid-template-columns:minmax(0,320px) minmax(0,1fr); gap:20px; }
+.photo { display:block; width:100%; padding:0; border:0; background:var(--bg); border-radius:8px; overflow:hidden; }
+.photo img { display:block; width:100%; height:300px; object-fit:contain; }
+.thumbs { display:grid; grid-template-columns:repeat(auto-fill,minmax(56px,1fr)); gap:6px; margin-top:6px; }
+.thumbs button { padding:0; border:0; background:var(--bg); overflow:hidden; border-radius:4px; }
+.thumbs img { display:block; width:100%; height:56px; object-fit:cover; }
+.top { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:16px; }
+.score { text-align:right; font-variant-numeric:tabular-nums; }
+.score b { font-size:1.9rem; line-height:1; color:var(--accent); }
+.score small { display:block; color:var(--soft); }
+.facts { display:flex; flex-wrap:wrap; gap:4px 16px; margin:8px 0 12px; color:var(--soft); }
+.facts strong { color:var(--ink); font-size:1.1rem; }
+/* a nearby offer can be checked before paying */
+.near { color:var(--accent); }
+.guess { color:var(--warn); }
+.bars { display:grid; gap:6px; margin:12px 0; }
+.bar { display:grid; grid-template-columns:130px 90px minmax(0,1fr); overflow-wrap:anywhere; gap:10px; font-size:.9rem; }
+.bar meter { width:100%; height:1.2em; }
+.bar span:last-child { color:var(--soft); }
+.lists { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin:12px 0; }
+.lists h3 { margin:0; font-size:.9rem; }
+.lists ul { margin:4px 0 0; padding-left:18px; font-size:.95rem; }
+blockquote { margin:8px 0; padding:10px 12px; background:var(--bg); border-radius:6px; white-space:pre-line; }
+dialog { max-width:none; max-height:none; border:0; padding:0; background:none; color:#fff; overflow:visible; }
+dialog:focus-visible { outline:0; }
+dialog::backdrop { background:rgb(0 0 0 / .72); }
+.stage { width:fit-content; margin:0 auto; position:relative; overflow:hidden; border-radius:8px; background:#111; cursor:pointer; }
+.stage img { display:block; max-width:min(76vw, 1100px); max-height:82vh; min-width:min(60vw, 280px); object-fit:contain; }
+.stage.zoom { cursor:zoom-in; }
+.stage.zoom:hover img { transform:scale(var(--zoom)); }
+.stage::before, .stage::after { position:absolute; top:50%; translate:0 -50%; z-index:1; padding:4px 12px; font-size:2rem; line-height:1.2; background:rgb(0 0 0 / .5); border-radius:6px; pointer-events:none; opacity:0; }
+.stage::before { content:'\2039'; left:8px; }
+.stage::after { content:'\203A'; right:8px; }
+.stage.left::before, .stage.right::after { opacity:1; }
+dialog .row { width:fit-content; margin:10px auto 0; padding:8px 10px; justify-content:center; border-radius:8px; background:#111; }
+dialog a { color:#fff; }
+dialog button { background:#222; border-color:#555; color:#fff; }
+@media (max-width:900px) { .layout { grid-template-columns:minmax(0,1fr); } aside { position:static; max-height:none; } .offer { grid-template-columns:minmax(0,1fr); } }
+@media (min-width:901px) and (max-width:1150px), (max-width:560px) { .bar { grid-template-columns:minmax(0,1fr) 90px; } .bar span:last-child { grid-column:1/-1; } }
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><div id="needs"></div><p class="summary" id="summary"></p></header>
+<div class="layout">
+  <aside aria-label="Sort and filter">
+    <label class="field">Sort by<select id="sort"><option value="score">Score, then newest</option><option value="new">First published, newest first</option><option value="updated">Recently updated</option><option value="price">Lowest price</option><option value="near">Nearest first</option></select></label>
+    <details id="filters" open><summary>Filters</summary><div class="stack">
+    <label class="field">Search<input type="search" id="q"></label>
+    <label class="field">Location<select id="place"><option value="">Anywhere</option></select></label>
+    <label class="field">New or second-hand<select id="type"><option value="">Both</option><option value="shop">New, from shops</option><option value="used">From private sellers and classifieds</option></select></label>
+    <label class="field">Service<select id="service"><option value="">All</option></select></label>
+    <label class="field"><span>Highest price (<span id="cur"></span>)</span><input type="number" id="max" min="0"></label>
+    <label class="field"><span>Lowest score: <output id="minOut">0</output></span><input type="range" id="min" min="0" max="10" step="0.5" value="0"></label>
+    <label class="field">My choice<select id="mine"><option value="">All</option><option value="none">Not decided</option><option value="interested">Interested</option><option value="contacted">Contacted</option><option value="no">Not for me</option></select></label>
+    <label class="check"><input type="checkbox" id="ships">Ships only</label>
+    </div></details>
+    <details><summary>What matters to you</summary><fieldset id="weights"></fieldset><button id="resetWeights">Reset weights</button></details>
+    <button class="main" id="copyChoices">Copy my choices for the agent</button>
+    <div role="status" id="status"></div>
+  </aside>
+  <main><p class="count" id="count"></p><div id="list"></div><details id="rest" hidden><summary></summary><ul></ul></details><p id="coverage"></p></main>
+</div>
+<dialog id="view" aria-label="Photo"><div class="stage"><img alt=""></div><div class="row"><button data-step="-1">Previous</button><span></span><button data-step="1">Next</button><a target="_blank">Open full size</a><button data-close>Close</button></div></dialog>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>
+/*TOTAL*/
+const D = JSON.parse(document.getElementById('data').textContent);
+const $ = id => document.getElementById(id);
+// Listing text comes from strangers, so it is only ever added as text.
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k !== null && k !== undefined)); return n; };
+const store = 'research-shops:' + D.topic;
+let saved = { choices: {}, weights: {} };
+try { saved = { ...saved, ...JSON.parse(localStorage.getItem(store) || '{}') }; } catch {}
+const save = () => { try { localStorage.setItem(store, JSON.stringify(saved)); } catch {} };
+const say = t => { $('status').textContent = t; };
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); } catch { const t = el('textarea', { value: text }); document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
+  say('Copied.');
+}
+const criteria = () => D.criteria.map(c => ({ ...c, weight: saved.weights[c.id] ?? c.weight }));
+const day = o => (o.listing.created || '').slice(0, 10), updated = o => (o.listing.refreshed || o.listing.created || '').slice(0, 10);
+const CHOICES = { interested: 'Interested', contacted: 'Contacted', no: 'Not for me' };
+
+const view = $('view'), stage = view.querySelector('.stage'), picture = stage.querySelector('img'); let shots = [], at = 0;
+function show(step = 0) { at = (at + step + shots.length) % shots.length; picture.src = shots[at]; view.querySelector('a').href = shots[at]; view.querySelector('span').textContent = `Seller's photo ${at + 1} of ${shots.length}`; }
+view.addEventListener('click', e => { if (e.target.dataset.step) show(Number(e.target.dataset.step)); else if ('close' in e.target.dataset || !e.target.closest('.stage, .row')) view.close(); });
+view.addEventListener('keydown', e => { const to = { ArrowRight: 1, ArrowLeft: -1, Home: -at, End: shots.length - 1 - at }[e.key]; if (to !== undefined) { e.preventDefault(); show(to); } });
+// The left and right half of the photo change it. With a mouse, a photo larger than shown is enlarged to its real size under the pointer.
+const isLeft = e => { const b = stage.getBoundingClientRect(); return e.clientX < b.left + b.width / 2; };
+stage.addEventListener('click', e => show(isLeft(e) ? -1 : 1));
+stage.addEventListener('pointermove', e => {
+  const b = stage.getBoundingClientRect();
+  stage.classList.toggle('left', isLeft(e)); stage.classList.toggle('right', !isLeft(e));
+  picture.style.transformOrigin = `${(e.clientX - b.left) / b.width * 100}% ${(e.clientY - b.top) / b.height * 100}%`;
+});
+stage.addEventListener('pointerleave', () => stage.classList.remove('left', 'right'));
+const fit = () => { const zoom = picture.naturalWidth / (picture.offsetWidth || 1); stage.style.setProperty('--zoom', zoom); stage.classList.toggle('zoom', zoom > 1.1 && matchMedia('(hover:hover)').matches); };
+picture.addEventListener('load', fit); addEventListener('resize', fit);
+const open = (o, i) => { shots = o.photos; at = i; view.showModal(); show(); };
+
+function card(o, t) {
+  const l = o.listing, pic = (i, cls) => { const b = el('button', { className: cls, onclick: () => open(o, i) }, el('img', { src: o.photos[i], loading: 'lazy', alt: '' })); b.setAttribute('aria-label', `Photo ${i + 1} of ${l.title}`); return b; };
+  const list = (name, items) => items?.length ? el('div', {}, el('h3', { textContent: name }), el('ul', {}, ...items.map(x => el('li', { textContent: x })))) : null;
+  const price = l.price == null ? 'No price' : `${l.price} ${l.currency || ''}` + (l.currency !== D.currency && o.converted ? ` (${o.converted} ${D.currency})` : '');
+  const choose = Object.entries(CHOICES).map(([k, name]) => { const b = el('button', { textContent: name, onclick: () => { if (saved.choices[o.key] === k) delete saved.choices[o.key]; else saved.choices[o.key] = k; save(); draw(); } }); b.setAttribute('aria-pressed', String(saved.choices[o.key] === k)); return b; });
+  return el('article', { className: 'offer' },
+    el('div', {}, o.photos.length ? pic(0, 'photo') : el('p', { textContent: 'No photos' }), el('div', { className: 'thumbs' }, ...o.photos.slice(1).map((_, i) => pic(i + 1, '')))),
+    el('div', {},
+      el('div', { className: 'top' }, el('h2', {}, el('a', { href: l.url, target: '_blank', rel: 'noopener noreferrer', textContent: l.title })),
+        el('div', { className: 'score' }, el('b', { textContent: t.score?.toFixed(1) ?? '?' }), el('small', { textContent: t.known < 100 ? `of 10, ${t.known}% known` : 'of 10' }))),
+      el('div', { className: 'facts' }, el('strong', { textContent: price }), el('span', {}, [l.city, l.country].filter(Boolean).join(', ') || 'Place unknown', o.place?.visit ? el('b', { className: 'near', textContent: ' You can see it in person' }) : null), el('span', { textContent: l.shipping === true ? 'Ships' : l.shipping === false ? 'Pickup only' : 'Shipping unknown' }), el('span', { textContent: day(o) ? `First published ${day(o)}` : 'Publication date unknown' }), l.refreshed ? el('span', { textContent: `Updated ${updated(o)}` }) : null,
+        typeof l.views === 'number' ? el('span', { textContent: `${l.views} views` }) : null, typeof l.delivery === 'number' ? el('span', { textContent: l.delivery ? `plus ${l.delivery} ${l.currency} delivery` : 'Free delivery' }) : null, l.soldBy ? el('span', { textContent: `Sold by ${l.soldBy}` }) : null, typeof l.favourites === 'number' ? el('span', { textContent: `${l.favourites} favourites` }) : null, o.shop ? el('b', { textContent: 'New' }) : null, el('span', { textContent: l.service || '' })),
+      l.reserved ? el('p', {}, el('strong', { textContent: 'Reserved by another buyer.' })) : null,
+      o.model ? el('p', {}, el('strong', { textContent: 'Model: ' }), o.model) : null,
+      el('p', { className: 'count', textContent: o.live?.status === 'ok' ? `Checked on the live page ${o.live.at.slice(0, 10)}` : `Not confirmed on the live page: ${o.live?.status}` }),
+      el('p', { textContent: o.comment }),
+      el('div', { className: 'bars' }, ...D.criteria.map(c => { const s = o.scores[c.id]; return el('div', { className: 'bar' }, el('span', { textContent: c.label }), s.score === null ? el('span', { textContent: 'unknown' }) : el('meter', { min: 0, max: 10, value: s.score, title: `${s.score} of 10` }), el('span', {}, (s.score === null ? '' : s.score + ' - ') + s.why, s.basis === 'assumption' ? el('b', { className: 'guess', textContent: ' Not confirmed' }) : null, /^https:/.test(s.basis || '') ? el('span', {}, ' ', el('a', { href: s.basis, target: '_blank', rel: 'noopener noreferrer', textContent: 'source' })) : null)); })),
+      el('div', { className: 'lists' }, list('For', o.pros), list('Against', o.cons), list('Ask or check', o.unknowns)),
+      o.comparison ? el('p', { textContent: o.comparison }) : null,
+      o.message?.text ? el('details', {}, el('summary', { textContent: `Message to the seller (${o.message.language || ''})` }), el('blockquote', { textContent: o.message.text }), el('button', { textContent: 'Copy message', onclick: () => copy(o.message.text) })) : null,
+      el('div', { className: 'row', style: 'margin-top:12px' }, ...choose)));
+}
+
+function draw() {
+  const c = criteria(), q = $('q').value.trim().toLowerCase(), max = Number($('max').value) || Infinity, min = Number($('min').value), mine = $('mine').value;
+  $('minOut').textContent = min;
+  const rows = D.offers.map(o => ({ o, t: total(o.scores, c) })).filter(({ o, t }) => {
+    if ((t.score ?? 0) < min) return false;
+    if ($('type').value && ($('type').value === 'shop') !== o.shop) return false;
+    if ($('service').value && o.listing.service !== $('service').value) return false;
+    const [kind, value] = $('place').value.split(':');
+    if (kind === 'level' && !(o.place?.level <= Number(value))) return false;
+    if (kind === 'country' && o.listing.country !== value) return false;
+    if ($('ships').checked && o.listing.shipping !== true) return false;
+    if (max < Infinity && !((o.converted ?? Infinity) <= max)) return false;
+    if (mine && (saved.choices[o.key] ?? 'none') !== mine) return false;
+    return !q || JSON.stringify([o.listing.title, o.listing.city, o.comment, o.pros, o.cons]).toLowerCase().includes(q);
+  });
+  const score = (a, b) => (b.t.score ?? -1) - (a.t.score ?? -1), newest = (a, b) => day(b.o).localeCompare(day(a.o)), cheap = (a, b) => (a.o.converted ?? Infinity) - (b.o.converted ?? Infinity) || 0;
+  const by = { score: [score, newest], new: [newest, score], updated: [(a, b) => updated(b.o).localeCompare(updated(a.o)), score], price: [cheap, score], near: [(a, b) => (a.o.place?.level ?? 99) - (b.o.place?.level ?? 99), score] }[$('sort').value];
+  rows.sort((a, b) => by[0](a, b) || by[1](a, b));
+  $('list').replaceChildren(...rows.map(({ o, t }) => card(o, t)));
+  $('count').textContent = rows.length ? `${rows.length} of the ${D.offers.length} most interesting offers` : 'No offer matches these filters.';
+}
+
+document.title = D.title; $('title').textContent = D.title; $('summary').textContent = D.summary || ''; $('coverage').textContent = D.coverage || ''; $('cur').textContent = D.currency;
+if (D.leftOut?.length) { $('rest').hidden = false; $('rest').querySelector('summary').textContent = `${D.leftOut.length} more offers checked and left out`; $('rest').querySelector('ul').append(...D.leftOut.map(o => el('li', {}, el('a', { href: o.url, target: '_blank', rel: 'noopener noreferrer', textContent: o.title }), `, ${o.price}: ${o.why}`))); }
+if (D.needsUser?.length) $('needs').append(el('div', { className: 'needs' }, el('strong', { textContent: 'Needs you' }), el('ul', {}, ...D.needsUser.map(n => el('li', { textContent: n })))));
+$('service').append(...[...new Set(D.offers.map(o => o.listing.service).filter(Boolean))].sort().map(s => el('option', { value: s, textContent: s })));
+const countries = [...new Set(D.offers.map(o => o.listing.country).filter(Boolean))].sort(), names = new Intl.DisplayNames(['en'], { type: 'region' });
+const amount = f => D.offers.filter(f).length;
+if (D.places?.length) $('place').append(el('optgroup', { label: 'Nearest areas' }, ...D.places.flatMap((p, i) => amount(o => o.place?.level === i + 1) ? [el('option', { value: `level:${i + 1}`, textContent: `${i ? 'Up to ' : ''}${p} (${amount(o => o.place?.level <= i + 1)})` })] : [])));
+if (countries.length) $('place').append(el('optgroup', { label: 'One country' }, ...countries.map(c => el('option', { value: `country:${c}`, textContent: `${names.of(c)} (${amount(o => o.listing.country === c)})` }))));
+function sliders() { $('weights').replaceChildren(...criteria().map(c => { const out = el('output', { textContent: c.weight }); return el('label', { className: 'field' }, el('span', {}, c.label + ': ', out), el('input', { type: 'range', min: 0, max: Math.max(50, ...D.criteria.map(x => x.weight)), step: 1, value: c.weight, title: c.hint || '', oninput: e => { saved.weights[c.id] = Number(e.target.value); out.textContent = e.target.value; save(); draw(); } })); })); }
+$('resetWeights').onclick = () => { saved.weights = {}; save(); sliders(); draw(); };
+$('copyChoices').onclick = () => {
+  const lines = D.offers.filter(o => saved.choices[o.key]).map(o => `- ${CHOICES[saved.choices[o.key]]}: ${o.key} (${o.listing.title})`);
+  const weights = Object.keys(saved.weights).length ? `\nMy weights: ${criteria().map(c => `${c.label} ${c.weight}`).join(', ')}` : '';
+  if (!lines.length && !weights) return say('Choose something first.');
+  copy(`My choices for the research "${D.topic}":\n${lines.join('\n')}${weights}`);
+};
+for (const id of ['sort', 'q', 'type', 'service', 'max', 'min', 'mine', 'ships', 'place']) $(id).addEventListener('input', draw);
+if (matchMedia('(max-width:900px)').matches) $('filters').open = false;
+sliders(); draw();
+</script>
+</body>
+</html>
