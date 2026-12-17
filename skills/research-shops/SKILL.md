@@ -15,7 +15,7 @@ Settle everything here so that the rest runs without them. Read what they alread
 
 - **What and why:** requirements, deal breakers, budget, delivery area, and earlier research, including offers already seen.
 - **Which services.** Suggest suitable ones, including specialist forums for the product. Let the user choose.
-- **What matters most.** Propose 3 to 7 criteria with weights, such as price, condition, features and location, and let the user correct them. They decide the ranking in the report.
+- **What matters most.** Propose 3 to 7 criteria with weights, such as price, condition, features and location, and let the user correct them. They decide the ranking in the report. On first use also ask which places they prefer, from nearby to far; for used items, seeing the item before paying should count a lot. See [location](references/report.md#location).
 - **Whether an account is needed.** Public search almost never needs one.
 - **Permissions.** Everything below is off until the user allows it for this research: reading messages, sending messages, offers or bids, revealing phone numbers, favourites or follows, saved alerts, using their logged-in account.
 
@@ -48,6 +48,8 @@ Search with the words sellers type, not a translation of the requirement. Polish
 3. For the rest, get `details <url>`, then `photos <topic> <key>`. When `details` shows more photos than the search did, as on Allegro, pass each with `--url`. Look at every photo: model plates, markings, damage, missing parts. If a plate is unreadable at the stored size, say so and ask the seller for a close-up. Do not guess a model.
 4. Check the current new price yourself. Sellers' "cost 300 new" claims are often wrong.
 5. Score each remaining offer against the criteria and record every verdict with `judge`. Read [judging and the report](references/report.md) first.
+
+6. `verify <topic>` opens each offer again and compares price, availability and dates. Fix every difference before the report.
 
 You are responsible for what reaches the user. Check every offer in the report yourself: a search result or a passed rule is not a recommendation.
 

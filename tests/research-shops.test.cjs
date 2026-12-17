@@ -177,7 +177,7 @@ test('setup saves the folder outside the skill, asks on first use and ignores da
 });
 
 const CRITERIA = [{ id: 'price', label: 'Price', weight: 60 }, { id: 'quality', label: 'Quality', weight: 40 }];
-const OFFER = { key: 'olx.pt:1', verdict: 'recommend', checked: '2026-12-17', comment: 'Good.', scores: { price: { score: 8, why: 'cheap' }, quality: { score: null, why: 'no close-up' } }, listing: { title: 'Scope', url: 'https://www.olx.pt/1', price: 100, currency: 'EUR', created: '2026-12-01' } };
+const OFFER = { key: 'olx.pt:1', verdict: 'recommend', live: { at: '2026-12-17T10:00:00Z', status: 'ok', changes: [] }, comment: 'Good.', scores: { price: { score: 8, why: 'cheap' }, quality: { score: null, why: 'no close-up' } }, listing: { title: 'Scope', url: 'https://www.olx.pt/1', price: 100, currency: 'EUR', created: '2026-12-01' } };
 
 test('unknown scores are left out of the total and ties go to the newest offer', async () => {
   const { total, rank, inCurrency } = await import(`file://${scripts}/report.mjs`);
@@ -189,11 +189,11 @@ test('unknown scores are left out of the total and ties go to the newest offer',
   assert.equal(inCurrency({ price: 100, currency: 'PLN' }, 'EUR', {}), null);
 });
 
-test('an offer needs a live check, photos, a comment and a reason for every score', async () => {
+test('an offer needs photos, a comment and a reason for every score', async () => {
   const { problems } = await import(`file://${scripts}/report.mjs`);
   assert.deepEqual(problems(OFFER, CRITERIA, 1), []);
-  const missing = problems({ ...OFFER, checked: undefined, comment: ' ', scores: { price: { score: 12, why: 'x' } } }, CRITERIA, 0).join('\n');
-  for (const word of ['checked', 'comment', 'photos', 'scores.price', 'scores.quality']) assert.match(missing, new RegExp(word));
+  const missing = problems({ ...OFFER, comment: ' ', scores: { price: { score: 12, why: 'x' } } }, CRITERIA, 0).join('\n');
+  for (const word of ['comment', 'photos', 'scores.price', 'scores.quality']) assert.match(missing, new RegExp(word));
   assert.deepEqual(problems({ verdict: 'reject', comment: 'Toy', listing: OFFER.listing }, CRITERIA, 0), []);
 });
 
@@ -225,7 +225,14 @@ test('judge saves nothing until every offer is complete, then report writes both
     fs.writeFileSync(path.join(photos, '01.jpg'), 'x');
     assert.equal(node('judge', 'scopes', input).status, 0);
     assert.equal(JSON.parse(node('seen', 'scopes').stdout)['olx.pt:1'].verdict, 'recommend');
+    assert.match(node('report', 'scopes').stderr, /not verified/);
+    const stored = JSON.parse(fs.readFileSync(path.join(dir, 'offers.json'), 'utf8'));
+    stored.offers['olx.pt:1'].live = { at: new Date().toISOString(), status: 'ok', changes: [] };
+    fs.writeFileSync(path.join(dir, 'offers.json'), JSON.stringify(stored));
     assert.equal(node('report', 'scopes').status, 0);
+    const added = [...CRITERIA, { id: 'size', label: 'Size', weight: 10 }];
+    fs.writeFileSync(path.join(dir, 'brief.json'), JSON.stringify({ currency: 'EUR', criteria: added }));
+    assert.match(node('report', 'scopes').stderr, /scores\.size/);
     assert.match(fs.readFileSync(path.join(dir, 'report.html'), 'utf8'), /data\/photos\/olx\.pt_1\/01\.jpg/);
     assert.match(fs.readFileSync(path.join(dir, 'report.md'), 'utf8'), /8\/10 Scope/);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
@@ -255,4 +262,52 @@ test('the research window refuses a browser the skill did not start', async () =
     await new Promise(r => child.on('close', r));
     assert.match(out, /did not start/);
   } finally { server.close(); fs.rmSync(state, { recursive: true, force: true }); }
+});
+
+test('Wallapop pages keep the edit date, views and the seller apart from the publication date', async () => {
+  const { parseWallapopPage } = await load();
+  const item = { id: 'x1', slug: 'scope-9', title: { original: 'Scope' }, modifiedDate: Date.UTC(2026, 10, 17), price: { cash: { amount: 190, currency: 'EUR' } }, views: 1253, favorites: 16,
+    flags: { sold: false, reserved: true }, shipping: { isItemShippable: true, isShippingAllowedByUser: true }, images: [] };
+  const page = i => `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { item: i, itemSeller: { registerDate: Date.UTC(2016, 1, 20), stats: { ratingAverage: 4.9, counters: { reviews: 149 } } } } } })}</script>`;
+  const d = parseWallapopPage(page(item));
+  assert.deepEqual([d.key, d.created, d.refreshed.slice(0, 10), d.views, d.favourites, d.active, d.reserved, d.shipping], ['wallapop:x1', null, '2026-11-17', 1253, 16, true, true, true]);
+  assert.equal(d.seller.joined.slice(0, 10), '2016-02-20');
+  assert.equal(parseWallapopPage(page({ ...item, flags: { sold: true } })).active, false);
+});
+
+test('verify finds what changed and the report waits for a new judgement', async () => {
+  const { compare, unverified } = await import(`file://${scripts}/report.mjs`);
+  const same = compare(OFFER.listing, { ...OFFER.listing, created: null, refreshed: '2026-12-16', views: 5, active: true });
+  assert.deepEqual([same.changes, same.judgeAgain, same.listing.created, same.listing.views], [[], false, '2026-12-01', 5]);
+  assert.equal(compare(OFFER.listing, { price: 120 }).judgeAgain, true);
+  assert.equal(compare(OFFER.listing, { active: false }).judgeAgain, true);
+  assert.deepEqual(compare(OFFER.listing, { created: '2026-11-01' }).changes, ['created: 2026-12-01 -> 2026-11-01']);
+  const now = Date.parse('2026-12-17T12:00:00Z');
+  assert.deepEqual(unverified([OFFER], now), []);
+  assert.match(unverified([{ ...OFFER, live: undefined }], now)[0], /not verified/);
+  assert.match(unverified([OFFER], now + 24 * 3600e3)[0], /not verified/);
+  assert.match(unverified([{ ...OFFER, live: { ...OFFER.live, judgeAgain: true, changes: ['price: 100 -> 120'] } }], now)[0], /judge it again, price/);
+});
+
+test('location levels rank nearby offers first and halve distant pickup', async () => {
+  const { placeOf, locationScore, problems } = await import(`file://${scripts}/report.mjs`);
+  const places = [{ label: 'Porto area', regions: ['Porto'], cities: ['Guimarães'], score: 10, visit: true }, { label: 'Portugal', countries: ['PT'], score: 7 }, { label: 'Europe', countries: ['EUROPE'], score: 3 }, { label: 'Elsewhere', countries: ['*'], score: 1 }];
+  const level = l => placeOf(l, places)?.level ?? null;
+  assert.deepEqual([{ country: 'PT', region: 'Porto' }, { country: 'PT', city: 'Guimaraes' }, { country: 'PT', region: 'Lisboa' }, { country: 'DE' }, { country: 'US' }, {}].map(level), [1, 1, 2, 3, 4, null]);
+  const score = l => locationScore(l, placeOf(l, places)).score;
+  assert.deepEqual([score({ country: 'PT', region: 'Porto', shipping: false }), score({ country: 'PT', shipping: false }), score({ country: 'PT', shipping: null }), score({})], [10, 3.5, 7, null]);
+  assert.deepEqual(problems(OFFER, [...CRITERIA, { id: 'location', label: 'Location', weight: 30 }], 1), []);
+});
+
+test('an Allegro gallery leaves out recommended offers and banners', async () => {
+  const { allegroGallery } = await load();
+  const img = 'https://a.allegroimg.com/';
+  const html = [`${img}s720/11/ab/Scope`, `${img}s128/11/ab/Scope`, `${img}s512x512/22/cd`, `${img}s480/33/ef/Other-offer`, `${img}s512/44/aa`, `${img}original/55/bb`].map(u => `"${u}"`).join(' ');
+  assert.deepEqual(allegroGallery(html), [`${img}original/11/ab`, `${img}original/22/cd`]);
+});
+
+test('OLX without its own delivery is unknown shipping, not pickup only', async () => {
+  const { parseOlx } = await load();
+  const ad = active => parseOlx({ data: [{ id: 1, title: 'S', url: 'https://www.olx.pt/x', delivery: { rock: { active } } }] }, 'olx.pt')[0].shipping;
+  assert.deepEqual([ad(true), ad(false)], [true, null]);
 });

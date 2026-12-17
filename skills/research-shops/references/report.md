@@ -6,7 +6,7 @@ The report holds only offers you checked yourself. Search results are raw materi
 
 Read the title, price and description of every candidate, and look at the first photo when the title is vague. Then, for each offer that could qualify:
 
-1. Open it with `details` and confirm it is still active at the same price.
+1. Open it with `details`: is it still for sale, at the same price, and what do the dates mean?
 2. Download the photos and look at all of them.
 3. Check claims against the photos: a "Japanese" item may have a "Made in China" plate.
 4. Look up a fair price.
@@ -16,6 +16,25 @@ Show the few offers worth the user's time, usually 3 to 10. Add near misses as `
 ## Criteria
 
 Agree these with the user at the start and store them in `brief.json`: 3 to 7 criteria with `id`, `label`, `weight` and `hint`. Deal breakers are not criteria. An offer that has one is a `reject`.
+
+### Location
+
+Where an offer is matters most for used items: nearby, the user can check it before paying. For used items give a criterion with the id `location` a high weight, about a quarter of the total; for new ones a low weight or none. The script scores it, so leave it out of `scores`.
+
+It needs the user's preferences once, as `places` in `~/.agents/research-shops.json`, best first. They apply to every research unless `brief.json` has its own `places`.
+
+```json
+"places": [
+  { "label": "Madrid area", "regions": ["Madrid"], "cities": ["Toledo"], "score": 10, "visit": true },
+  { "label": "Spain", "countries": ["ES"], "score": 7 },
+  { "label": "Europe", "countries": ["EUROPE"], "score": 4 },
+  { "label": "Elsewhere", "countries": ["*"], "score": 1 }
+]
+```
+
+The first level that fits counts. `visit` marks places where the user can see the item. Elsewhere an offer that is pickup only gets half the score.
+
+`run` lists the nearest candidates first. Look at all of those, with their photos, before you reject them: a plain offer nearby can beat a better one far away. When sellers write "pickup only" in the description, set `"shipping": false` in `listing`; the sites do not always say so.
 
 Set `currency`, and in `rates` today's rate for each other currency, for example `{ "PLN": 0.2247 }` for EUR.
 
@@ -28,11 +47,10 @@ Write a JSON file and run `judge <topic> <file>`. It merges into `offers.json`, 
   "title": "Used road bikes, December 2026",
   "summary": "Ask about the steel one first.",
   "coverage": "Which services and phrases were searched, and what was not.",
-  "needsUser": [],
+  "needsUser": ["Allegro: solve the CAPTCHA in the research window, then I can finish 2 searches."],
   "offers": [{
     "key": "olx.pt:123",
     "verdict": "recommend",
-    "checked": "2026-12-17",
     "comment": "Your own judgement in two or three sentences.",
     "scores": {
       "price": { "score": 8, "why": "150 EUR, similar ones sell for about 220" },
@@ -45,15 +63,26 @@ Write a JSON file and run `judge <topic> <file>`. It merges into `offers.json`, 
 }
 ```
 
-- Verdicts: `recommend`, `consider`, `reject`, `gone`. Only the first two need `checked`, photos and scores.
+- Verdicts: `recommend`, `consider`, `reject`, `gone`. Only the first two need photos and scores.
 - A score is 0 to 10. Use `null` when you do not know. The script calculates the total and leaves unknown criteria out, so never guess to fill a gap.
 - For an offer found by hand, give `listing` with `title`, `url`, `price`, `currency`, `city`, `country`, `shipping`, `created` (YYYY-MM-DD) and `service`.
+
+## Verify
+
+`verify <topic>` opens every offer meant for the report again, compares it with the stored facts and adds views, favourites and the last update. `report` refuses to run when an offer was not verified in the last 24 hours, or when its price or title changed or it is gone: judge it again.
+
+Read the output, also when nothing changed, and compare your own sentences with it. Comments, reasons and messages are not checked by the script.
+
+- A listing can have several dates: first published (`created`), last edited or renewed (`refreshed`) and the day the seller joined. Name the one you mean. Never write only "added", and mention the last update when the first date is old.
+- A value that looks odd, such as a listing several years old or a price far below the others, needs a look at the page before it goes into the report.
+- Where `byHand` is true the site gives no structured facts: compare them with the text yourself.
+- A page that could not be opened is marked in the report as not confirmed.
 
 ## Generate
 
 `report <topic>` writes two files from `offers.json`:
 
-- `report.html` for the user: photos, filters, sorting by score or date, weights they can change, seller messages to copy. Their choices stay in their browser. "Copy my choices for the agent" gives text to paste back to you: record it with `seen`.
+- `report.html` for the user: photos, filters, sorting by score, publication or last update, weights they can change, seller messages to copy. Their choices stay in their browser. "Copy my choices for the agent" gives text to paste back to you: record it with `seen`.
 - `report.md` for agents and note apps, with a link to the HTML file at the top. Obsidian hides HTML files, but the link works there: it asks for confirmation, then opens the browser.
 
 Open the HTML file once and check it before handing it over. Give the user both links. Never edit either file by hand: the next `report` overwrites them.

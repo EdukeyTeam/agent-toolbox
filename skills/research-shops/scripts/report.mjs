@@ -7,6 +7,28 @@ export const VERDICTS = ['recommend', 'consider', 'reject', 'gone'];
 export const photoFolder = key => key.replace(/[^\w.-]/g, '_');
 const shown = o => o.verdict === 'recommend' || o.verdict === 'consider';
 
+const EUROPE = 'AD AL AT BA BE BG CH CY CZ DE DK EE ES FI FR GB GR HR HU IE IS IT LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS SE SI SK SM UA'.split(' ');
+const plain = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/gi, 'l').toLowerCase().trim();
+
+// The first of the user's location levels that fits, best first. A level without regions and cities covers its whole countries.
+export function placeOf(listing, places = []) {
+  if (!listing.country) return null;
+  const i = places.findIndex(p => {
+    const country = !p.countries || p.countries.some(c => c === '*' || c === listing.country || (c === 'EUROPE' && EUROPE.includes(listing.country)));
+    const local = !p.regions && !p.cities || (p.regions ?? []).some(r => plain(r) === plain(listing.region)) || (p.cities ?? []).some(c => plain(c) === plain(listing.city));
+    return country && local;
+  });
+  return i < 0 ? null : { level: i + 1, label: places[i].label, score: places[i].score, visit: Boolean(places[i].visit) };
+}
+
+// The script scores the criterion called "location", so it is the same for every offer.
+export function locationScore(listing, place) {
+  if (!place) return { score: null, why: 'location unknown' };
+  if (place.visit) return { score: place.score, why: `${place.label}: you can see it before paying` };
+  if (listing.shipping === false) return { score: place.score / 2, why: `${place.label}: pickup only` };
+  return { score: place.score, why: `${place.label}: ${listing.shipping ? 'ships, but you cannot check it first' : 'ask about shipping'}` };
+}
+
 // Weighted average of the known scores, 0-10. Unknown criteria (null) are left out instead of counting as zero.
 // Also runs in the browser, so keep it free of outside references.
 export function total(scores, criteria) {
@@ -27,13 +49,32 @@ export function problems(offer, criteria, photoCount) {
   if (!text(offer.comment)) p.push('comment: say in your own words why');
   if (!offer.listing?.title || !/^https:\/\//.test(offer.listing?.url ?? '')) p.push('listing: title and https url are unknown, add them under "listing"');
   if (!shown(offer)) return p;
-  if (!/^\d{4}-\d\d-\d\d$/.test(offer.checked ?? '')) p.push('checked: open the offer, confirm it is still active and give the date');
   if (!photoCount && offer.listing?.photos !== 0) p.push('photos: download and look at them first');
   for (const c of criteria) {
+    if (c.id === 'location') continue;
     const s = offer.scores?.[c.id];
     if (!s || !text(s.why) || !(s.score === null || (typeof s.score === 'number' && s.score >= 0 && s.score <= 10))) p.push(`scores.${c.id}: give 0-10, or null when unknown, with a reason in "why"`);
   }
   return p;
+}
+
+// Compares the judged facts with the live page. `judgeAgain` means the judgement no longer fits the offer.
+export function compare(listing, live) {
+  const day = v => (v ? String(v).slice(0, 10) : v), changes = [];
+  for (const [name, read] of [['title', v => v], ['price', v => v], ['currency', v => v], ['city', v => v], ['shipping', v => v], ['created', day]]) {
+    const was = read(listing[name] ?? null), now = read(live[name] ?? null);
+    if (was !== null && now !== null && was !== '' && now !== '' && was !== now) changes.push(`${name}: ${was} -> ${now}`);
+  }
+  if (live.active === false) changes.push('no longer active');
+  if (live.reserved) changes.push('reserved');
+  const fresh = Object.fromEntries(['refreshed', 'views', 'favourites', 'shipping', 'reserved', 'seller'].filter(k => live[k] !== null && live[k] !== undefined).map(k => [k, live[k]]));
+  return { changes, judgeAgain: live.active === false || changes.some(c => /^(title|price|currency): /.test(c)), listing: { ...listing, created: listing.created ?? live.created ?? null, ...fresh } };
+}
+
+// Why the report cannot be written yet. A page that could not be opened does not stop it, but is shown in the report.
+export function unverified(offers, now = Date.now()) {
+  return offers.filter(shown).flatMap(o => (!o.live || now - Date.parse(o.live.at) > 24 * 3600e3 ? [`${o.key}: not verified in the last 24 hours`]
+    : o.live.judgeAgain ? [`${o.key}: judge it again, ${o.live.changes.join('; ')}`] : []));
 }
 
 export function rank(offers, criteria) {
@@ -50,8 +91,10 @@ export function inCurrency(listing, currency, rates = {}) {
 }
 
 const cell = v => String(v ?? '').replace(/\s+/g, ' ').replace(/[\\|[\]<>*_`]/g, '\\$&').trim();
-const place = l => [l.city, l.country].filter(Boolean).join(', ');
+const where = l => [l.city, l.country].filter(Boolean).join(', ');
 const price = (o, currency) => (o.listing.price === null || o.listing.price === undefined ? 'no price' : `${o.listing.price} ${o.listing.currency ?? ''}${o.listing.currency !== currency && o.converted ? ` (${o.converted} ${currency})` : ''}`.trim());
+const dates = l => [l.created ? `first published ${l.created.slice(0, 10)}` : 'publication date unknown', l.refreshed && `last updated ${l.refreshed.slice(0, 10)}`].filter(Boolean).join(', ');
+const interest = l => [typeof l.views === 'number' && `${l.views} views`, typeof l.favourites === 'number' && `${l.favourites} favourites`].filter(Boolean).join(', ');
 const ship = l => (l.shipping === true ? 'ships' : l.shipping === false ? 'pickup only' : 'shipping unknown');
 
 export function toMarkdown(r) {
@@ -60,11 +103,11 @@ export function toMarkdown(r) {
   const out = [`# ${cell(r.title)}`, '', `**[Open the interactive report](report.html)** - photos, filters, sorting. Generated ${r.generated}; change \`offers.json\` with \`judge\`, not this file.`, ''];
   if (r.needsUser?.length) out.push('## Needs you', '', ...r.needsUser.map(n => `- ${cell(n)}`), '');
   if (r.summary) out.push(r.summary.trim(), '');
-  out.push('## Ranking', '', '| Score | Offer | Price | Where | Added |', '|---|---|---|---|---|');
-  for (const o of best) out.push(`| ${o.total.score ?? '?'} | [${cell(o.listing.title)}](<${o.listing.url}>) | ${cell(price(o, r.currency))} | ${cell(place(o.listing))}, ${ship(o.listing)} | ${o.listing.created?.slice(0, 10) ?? 'unknown'} |`);
-  if (!best.length) out.push('| | Nothing qualifies | | | |');
+  out.push('## Ranking', '', '| Score | Offer | Price | Where | First published | Updated | Views |', '|---|---|---|---|---|---|---|');
+  for (const o of best) out.push(`| ${o.total.score ?? '?'} | [${cell(o.listing.title)}](<${o.listing.url}>) | ${cell(price(o, r.currency))} | ${cell(where(o.listing))}${o.place ? ` (${cell(o.place.label)})` : ''}, ${ship(o.listing)} | ${o.listing.created?.slice(0, 10) ?? 'unknown'} | ${o.listing.refreshed?.slice(0, 10) ?? 'unknown'} | ${o.listing.views ?? 'unknown'} |`);
+  if (!best.length) out.push('| | Nothing qualifies | | | | | |');
   for (const o of best) {
-    out.push('', `## ${o.total.score ?? '?'}/10 ${cell(o.listing.title)}`, '', `\`${o.key}\`, ${o.verdict}, checked ${o.checked}`, '', cell(o.comment), '');
+    out.push('', `## ${o.total.score ?? '?'}/10 ${cell(o.listing.title)}`, '', `\`${o.key}\`, ${o.verdict}. ${[dates(o.listing), interest(o.listing), o.listing.reserved && 'RESERVED', o.live?.status === 'ok' ? `live page checked ${o.live.at.slice(0, 10)}` : `live page NOT confirmed: ${o.live?.status}`].filter(Boolean).join(', ')}`, '', cell(o.comment), '');
     out.push(...r.criteria.map(c => `- ${cell(c.label)} ${o.scores[c.id].score ?? 'unknown'}: ${cell(o.scores[c.id].why)}`));
     out.push(...list('For', o.pros), ...list('Against', o.cons), ...list('Ask or check', o.unknowns), ...list('Compared', o.comparison ? [o.comparison] : []));
     if (o.message?.text) out.push('', `Message (${cell(o.message.language)}):`, '', ...o.message.text.trim().split('\n').map(l => `> ${l}`));

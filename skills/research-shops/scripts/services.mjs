@@ -24,9 +24,10 @@ export function parsePrice(text) {
   return Number.isFinite(n) ? n : null;
 }
 
+// created: first published. refreshed: last edited or renewed. Sites may also give the date the seller joined: never use it here.
 const listing = (service, id, rest) => ({
   key: `${service}:${id}`, service, id: String(id), aliases: [], title: '', price: null, currency: null, url: null,
-  created: null, refreshed: null, city: null, region: null, country: null, shipping: null, condition: null,
+  created: null, refreshed: null, views: null, favourites: null, city: null, region: null, country: null, shipping: null, condition: null,
   description: '', photos: [], ...rest,
 });
 
@@ -49,7 +50,8 @@ export function parseOlx(json, service) {
       price: param('price')?.value ?? null, currency: param('price')?.currency ?? null,
       created: o.created_time, refreshed: o.last_refresh_time, city: o.location?.city?.name ?? null,
       region: o.location?.region?.name ?? null, country: service === 'olx.pl' ? 'PL' : 'PT',
-      shipping: o.delivery?.rock?.active ?? null, condition: param('state')?.key ?? null,
+      // Without OLX delivery the seller may still post it, so that is unknown, not "pickup only".
+      shipping: o.delivery?.rock?.active || null, condition: param('state')?.key ?? null,
       description: stripHtml(o.description), photos: (o.photos ?? []).map(olxPhoto),
     });
   });
@@ -83,7 +85,30 @@ export function parseWallapop(items) {
   }));
 }
 
+// The listing page has no first publication date, but it adds views, favourites and whether the item is sold.
+export function parseWallapopPage(html) {
+  const props = jsonScripts(html, '__NEXT_DATA__')[0]?.props?.pageProps, i = props?.item;
+  if (!i?.id) return null;
+  const seller = props.itemSeller;
+  const iso = ms => (ms ? new Date(ms).toISOString() : null);
+  return listing('wallapop', i.id, {
+    title: i.title?.original ?? '', url: `https://pt.wallapop.com/item/${i.slug}`, price: i.price?.cash?.amount ?? null, currency: i.price?.cash?.currency ?? null,
+    refreshed: iso(i.modifiedDate), views: i.views ?? null, favourites: i.favorites ?? null, city: i.location?.city ?? null, country: i.location?.countryCode ?? null,
+    active: !(i.flags?.sold || i.flags?.expired || i.flags?.onHold), reserved: Boolean(i.flags?.reserved),
+    shipping: i.shipping ? Boolean(i.shipping.isItemShippable && i.shipping.isShippingAllowedByUser) : null, condition: i.condition?.value ?? null, weightUpToKg: i.goodsAndFashionInfo?.upToKg ?? null,
+    description: i.description?.original ?? '', photos: (i.images ?? []).map(p => ({ url: p.urls?.big, width: null, height: null })).filter(p => p.url),
+    seller: seller ? { joined: iso(seller.registerDate), rating: seller.stats?.ratingAverage ?? null, reviews: seller.stats?.counters?.reviews ?? null, sold: seller.stats?.counters?.sold ?? null } : null,
+  });
+}
+
 export const allegroPhoto = url => ({ url: url.replace(/(allegroimg\.com)\/s\d+(?:x\d+)?\//, '$1/original/'), width: null, height: null });
+
+// A page also shows photos of recommended offers, in sizes up to 480, and banners without a name in the address.
+export function allegroGallery(html) {
+  const ids = [...html.matchAll(/https:\/\/a\.allegroimg\.com\/s(\d+)(x\d+)?\/([0-9a-f]+\/[0-9a-f]+)(\/[\w-]+)?/g)]
+    .filter(([, size, square, , name]) => Number(size) >= 512 && (square || name)).map(m => m[3]);
+  return [...new Set(ids)].map(id => `https://a.allegroimg.com/original/${id}`);
+}
 
 export function parseAllegro(elements) {
   return elements.filter(e => e.offerId && e.price?.mainPrice).map(e => {
@@ -115,7 +140,7 @@ export function parseAmazon(html, service) {
     const price = /class="a-price"[\s\S]*?class="a-offscreen">([^<]+)/.exec(block)?.[1];
     const img = /class="s-image"[^>]*src="([^"]+)"/.exec(block)?.[1];
     return [listing(service, id, {
-      title: stripHtml(title), price: price ? parsePrice(decode(price)) : null, currency: price ? 'EUR' : null, url: `${origin}/dp/${id}`,
+      title: stripHtml(title), price: price ? parsePrice(decode(price)) : null, currency: price ? 'EUR' : null, country: service.split('.').pop().toUpperCase(), shipping: true, url: `${origin}/dp/${id}`,
       condition: 'new', photos: img ? [{ url: img.replace(/\._[^/]*_\.(\w+)$/, '.$1'), width: null, height: null }] : [],
     })];
   });
@@ -169,7 +194,7 @@ export const SERVICES = {
   'amazon.es': amazon('amazon.es'), 'amazon.de': amazon('amazon.de'),
   astropolis: { transport: 'http', hosts: ['astropolis.pl'], paceMs: 3000, feed: true, url: () => 'https://astropolis.pl/classifieds/adverts.xml/', parse: parseAstropolis },
   astromaniak: { transport: 'http', hosts: ['astromaniak.pl'], paceMs: 3000, feed: true, url: () => 'https://astromaniak.pl/viewforum.php?f=31', parse: parseAstromaniak },
-  wallapop: { transport: 'browser', hosts: ['pt.wallapop.com'], paceMs: 2500, home: 'https://pt.wallapop.com/', parse: parseWallapop },
+  wallapop: { transport: 'browser', hosts: ['pt.wallapop.com'], paceMs: 2500, home: 'https://pt.wallapop.com/', parse: parseWallapop, details: parseWallapopPage },
   allegro: {
     transport: 'browser', hosts: ['allegro.pl'], paceMs: 10000, parse: parseAllegro,
     url: ({ query, maxPrice, used, page }) => `https://allegro.pl/listing?string=${q(query)}` +
