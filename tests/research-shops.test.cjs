@@ -189,7 +189,7 @@ test('setup saves the folder outside the skill, asks on first use and ignores da
 });
 
 const CRITERIA = [{ id: 'price', label: 'Price', weight: 60 }, { id: 'quality', label: 'Quality', weight: 40 }];
-const OFFER = { key: 'olx.pt:1', verdict: 'recommend', live: { at: '2026-12-17T10:00:00Z', status: 'ok', changes: [] }, comment: 'Good.', scores: { price: { score: 8, why: 'cheap', basis: 'offers' }, quality: { score: null, why: 'no close-up' } }, listing: { title: 'Scope', url: 'https://www.olx.pt/1', price: 100, currency: 'EUR', created: '2026-12-01' } };
+const OFFER = { key: 'olx.pt:1', verdict: 'recommend', model: 'Acme 1, read on the plate', live: { at: '2026-12-17T10:00:00Z', status: 'ok', changes: [] }, comment: 'Good.', scores: { price: { score: 8, why: 'cheap', basis: 'offers' }, quality: { score: null, why: 'no close-up' } }, listing: { title: 'Scope', url: 'https://www.olx.pt/1', price: 100, currency: 'EUR', created: '2026-12-01' } };
 
 test('unknown scores count as a risk in the total and ties go to the newest offer', async () => {
   const { total, rank, inCurrency } = await import(`file://${scripts}/report.mjs`);
@@ -204,7 +204,9 @@ test('unknown scores count as a risk in the total and ties go to the newest offe
 test('an offer needs photos, a comment and a reason for every score', async () => {
   const { problems } = await import(`file://${scripts}/report.mjs`);
   assert.deepEqual(problems(OFFER, CRITERIA, 1), []);
-  const missing = problems({ ...OFFER, comment: ' ', scores: { price: { score: 12, why: 'x' } } }, CRITERIA, 0).join('\n');
+  const missing = problems({ ...OFFER, comment: ' ', scores: { price: { score: 12, why: 'x' } } }, CRITERIA, 0, true).join('\n');
+  assert.deepEqual(problems(OFFER, CRITERIA, 0), []);
+  assert.match(problems({ ...OFFER, model: undefined }, CRITERIA, 1)[0], /^model/);
   for (const word of ['comment', 'photos', 'scores.price', 'scores.quality']) assert.match(missing, new RegExp(word));
   assert.deepEqual(problems({ verdict: 'reject', comment: 'Toy', listing: OFFER.listing }, CRITERIA, 0), []);
 });
@@ -230,8 +232,12 @@ test('judge saves nothing until every offer is complete, then report writes both
     node('init', 'scopes');
     fs.writeFileSync(path.join(dir, 'brief.json'), JSON.stringify({ currency: 'EUR', criteria: CRITERIA }));
     fs.writeFileSync(input, JSON.stringify({ offers: [OFFER] }));
-    assert.match(node('judge', 'scopes', input).stderr, /Nothing saved[\s\S]*photos/);
+    fs.writeFileSync(input, JSON.stringify({ offers: [OFFER, { ...OFFER, key: 'olx.pt:2', comment: '' }] }));
+    assert.match(node('judge', 'scopes', input).stderr, /Nothing saved[\s\S]*comment/);
     assert.equal(fs.existsSync(path.join(dir, 'offers.json')), false);
+    fs.writeFileSync(input, JSON.stringify({ offers: [OFFER] }));
+    assert.equal(node('judge', 'scopes', input).status, 0);
+    assert.match(node('report', 'scopes').stderr, /photos: download/);
     const photos = path.join(dir, 'data', 'photos', 'olx.pt_1');
     fs.mkdirSync(photos, { recursive: true });
     fs.writeFileSync(path.join(photos, '01.jpg'), 'x');
@@ -381,12 +387,18 @@ test('KuantoKusta and Amazon pages give a new item with price, availability and 
   const p = { id: 5, name: 'Microscópio', url: '/p/5/microscopio', priceMin: 79.5, totalOffers: 2, images: ['https://img.example/1.jpg'] };
   const [i] = parseKuantoKusta(page({ basePage: { data: [p, { id: 6, name: 'Sold out', url: '/p/6/x', totalOffers: 0 }] } }));
   assert.deepEqual([i.key, i.price, i.condition, i.offers, i.url], ['kuantokusta:5', 79.5, 'new', 2, 'https://www.kuantokusta.pt/p/5/microscopio']);
-  const d = parseKuantoKustaPage(page({ basePage: { product: { ...p, tags: { inStock: true }, offers: [{ storeName: 'Loja', price: 79.5, shipping: { minimumPrice: 4 } }] } }, features: { description: '<p>Bom c&eacute;u</p>' } }));
-  assert.deepEqual([d.active, d.shops[0], d.description], [true, 'Loja: 79.5 EUR, delivery 4', 'Bom céu']);
+  const d = parseKuantoKustaPage(page({ basePage: { product: { ...p, tags: { inStock: true }, offers: [{ storeName: 'Loja', price: 79.5, shipping: { minimumPrice: 4 } }, { storeName: 'Amazon Spain', productName: 'Scope - B000000001', price: 70, shipping: { minimumPrice: 0 } }] } }, features: { description: '<p>Bom c&eacute;u</p>' } }));
+  assert.deepEqual([d.active, d.shops, d.description], [true, ['Loja: 79.5 EUR, delivery 4', 'Amazon Spain: 70 EUR, delivery 0, open https://www.amazon.es/dp/B000000001'], 'Bom céu']);
   const amazon = extra => `<input type="hidden" id="ASIN" name="ASIN" value="B000000001"><span id="productTitle"> Scope </span><div id="corePriceDisplay_desktop_feature_div"><span class="a-offscreen">230,50 €</span></div>"hiRes":"https://m.example/1.jpg"${extra}`;
   const a = parseAmazonPage(amazon(''), 'amazon.es');
   assert.deepEqual([a.key, a.title, a.price, a.active, a.country, a.photos.length], ['amazon.es:B000000001', 'Scope', 230.5, true, 'ES', 1]);
   assert.equal(parseAmazonPage(amazon('<div id="outOfStock">'), 'amazon.es').active, false);
+  // No price of its own: the cheapest other seller counts, and no seller means it cannot be bought.
+  const bare = '<input id="ASIN" value="B000000001"><span id="productTitle">Scope</span>';
+  const seller = (price, delivery, name) => `<div id="aod-offer"><span class="apex-pricetopay-accessibility-label"> ${price}\u00a0€ </span><span data-csa-c-delivery-price="${delivery}"></span><div id="aod-offer-soldBy"><a href="/x">${name} </a></div></div>`;
+  const b = parseAmazonPage(bare, 'amazon.es', seller('140,00', 'GRATIS', 'Dear') + seller('127,01', 'por 11€', 'Shop'));
+  assert.deepEqual([b.price, b.delivery, b.soldBy, b.active], [127.01, 11, 'Shop', true]);
+  assert.deepEqual([parseAmazonPage(bare, 'amazon.es', '<div id="aod-offer-list"></div>').active, parseAmazonPage(bare, 'amazon.es').price], [false, null]);
   assert.equal(decode('a&ccedil;&atilde;o'), 'ação');
   assert.ok(SERVICES.kuantokusta.shop && SERVICES['amazon.es'].shop && !SERVICES['olx.pt'].shop);
 });
@@ -427,4 +439,56 @@ test('judging again after a price change takes the live price, unless a newer se
     judge();
     assert.equal(price(), 70);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('only identified, good and reachable offers get into the report, best first', async () => {
+  const { leftOut, placeOf, locationScore, problems } = await import(`file://${scripts}/report.mjs`);
+  const places = [{ label: 'Toledo area', cities: ['Toledo'], score: 10, visit: true }, { label: 'Sevilla, family', cities: ['Sevilla'], score: 7, pickup: 6 }, { label: 'Spain', countries: ['ES'], score: 7 }];
+  const at = (city, shipping) => { const listing = { ...OFFER.listing, country: 'ES', city, shipping }; return { ...OFFER, listing, place: placeOf(listing, places) }; };
+  assert.deepEqual([at('Toledo', false), at('Sevilla', false), at('Vigo', false), at('Vigo', null), at('Vigo', true)].map(o => leftOut(o)), [null, null, 'pickup only, too far', null, null]);
+  assert.deepEqual([false, true].map(s => locationScore(at('Sevilla', s).listing, at('Sevilla', s).place).score), [6, 7]);
+  assert.match(leftOut({ ...OFFER, model: null }), /not identified/);
+  assert.match(leftOut({ ...OFFER, compares: true }), /comparison/);
+  assert.match(leftOut({ ...OFFER, shop: true, live: { status: 'captcha' } }), /could not be checked/);
+  const quality = (score, basis) => ({ ...OFFER, scores: { ...OFFER.scores, quality: { score, why: 'x', basis } } });
+  assert.equal(leftOut(quality(4, 'photo')), 'low quality');
+  assert.match(problems(quality(7, 'assumption'), CRITERIA, 1, true)[0], /look up reviews/);
+  assert.deepEqual([problems(quality(7, 'assumption'), CRITERIA, 1), problems(quality(7, 'https://forum.example/1'), CRITERIA, 1, true)], [[], []]);
+});
+
+test('the shortlist is limited, keeps the rest in the data and deletes their photos', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'research-shops-')), dir = path.join(home, 'scopes'), input = path.join(home, 'in.json');
+  const env = { ...process.env, RESEARCH_SHOPS_HOME: home };
+  const node = (...args) => spawnSync(process.execPath, [shops, ...args], { env, encoding: 'utf8' });
+  const judge = offers => { fs.writeFileSync(input, JSON.stringify({ offers })); return node('judge', 'scopes', input); };
+  const offer = (n, score) => ({ ...OFFER, live: undefined, key: `olx.pt:${n}`, listing: { ...OFFER.listing, title: `Scope ${n}` }, scores: { ...OFFER.scores, price: { score, why: 'x', basis: 'offers' } } });
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'brief.json'), JSON.stringify({ currency: 'EUR', top: 2, criteria: CRITERIA }));
+    for (const n of [1, 2, 3]) { const p = path.join(dir, 'data', 'photos', `olx.pt_${n}`); fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, '01.jpg'), 'x'); }
+    assert.equal(judge([offer(1, 5), offer(2, 9), offer(3, 7)]).status, 0);
+    const list = JSON.parse(node('shortlist', 'scopes').stdout);
+    assert.deepEqual([list.best.map(o => o.key), list.leftOut.map(o => [o.key, o.why])], [['olx.pt:2', 'olx.pt:3'], [['olx.pt:1', 'below the best 2']]]);
+    assert.deepEqual(JSON.parse(node('photos', 'scopes').stdout).removed, ['olx.pt_1']);
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'data', 'photos')), ['olx.pt_2', 'olx.pt_3']);
+    // A second pass sends only what it adds. The page check stays.
+    const file = path.join(dir, 'offers.json'), all = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const k of ['olx.pt:2', 'olx.pt:3']) all.offers[k].live = { at: new Date().toISOString(), status: 'ok', changes: [] };
+    fs.writeFileSync(file, JSON.stringify(all));
+    assert.equal(judge([{ key: 'olx.pt:2', scores: { quality: { score: 8, why: 'owners agree', basis: 'https://forum.example/1' } } }]).status, 0);
+    assert.equal(node('report', 'scopes').status, 0);
+    const html = fs.readFileSync(path.join(dir, 'report.html'), 'utf8'), data = JSON.parse(html.match(/<script type="application\/json" id="data">(.*?)<\/script>/s)[1]);
+    assert.deepEqual([data.offers.map(o => [o.key, o.scores.price.score, o.scores.quality.score]), data.leftOut.map(o => o.title)], [[['olx.pt:2', 9, 8], ['olx.pt:3', 7, null]], ['Scope 1']]);
+    assert.match(judge([{ ...offer(4, 9), key: 'kuantokusta:4' }]).stderr, /only a lead/);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('an unknown shop gives price and stock from its product data', async () => {
+  const { parseProduct } = await load();
+  const page = (offers, wrap = x => x) => `<script type="application/ld+json">${JSON.stringify(wrap({ '@type': 'Product', name: 'Scope', offers }))}</script>`;
+  assert.deepEqual(parseProduct(page({ price: '129.90', priceCurrency: 'EUR', availability: 'https://schema.org/InStock' })), { name: 'Scope', price: 129.9, currency: 'EUR', active: true, stock: 'InStock' });
+  assert.equal(parseProduct(page([{ price: 5, availability: 'http://schema.org/OutOfStock' }], p => ({ '@graph': [{ '@type': 'WebPage' }, p] }))).active, false);
+  // Some shops keep the price of an item they no longer sell, so missing stock data is not "in stock".
+  assert.equal(parseProduct(page({ price: 5 })).active, null);
+  assert.equal(parseProduct('<html></html>'), null);
 });

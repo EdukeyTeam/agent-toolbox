@@ -96,7 +96,7 @@ export function parseWallapopPage(html) {
     title: i.title?.original ?? '', url: `https://pt.wallapop.com/item/${i.slug}`, price: i.price?.cash?.amount ?? null, currency: i.price?.cash?.currency ?? null,
     refreshed: iso(i.modifiedDate), views: i.views ?? null, favourites: i.favorites ?? null, city: i.location?.city ?? null, country: i.location?.countryCode ?? null,
     active: !(i.flags?.sold || i.flags?.expired || i.flags?.onHold), reserved: Boolean(i.flags?.reserved),
-    shipping: i.shipping ? Boolean(i.shipping.isItemShippable && i.shipping.isShippingAllowedByUser) : null, condition: i.condition?.value ?? null, weightUpToKg: i.goodsAndFashionInfo?.upToKg ?? null,
+    shipping: i.shipping ? Boolean(i.shipping.isItemShippable && i.shipping.isShippingAllowedByUser) : null, condition: i.condition?.value ?? null, parcelClassUpToKg: i.goodsAndFashionInfo?.upToKg ?? null,
     description: i.description?.original ?? '', photos: (i.images ?? []).map(p => ({ url: p.urls?.big, width: null, height: null })).filter(p => p.url),
     seller: seller ? { joined: iso(seller.registerDate), rating: seller.stats?.ratingAverage ?? null, reviews: seller.stats?.counters?.reviews ?? null, sold: seller.stats?.counters?.sold ?? null } : null,
   });
@@ -181,7 +181,10 @@ const olx = (service, host) => ({
   parse: body => parseOlx(JSON.parse(body), service), more: body => { const d = JSON.parse(body); return Boolean(d.links?.next); },
 });
 const amazon = host => ({
-  transport: 'browser', shop: true, hosts: [`www.${host}`], paceMs: 8000, details: html => parseAmazonPage(html, host), url: ({ query, page }) => `https://www.${host}/s?k=${q(query)}&page=${page + 1}`,
+  transport: 'browser', shop: true, hosts: [`www.${host}`], paceMs: 8000, details: (html, offers) => parseAmazonPage(html, host, offers), plainDetails: true,
+  // The cheapest seller when the page has no price of its own. Without it, "only from other sellers" looks like "sold out".
+  offersUrl: id => `https://www.${host}/gp/product/ajax/aodAjaxMain/?asin=${id}&pc=dp&experienceId=aodAjaxMain`,
+  url: ({ query, page }) => `https://www.${host}/s?k=${q(query)}&page=${page + 1}`,
   parse: body => parseAmazon(body, host), more: body => /s-pagination-next(?![^"]*disabled)/.test(body),
 });
 
@@ -212,20 +215,37 @@ export const parseKuantoKusta = html => (nextData(html).basePage?.data ?? []).fi
 export function parseKuantoKustaPage(html) {
   const { basePage, features } = nextData(html), p = basePage?.product;
   if (!p?.id) return null;
-  const shops = (p.offers ?? []).map(o => `${o.storeName}: ${o.price} EUR, delivery ${o.shipping?.minimumPrice ?? 'unknown'}`);
+  // Amazon's product code ends the name, so the shop's own page can be opened directly.
+  const shops = (p.offers ?? []).map(o => { const code = /^amazon spain/i.test(o.storeName) && /\bB0[A-Z0-9]{8}\b/.exec(o.productName ?? '')?.[0];
+    return `${o.storeName}: ${o.price} EUR, delivery ${o.shipping?.minimumPrice ?? 'unknown'}${code ? `, open https://www.amazon.es/dp/${code}` : ''}`; });
   return kuanto(p, { active: p.tags?.inStock !== false && p.totalOffers > 0, offers: p.totalOffers, shops, description: stripHtml(features?.description ?? '') });
 }
 
-export function parseAmazonPage(html, host) {
+export function parseAmazonPage(html, host, offers = '') {
   const id = /<input[^>]*id="ASIN"[^>]*value="(\w+)"/.exec(html)?.[1] ?? /\/dp\/(\w{10})/.exec(/<link[^>]*rel="canonical"[^>]*>/.exec(html)?.[0] ?? '')?.[1];
   const title = stripHtml(/id="productTitle"[^>]*>([\s\S]*?)<\/span>/.exec(html)?.[1] ?? '');
   if (!id || !title) return null;
   const box = /id="(?:corePriceDisplay_desktop_feature_div|corePrice_feature_div|apex_desktop)"[\s\S]{0,6000}/.exec(html)?.[0] ?? '';
-  const price = parsePrice(/class="a-offscreen">\s*([^<]*\d[^<]*)</.exec(box)?.[1]);
+  const featured = /id="outOfStock"/.test(html) ? null : parsePrice(/class="a-offscreen">\s*([^<]*\d[^<]*)</.exec(box)?.[1]);
+  const [other] = offers.split('id="aod-offer"').slice(1).map(o => ({ price: parsePrice(/apex-pricetopay-accessibility-label"[^>]*>\s*([^<]*\d[^<]*)</.exec(o)?.[1]), deliveryText: /data-csa-c-delivery-price="([^"]*)"/.exec(o)?.[1],
+    seller: stripHtml(/id="aod-offer-soldBy"[\s\S]*?<a\b[^>]*>([^<]*)</.exec(o)?.[1] ?? '') || null })).filter(o => o.price !== null).sort((a, b) => a.price - b.price);
+  const price = featured ?? other?.price ?? null;
+  const stars = /([\d.,]+) (?:de|out of|von|em) 5 /.exec(html)?.[1], votes = /id="acrCustomerReviewText"[^>]*>\(?([\d.,]+)/.exec(html)?.[1];
   return listing(host, id, {
-    title, url: `https://www.${host}/dp/${id}`, price, currency: 'EUR', active: price !== null && !/id="outOfStock"/.test(html), country: host === 'amazon.pt' ? 'PT' : host === 'amazon.de' ? 'DE' : 'ES', shipping: true, condition: 'new',
+    soldBy: featured === null ? other?.seller ?? null : null, delivery: featured === null && other?.deliveryText ? parsePrice(other.deliveryText) ?? 0 : null,
+    ...(stars ? { rating: Number(stars.replace(',', '.')), ratings: votes ? Number(votes.replace(/\D/g, '')) : null } : {}),
+    title, url: `https://www.${host}/dp/${id}`, price, currency: 'EUR', active: price !== null, country: host === 'amazon.pt' ? 'PT' : host === 'amazon.de' ? 'DE' : 'ES', shipping: true, condition: 'new',
     description: stripHtml(/id="feature-bullets"[^>]*>([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? ''), photos: [...new Set([...html.matchAll(/"hiRes":"(https:[^"]+)"/g)].map(m => m[1]))].map(url => ({ url })),
   });
+}
+
+// Shops describe the product for search engines, so most unknown shops give a price and stock without their own parser.
+export function parseProduct(html) {
+  const all = jsonScripts(html, 'application/ld+json').flatMap(d => (Array.isArray(d) ? d : d?.['@graph'] ?? [d]));
+  const p = all.find(d => [d?.['@type']].flat().includes('Product')), offer = [p?.offers].flat()[0];
+  const price = offer && parsePrice(String(offer.price ?? offer.lowPrice ?? offer.priceSpecification?.[0]?.price ?? ''));
+  if (!p || typeof price !== 'number') return null;
+  return { name: stripHtml(String(p.name ?? '')), price, currency: offer.priceCurrency ?? null, active: offer.availability ? !/OutOfStock|SoldOut|Discontinued/i.test(offer.availability) : null, stock: offer.availability?.split('/').at(-1) ?? 'not stated' };
 }
 
 // Vinted shows neither the date nor the country in search. The price is the seller's, without the buyer protection fee.
@@ -263,7 +283,7 @@ export const SERVICES = {
     url: ({ query, page }) => `https://www.custojusto.pt/portugal/q/${q(query)}${page ? `?o=${page + 1}` : ''}`, more: html => Boolean(nextData(html).metadata?.next),
   },
   kuantokusta: {
-    transport: 'http', shop: true, hosts: ['www.kuantokusta.pt'], paceMs: 5000, parse: parseKuantoKusta, details: parseKuantoKustaPage,
+    transport: 'http', shop: true, compares: true, hosts: ['www.kuantokusta.pt'], paceMs: 5000, parse: parseKuantoKusta, details: parseKuantoKustaPage,
     url: ({ query, page }) => `https://www.kuantokusta.pt/search?q=${q(query)}${page ? `&pag=${page + 1}` : ''}`,
   },
   'vinted.pt': {

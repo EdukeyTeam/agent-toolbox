@@ -39,7 +39,6 @@ details summary { cursor:pointer; }
 .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .count { color:var(--soft); margin:0 0 12px; }
 .offer { background:var(--card); border:1px solid var(--line); border-radius:10px; margin-bottom:18px; padding:16px; display:grid; grid-template-columns:minmax(0,320px) minmax(0,1fr); gap:20px; }
-.offer.out { opacity:.75; }
 .photo { display:block; width:100%; padding:0; border:0; background:var(--bg); border-radius:8px; overflow:hidden; }
 .photo img { display:block; width:100%; height:300px; object-fit:contain; }
 .thumbs { display:grid; grid-template-columns:repeat(auto-fill,minmax(56px,1fr)); gap:6px; margin-top:6px; }
@@ -55,7 +54,7 @@ details summary { cursor:pointer; }
 .near { color:var(--accent); }
 .guess { color:var(--warn); }
 .bars { display:grid; gap:6px; margin:12px 0; }
-.bar { display:grid; grid-template-columns:130px 90px 1fr; gap:10px; font-size:.9rem; }
+.bar { display:grid; grid-template-columns:130px 90px minmax(0,1fr); overflow-wrap:anywhere; gap:10px; font-size:.9rem; }
 .bar meter { width:100%; height:1.2em; }
 .bar span:last-child { color:var(--soft); }
 .lists { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin:12px 0; }
@@ -77,7 +76,7 @@ dialog .row { width:fit-content; margin:10px auto 0; padding:8px 10px; justify-c
 dialog a { color:#fff; }
 dialog button { background:#222; border-color:#555; color:#fff; }
 @media (max-width:900px) { .layout { grid-template-columns:minmax(0,1fr); } aside { position:static; max-height:none; } .offer { grid-template-columns:minmax(0,1fr); } }
-@media (max-width:560px) { .bar { grid-template-columns:1fr 90px; } .bar span:last-child { grid-column:1/-1; } }
+@media (min-width:901px) and (max-width:1150px), (max-width:560px) { .bar { grid-template-columns:minmax(0,1fr) 90px; } .bar span:last-child { grid-column:1/-1; } }
 </style>
 </head>
 <body>
@@ -94,13 +93,12 @@ dialog button { background:#222; border-color:#555; color:#fff; }
     <label class="field"><span>Lowest score: <output id="minOut">0</output></span><input type="range" id="min" min="0" max="10" step="0.5" value="0"></label>
     <label class="field">My choice<select id="mine"><option value="">All</option><option value="none">Not decided</option><option value="interested">Interested</option><option value="contacted">Contacted</option><option value="no">Not for me</option></select></label>
     <label class="check"><input type="checkbox" id="ships">Ships only</label>
-    <label class="check"><input type="checkbox" id="out">Show offers left out</label>
     </div></details>
     <details><summary>What matters to you</summary><fieldset id="weights"></fieldset><button id="resetWeights">Reset weights</button></details>
     <button class="main" id="copyChoices">Copy my choices for the agent</button>
     <div role="status" id="status"></div>
   </aside>
-  <main><p class="count" id="count"></p><div id="list"></div><p id="coverage"></p></main>
+  <main><p class="count" id="count"></p><div id="list"></div><details id="rest" hidden><summary></summary><ul></ul></details><p id="coverage"></p></main>
 </div>
 <dialog id="view" aria-label="Photo"><div class="stage"><img alt=""></div><div class="row"><button data-step="-1">Previous</button><span></span><button data-step="1">Next</button><a target="_blank">Open full size</a><button data-close>Close</button></div></dialog>
 <script type="application/json" id="data">/*DATA*/</script>
@@ -120,7 +118,6 @@ async function copy(text) {
   say('Copied.');
 }
 const criteria = () => D.criteria.map(c => ({ ...c, weight: saved.weights[c.id] ?? c.weight }));
-const left = o => o.verdict === 'reject' || o.verdict === 'gone';
 const day = o => (o.listing.created || '').slice(0, 10), updated = o => (o.listing.refreshed || o.listing.created || '').slice(0, 10);
 const CHOICES = { interested: 'Interested', contacted: 'Contacted', no: 'Not for me' };
 
@@ -146,17 +143,18 @@ function card(o, t) {
   const list = (name, items) => items?.length ? el('div', {}, el('h3', { textContent: name }), el('ul', {}, ...items.map(x => el('li', { textContent: x })))) : null;
   const price = l.price == null ? 'No price' : `${l.price} ${l.currency || ''}` + (l.currency !== D.currency && o.converted ? ` (${o.converted} ${D.currency})` : '');
   const choose = Object.entries(CHOICES).map(([k, name]) => { const b = el('button', { textContent: name, onclick: () => { if (saved.choices[o.key] === k) delete saved.choices[o.key]; else saved.choices[o.key] = k; save(); draw(); } }); b.setAttribute('aria-pressed', String(saved.choices[o.key] === k)); return b; });
-  return el('article', { className: 'offer' + (left(o) ? ' out' : '') },
+  return el('article', { className: 'offer' },
     el('div', {}, o.photos.length ? pic(0, 'photo') : el('p', { textContent: 'No photos' }), el('div', { className: 'thumbs' }, ...o.photos.slice(1).map((_, i) => pic(i + 1, '')))),
     el('div', {},
       el('div', { className: 'top' }, el('h2', {}, el('a', { href: l.url, target: '_blank', rel: 'noopener noreferrer', textContent: l.title })),
-        left(o) ? el('div', { className: 'score', textContent: o.verdict === 'gone' ? 'Gone' : 'Left out' }) : el('div', { className: 'score' }, el('b', { textContent: t.score?.toFixed(1) ?? '?' }), el('small', { textContent: t.known < 100 ? `of 10, ${t.known}% known` : 'of 10' }))),
+        el('div', { className: 'score' }, el('b', { textContent: t.score?.toFixed(1) ?? '?' }), el('small', { textContent: t.known < 100 ? `of 10, ${t.known}% known` : 'of 10' }))),
       el('div', { className: 'facts' }, el('strong', { textContent: price }), el('span', {}, [l.city, l.country].filter(Boolean).join(', ') || 'Place unknown', o.place?.visit ? el('b', { className: 'near', textContent: ' You can see it in person' }) : null), el('span', { textContent: l.shipping === true ? 'Ships' : l.shipping === false ? 'Pickup only' : 'Shipping unknown' }), el('span', { textContent: day(o) ? `First published ${day(o)}` : 'Publication date unknown' }), l.refreshed ? el('span', { textContent: `Updated ${updated(o)}` }) : null,
-        typeof l.views === 'number' ? el('span', { textContent: `${l.views} views` }) : null, typeof l.favourites === 'number' ? el('span', { textContent: `${l.favourites} favourites` }) : null, o.shop ? el('b', { textContent: 'New' }) : null, el('span', { textContent: l.service || '' })),
+        typeof l.views === 'number' ? el('span', { textContent: `${l.views} views` }) : null, typeof l.delivery === 'number' ? el('span', { textContent: l.delivery ? `plus ${l.delivery} ${l.currency} delivery` : 'Free delivery' }) : null, l.soldBy ? el('span', { textContent: `Sold by ${l.soldBy}` }) : null, typeof l.favourites === 'number' ? el('span', { textContent: `${l.favourites} favourites` }) : null, o.shop ? el('b', { textContent: 'New' }) : null, el('span', { textContent: l.service || '' })),
       l.reserved ? el('p', {}, el('strong', { textContent: 'Reserved by another buyer.' })) : null,
-      left(o) ? null : el('p', { className: 'count', textContent: o.live?.status === 'ok' ? `Checked on the live page ${o.live.at.slice(0, 10)}` : `Not confirmed on the live page: ${o.live?.status}` }),
+      o.model ? el('p', {}, el('strong', { textContent: 'Model: ' }), o.model) : null,
+      el('p', { className: 'count', textContent: o.live?.status === 'ok' ? `Checked on the live page ${o.live.at.slice(0, 10)}` : `Not confirmed on the live page: ${o.live?.status}` }),
       el('p', { textContent: o.comment }),
-      left(o) ? null : el('div', { className: 'bars' }, ...D.criteria.map(c => { const s = o.scores[c.id]; return el('div', { className: 'bar' }, el('span', { textContent: c.label }), s.score === null ? el('span', { textContent: 'unknown' }) : el('meter', { min: 0, max: 10, value: s.score, title: `${s.score} of 10` }), el('span', {}, (s.score === null ? '' : s.score + ' - ') + s.why, s.basis === 'assumption' ? el('b', { className: 'guess', textContent: ' Not confirmed' }) : null, /^https:/.test(s.basis || '') ? el('span', {}, ' ', el('a', { href: s.basis, target: '_blank', rel: 'noopener noreferrer', textContent: 'source' })) : null)); })),
+      el('div', { className: 'bars' }, ...D.criteria.map(c => { const s = o.scores[c.id]; return el('div', { className: 'bar' }, el('span', { textContent: c.label }), s.score === null ? el('span', { textContent: 'unknown' }) : el('meter', { min: 0, max: 10, value: s.score, title: `${s.score} of 10` }), el('span', {}, (s.score === null ? '' : s.score + ' - ') + s.why, s.basis === 'assumption' ? el('b', { className: 'guess', textContent: ' Not confirmed' }) : null, /^https:/.test(s.basis || '') ? el('span', {}, ' ', el('a', { href: s.basis, target: '_blank', rel: 'noopener noreferrer', textContent: 'source' })) : null)); })),
       el('div', { className: 'lists' }, list('For', o.pros), list('Against', o.cons), list('Ask or check', o.unknowns)),
       o.comparison ? el('p', { textContent: o.comparison }) : null,
       o.message?.text ? el('details', {}, el('summary', { textContent: `Message to the seller (${o.message.language || ''})` }), el('blockquote', { textContent: o.message.text }), el('button', { textContent: 'Copy message', onclick: () => copy(o.message.text) })) : null,
@@ -167,7 +165,7 @@ function draw() {
   const c = criteria(), q = $('q').value.trim().toLowerCase(), max = Number($('max').value) || Infinity, min = Number($('min').value), mine = $('mine').value;
   $('minOut').textContent = min;
   const rows = D.offers.map(o => ({ o, t: total(o.scores, c) })).filter(({ o, t }) => {
-    if (left(o) ? !$('out').checked : (t.score ?? 0) < min) return false;
+    if ((t.score ?? 0) < min) return false;
     if ($('type').value && ($('type').value === 'shop') !== o.shop) return false;
     if ($('service').value && o.listing.service !== $('service').value) return false;
     const [kind, value] = $('place').value.split(':');
@@ -180,16 +178,17 @@ function draw() {
   });
   const score = (a, b) => (b.t.score ?? -1) - (a.t.score ?? -1), newest = (a, b) => day(b.o).localeCompare(day(a.o)), cheap = (a, b) => (a.o.converted ?? Infinity) - (b.o.converted ?? Infinity) || 0;
   const by = { score: [score, newest], new: [newest, score], updated: [(a, b) => updated(b.o).localeCompare(updated(a.o)), score], price: [cheap, score], near: [(a, b) => (a.o.place?.level ?? 99) - (b.o.place?.level ?? 99), score] }[$('sort').value];
-  rows.sort((a, b) => left(a.o) - left(b.o) || by[0](a, b) || by[1](a, b));
+  rows.sort((a, b) => by[0](a, b) || by[1](a, b));
   $('list').replaceChildren(...rows.map(({ o, t }) => card(o, t)));
-  $('count').textContent = rows.length ? `${rows.length} of ${D.offers.length} judged offers` : 'No offer matches these filters.';
+  $('count').textContent = rows.length ? `${rows.length} of the ${D.offers.length} most interesting offers` : 'No offer matches these filters.';
 }
 
 document.title = D.title; $('title').textContent = D.title; $('summary').textContent = D.summary || ''; $('coverage').textContent = D.coverage || ''; $('cur').textContent = D.currency;
+if (D.leftOut?.length) { $('rest').hidden = false; $('rest').querySelector('summary').textContent = `${D.leftOut.length} more offers checked and left out`; $('rest').querySelector('ul').append(...D.leftOut.map(o => el('li', {}, el('a', { href: o.url, target: '_blank', rel: 'noopener noreferrer', textContent: o.title }), `, ${o.price}: ${o.why}`))); }
 if (D.needsUser?.length) $('needs').append(el('div', { className: 'needs' }, el('strong', { textContent: 'Needs you' }), el('ul', {}, ...D.needsUser.map(n => el('li', { textContent: n })))));
 $('service').append(...[...new Set(D.offers.map(o => o.listing.service).filter(Boolean))].sort().map(s => el('option', { value: s, textContent: s })));
 const countries = [...new Set(D.offers.map(o => o.listing.country).filter(Boolean))].sort(), names = new Intl.DisplayNames(['en'], { type: 'region' });
-const amount = f => D.offers.filter(o => !left(o) && f(o)).length;
+const amount = f => D.offers.filter(f).length;
 if (D.places?.length) $('place').append(el('optgroup', { label: 'Nearest areas' }, ...D.places.flatMap((p, i) => amount(o => o.place?.level === i + 1) ? [el('option', { value: `level:${i + 1}`, textContent: `${i ? 'Up to ' : ''}${p} (${amount(o => o.place?.level <= i + 1)})` })] : [])));
 if (countries.length) $('place').append(el('optgroup', { label: 'One country' }, ...countries.map(c => el('option', { value: `country:${c}`, textContent: `${names.of(c)} (${amount(o => o.listing.country === c)})` }))));
 function sliders() { $('weights').replaceChildren(...criteria().map(c => { const out = el('output', { textContent: c.weight }); return el('label', { className: 'field' }, el('span', {}, c.label + ': ', out), el('input', { type: 'range', min: 0, max: Math.max(50, ...D.criteria.map(x => x.weight)), step: 1, value: c.weight, title: c.hint || '', oninput: e => { saved.weights[c.id] = Number(e.target.value); out.textContent = e.target.value; save(); draw(); } })); })); }
@@ -200,7 +199,7 @@ $('copyChoices').onclick = () => {
   if (!lines.length && !weights) return say('Choose something first.');
   copy(`My choices for the research "${D.topic}":\n${lines.join('\n')}${weights}`);
 };
-for (const id of ['sort', 'q', 'type', 'service', 'max', 'min', 'mine', 'ships', 'out', 'place']) $(id).addEventListener('input', draw);
+for (const id of ['sort', 'q', 'type', 'service', 'max', 'min', 'mine', 'ships', 'place']) $(id).addEventListener('input', draw);
 if (matchMedia('(max-width:900px)').matches) $('filters').open = false;
 sliders(); draw();
 </script>

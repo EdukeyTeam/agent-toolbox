@@ -1,5 +1,7 @@
 # Astronomy
 
+Judge optics by aperture, focal ratio, lens quality, focuser and mount together. Two 60/800 refractors share only their size.
+
 | Source | Route | Notes |
 |---|---|---|
 | astropolis (Poland) | RSS | Classifieds. Only the 10 latest ads, so it suits monitoring. Prices are in the text. |

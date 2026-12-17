@@ -1,19 +1,19 @@
 # Judging and the report
 
-The report holds only offers you checked yourself. Search results are raw material: sites add loosely related offers, sellers mislabel things, and rules let noise through.
+Search wide, report narrow. Judge everything that could fit and keep it in `offers.json`, but show the user only the offers worth their time: the report takes the best 15 (`top` in `brief.json`, or `--top`). Search results are raw material: sites add loosely related offers, sellers mislabel things, and rules let noise through.
 
 ## Before judging
 
-Read the title, price and description of every candidate, and look at the first photo when the title is vague. Then, for each offer that could qualify:
+Read the title, price and description of every candidate and give it a first score from those. Then, for the shortlist only:
 
 1. Open it with `details`: is it still for sale, at the same price, and what do the dates mean?
-2. Download the photos and look at all of them. Only the seller's photos belong in `data/photos`; keep your own screenshots and crops elsewhere. A contact sheet or screenshot from the seller stays, because it can show accessories no other photo does.
+2. Run `photos <topic>` and look at all photos. The maker and model are often there when the text lacks them: on a plate, box, manual or receipt, or in a shop screenshot. Crop, enlarge and rotate until you can read it. Only the seller's photos belong in `data/photos`; keep your own screenshots and crops elsewhere. A contact sheet or screenshot from the seller stays, because it can show accessories no other photo does.
 3. Check claims against the photos: a "Japanese" item may have a "Made in China" plate.
-4. Look up a fair price.
+4. Look up a fair price, and [quality and reviews](#quality-and-reviews) for the exact model.
 
-There is no limit on the number of offers. Use `consider` for every offer the user could reasonably want or compare with, also one with a low score: the score and your comment rank it, and the user filters. Use `reject` only for a deal breaker, a false description or a clearly worse copy of another offer, and say which.
+`consider` means you would suggest it to a friend with these requirements. Use `reject` for the rest and say why: a deal breaker, poor quality, a false description, or clearly worse than another offer at a similar price. A nearby or cheap item is not interesting for that alone.
 
-Never remove an offer the user has already seen unless they ask. When they criticise it, correct its scores and comment and keep it. "Not what I am looking for" lowers its score; it is not a request to delete it.
+The script also keeps these out of the report and says so: an unknown maker or model, quality below `minQuality` (5), a comparison site, a shop page that could not be checked, and pickup only where nobody can go. They stay in `offers.json`, and the HTML report names them in one closed list, so nothing the user saw before disappears without a reason. When they criticise an offer, correct its scores and comment.
 
 **Compare new with second-hand.** When the user accepts both, the report needs judged offers of each: search shops and a price comparison site as well as classifieds, and include the best new items in the same price range. Say how many new offers you found and judged; a search whose results nobody judged does not count.
 
@@ -26,6 +26,26 @@ Most wrong reports come from sentences that sound like facts and were never chec
 - Look at each accessory at full size and read its marking before you count or name it.
 - Read what the user already has, such as earlier research, and check both it and your own claim when they disagree.
 - A missing feature the user needs must cost an offer many points, however good the price is. When the user gives a reason against an offer, add it to `requirements.md` and apply it to the other offers.
+
+- Ask whether each number makes sense before you use it: compare it with a similar item, the photos and the maker's data. A weight, size, age or price far from similar items is a question to look up, not a fact. Sites also show numbers that describe something else. Wallapop's "up to 20 kg" is the parcel class the seller chose, for example, not the item's weight.
+- What you do not know has no score. Never give a middle score to something unidentified: use `null`.
+
+### Shops and comparison sites
+
+A price comparison site is a lead. Its price and stock are often out of date, so `judge` refuses it. Open the shop it names with `details`, and judge the shop's own page: the price for delivery to the user, delivery cost, stock and who sells it. If the shop cannot be opened after every route in "Try harder", do not show its price; tell the user what you could not check.
+
+For a shop without its own entry in the script, add `"shop": true` to `listing`. When `verify` finds no structured price or stock there, read the page and add `"confirmed": "129 EUR, in stock"` to the offer.
+
+## Quality and reviews
+
+Two items with the same specification can differ greatly. Size, power or capacity says what an item could do; materials, workmanship and tolerances decide what it does. So give every research a criterion with the id `quality`, about a fifth of the total, unless the user does not want it.
+
+Look it up for the shortlist, not for every offer:
+
+1. Find who really makes it and where it stands in that maker's range. A known brand can sell a cheap line made elsewhere, and an unknown brand can be a renamed good product.
+2. Read independent tests and owners' reports for the exact model, in specialist forums and in other languages too. Look for repeated defects, weak parts and what owners replaced. Shop ratings help only with many votes, and mostly tell whether beginners were satisfied. For an old or rare item use the same maker's sister models, and say so.
+3. Score all shortlisted items on one scale: 9 outstanding for its kind, 7 good, 5 ordinary but usable, 3 poor. Put two items side by side and ask whether you would defend the same score for both, in this criterion and in the ones about performance. An old quality item and a new budget one with equal specifications rarely deserve it.
+4. `basis` must be the address of a page you opened. Found nothing? Score `null` and write what you tried.
 
 ## Criteria
 
@@ -46,9 +66,11 @@ The saved `location` gives four levels: the user's area, their country, Europe w
 ]
 ```
 
-The first level that fits counts. `visit` marks places where the user can see the item. Elsewhere an offer that is pickup only gets half the score.
+The first level that fits counts. `visit` marks places where the user can see the item. Where family or friends can collect it, add `pickup` with the score for a pickup-only offer, for example `{ "label": "Sevilla, family", "cities": ["Sevilla"], "score": 7, "pickup": 6 }`, above the level for the whole country.
 
-`run` lists the nearest candidates first. Look at all of those, with their photos, before you reject them: a plain offer nearby can beat a better one far away. When sellers write "pickup only" in the description, set `"shipping": false` in `listing`; the sites do not always say so.
+Anywhere else an offer that is pickup only is left out: nobody crosses a country for a 100 EUR item. For something worth the trip, such as a car, set `"pickupAnywhere": true` in `brief.json`; such an offer then gets half the score.
+
+`run` lists the nearest candidates first. Read all of those before you reject them: a good offer nearby can beat a better one far away. When sellers write "pickup only" in the description, set `"shipping": false` in `listing`; the sites do not always say so.
 
 Set `currency`, and in `rates` today's rate for each other currency, for example `{ "PLN": 0.2247 }` for EUR.
 
@@ -65,6 +87,7 @@ Write a JSON file and run `judge <topic> <file>`. It merges into `offers.json`, 
   "offers": [{
     "key": "olx.pt:123",
     "verdict": "recommend",
+    "model": "Acme Tourer 500, read on the frame in photo 3",
     "comment": "Your own judgement in two or three sentences.",
     "scores": {
       "price": { "score": 8, "why": "150 EUR, similar ones sell for about 220", "basis": "https://example.com/sold-prices" },
@@ -77,15 +100,17 @@ Write a JSON file and run `judge <topic> <file>`. It merges into `offers.json`, 
 }
 ```
 
-- Verdicts: `recommend`, `consider`, `reject`, `gone`. Only the first two need photos and scores.
+- Verdicts: `recommend`, `consider`, `reject`, `gone`. Only the first two need `model` and scores, and only the shortlist needs photos.
+- `model` is the maker and model and how you know it, or `null` when you could not identify it.
+- To add something later, send the key with only the new fields. Scores you leave out stay as they were.
 - A score is 0 to 10. Use `null` when you do not know. The script calculates the total and counts an unknown as 4, so never guess to fill a gap.
 - `basis` says how you know it: `photo`, `listing`, `offers` (the other offers in this research), `user`, the https address of a source you read, or `assumption`. The report marks an assumption as not confirmed.
 - Score `price` against the market only. The script then compares it with the other offers in the report, so a good deal that is also the most expensive choice gets a middle score.
-- For an offer found by hand, give `listing` with `title`, `url`, `price`, `currency`, `city`, `country`, `shipping`, `created` (YYYY-MM-DD) and `service`.
+- For an offer found by hand, give `listing` with `title`, `url`, `price`, `delivery` when it is extra, `currency`, `city`, `country`, `shipping`, `created` (YYYY-MM-DD) and `service`.
 
 ## Verify
 
-`verify <topic>` opens every offer meant for the report again, compares it with the stored facts and adds views, favourites and the last update. `report` refuses to run when an offer was not verified in the last 24 hours, or when its price or title changed or it is gone: judge it again. `judge` then uses the new price and title by itself.
+`verify <topic>` opens every shortlisted offer again, compares it with the stored facts and adds views, favourites and the last update. `report` refuses to run when an offer was not verified in the last 24 hours, or when its price or title changed or it is gone: judge it again. `judge` then uses the new price and title by itself.
 
 Read the output, also when nothing changed, and compare your own sentences with it. Comments, reasons and messages are not checked by the script.
 

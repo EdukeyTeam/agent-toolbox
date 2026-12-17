@@ -32,8 +32,11 @@ export function placeOf(listing, places = []) {
     const local = !p.regions && !p.cities || (p.regions ?? []).some(r => plain(r) === plain(listing.region)) || (p.cities ?? []).some(c => plain(c) === plain(listing.city));
     return country && local;
   });
-  return i < 0 ? null : { level: i + 1, label: places[i].label, score: places[i].score, visit: Boolean(places[i].visit) };
+  return i < 0 ? null : { level: i + 1, label: places[i].label, score: places[i].score, visit: Boolean(places[i].visit), ...(typeof places[i].pickup === 'number' ? { pickup: places[i].pickup } : {}) };
 }
+
+// Pickup only, where neither the user nor someone they know can go, is not an option. An unknown place or unknown shipping is a question for the seller.
+export const reachable = (listing, place) => listing.shipping !== false || !place || place.visit || typeof place.pickup === 'number';
 
 // The script scores the criterion called "location", so it is the same for every offer.
 export function locationScore(listing, place, shop = false) {
@@ -41,6 +44,7 @@ export function locationScore(listing, place, shop = false) {
   // A new item from a shop can be returned, so seeing it first matters much less.
   if (shop && listing.shipping !== false) return { score: Math.max(place.score, 8), why: `${place.label}: new, from a shop, delivered` };
   if (place.visit) return { score: place.score, why: `${place.label}: you can see it before paying` };
+  if (listing.shipping === false && typeof place.pickup === 'number') return { score: place.pickup, why: `${place.label}: pickup only, but someone can collect and check it` };
   if (listing.shipping === false) return { score: place.score / 2, why: `${place.label}: pickup only` };
   return { score: place.score, why: `${place.label}: ${listing.shipping ? 'ships, but you cannot check it first' : 'ask about shipping'}` };
 }
@@ -67,20 +71,32 @@ export function total(scores, criteria) {
   return { score: known ? Math.round((sum / all) * 10) / 10 : null, known: all ? Math.round((known / all) * 100) : 0 };
 }
 
-// Returns what is missing before an offer may be shown to the user.
-export function problems(offer, criteria, photoCount) {
+// Why a judged offer stays in offers.json and out of the report, or null when it belongs there.
+export function leftOut(o, minQuality = 5) {
+  if (!shown(o)) return o.verdict === 'gone' ? 'no longer available' : 'rejected';
+  if (o.compares) return 'a comparison site, not a shop';
+  if (!o.model) return 'maker and model not identified';
+  if (!reachable(o.listing, o.place)) return 'pickup only, too far';
+  if (o.shop && o.live && o.live.status !== 'ok') return 'shop page could not be checked';
+  return typeof o.scores?.quality?.score === 'number' && o.scores.quality.score < minQuality ? 'low quality' : null;
+}
+
+// Returns what is missing. `final` adds what only an offer in the report needs: photos, and quality looked up at a source.
+export function problems(offer, criteria, photoCount, final = false) {
   const p = [];
   const text = v => typeof v === 'string' && v.trim().length > 0;
   if (!VERDICTS.includes(offer.verdict)) p.push(`verdict must be one of ${VERDICTS.join(', ')}`);
   if (!text(offer.comment)) p.push('comment: say in your own words why');
   if (!offer.listing?.title || !/^https:\/\//.test(offer.listing?.url ?? '')) p.push('listing: title and https url are unknown, add them under "listing"');
   if (!shown(offer)) return p;
-  if (!photoCount && offer.listing?.photos !== 0) p.push('photos: download and look at them first');
+  if (offer.model !== null && !text(offer.model)) p.push('model: maker and model with how you know them, or null when you cannot identify it');
+  if (final && !photoCount && offer.listing?.photos !== 0) p.push('photos: download and look at them first');
   for (const c of criteria) {
     if (c.id === 'location') continue;
     const s = offer.scores?.[c.id];
     if (!s || !text(s.why) || !(s.score === null || (typeof s.score === 'number' && s.score >= 0 && s.score <= 10))) p.push(`scores.${c.id}: give 0-10, or null when unknown, with a reason in "why"`);
     else if (s.score !== null && !BASIS.includes(s.basis) && !/^https:\/\//.test(s.basis ?? '')) p.push(`scores.${c.id}.basis: ${BASIS.join(', ')} or the https address of the source`);
+    else if (final && c.id === 'quality' && s.score !== null && !/^https:\/\//.test(s.basis)) p.push('scores.quality.basis: look up reviews or owners\' reports and give the https address, or score null when there are none');
   }
   return p;
 }
@@ -96,7 +112,7 @@ export function compare(listing, live) {
   }
   if (live.active === false) changes.push('no longer active');
   if (live.reserved) changes.push('reserved');
-  const fresh = Object.fromEntries(['refreshed', 'views', 'favourites', 'shipping', 'reserved', 'seller'].filter(k => live[k] !== null && live[k] !== undefined && !(k === 'shipping' && pickup)).map(k => [k, live[k]]));
+  const fresh = Object.fromEntries(['refreshed', 'views', 'favourites', 'shipping', 'reserved', 'seller', 'rating', 'ratings', 'soldBy', 'delivery'].filter(k => (['soldBy', 'delivery'].includes(k) ? k in live : live[k] !== null && live[k] !== undefined) && !(k === 'shipping' && pickup)).map(k => [k, live[k]]));
   // Kept apart until the offer is judged again: the scores still describe the old price.
   const now = Object.fromEntries(['title', 'price', 'currency'].filter(k => live[k] !== null && live[k] !== undefined && live[k] !== '').map(k => [k, live[k]]));
   return { changes, now, judgeAgain: live.active === false || changes.some(c => /^(title|price|currency): /.test(c)), listing: { ...listing, created: listing.created ?? live.created ?? null, ...fresh } };
@@ -105,6 +121,7 @@ export function compare(listing, live) {
 // Why the report cannot be written yet. A page that could not be opened does not stop it, but is shown in the report.
 export function unverified(offers, now = Date.now()) {
   return offers.filter(shown).flatMap(o => (!o.live || now - Date.parse(o.live.at) > 24 * 3600e3 ? [`${o.key}: not verified in the last 24 hours`]
+    : o.live.byHand && o.shop && !o.confirmed ? [`${o.key}: the shop page gives no structured price. Read it and judge again with "confirmed": the price and stock you saw`]
     : o.live.judgeAgain ? [`${o.key}: judge it again, ${o.live.changes.join('; ')}`] : []));
 }
 
@@ -129,7 +146,7 @@ const interest = l => [typeof l.views === 'number' && `${l.views} views`, typeof
 const ship = l => (l.shipping === true ? 'ships' : l.shipping === false ? 'pickup only' : 'shipping unknown');
 
 export function toMarkdown(r) {
-  const best = r.offers.filter(shown), rest = r.offers.filter(o => !shown(o));
+  const best = r.offers;
   const basis = s => (s.basis === 'assumption' ? ' **Not confirmed.**' : /^https:/.test(s.basis ?? '') ? ` ([source](<${s.basis}>))` : '');
   const list = (name, items) => (items?.length ? [`- ${name}: ${items.map(cell).join('; ')}`] : []);
   const out = [`# ${cell(r.title)}`, '', `**[Open the interactive report](report.html)** - photos, filters, sorting. Generated ${r.generated}; change \`offers.json\` with \`judge\`, not this file.`, ''];
@@ -139,12 +156,12 @@ export function toMarkdown(r) {
   for (const o of best) out.push(`| ${o.total.score ?? '?'} | [${cell(o.listing.title)}](<${o.listing.url}>) | ${cell(price(o, r.currency))} | ${cell(where(o.listing))}${o.place ? ` (${cell(o.place.label)})` : ''}, ${ship(o.listing)} | ${o.listing.created?.slice(0, 10) ?? 'unknown'} | ${o.listing.refreshed?.slice(0, 10) ?? 'unknown'} | ${o.listing.views ?? 'unknown'} |`);
   if (!best.length) out.push('| | Nothing qualifies | | | | | |');
   for (const o of best) {
-    out.push('', `## ${o.total.score ?? '?'}/10 ${cell(o.listing.title)}`, '', `\`${o.key}\`, ${o.verdict}. ${[dates(o.listing), interest(o.listing), o.listing.reserved && 'RESERVED', o.live?.status === 'ok' ? `live page checked ${o.live.at.slice(0, 10)}` : `live page NOT confirmed: ${o.live?.status}`].filter(Boolean).join(', ')}`, '', cell(o.comment), '');
+    out.push('', `## ${o.total.score ?? '?'}/10 ${cell(o.listing.title)}`, '', `\`${o.key}\`, ${o.verdict}. ${cell(o.model)}. ${[dates(o.listing), interest(o.listing), o.listing.reserved && 'RESERVED', o.live?.status === 'ok' ? `live page checked ${o.live.at.slice(0, 10)}` : `live page NOT confirmed: ${o.live?.status}`].filter(Boolean).join(', ')}`, '', cell(o.comment), '');
     out.push(...r.criteria.map(c => `- ${cell(c.label)} ${o.scores[c.id].score ?? 'unknown'}: ${cell(o.scores[c.id].why)}${basis(o.scores[c.id])}`));
     out.push(...list('For', o.pros), ...list('Against', o.cons), ...list('Ask or check', o.unknowns), ...list('Compared', o.comparison ? [o.comparison] : []));
     if (o.message?.text) out.push('', `Message (${cell(o.message.language)}):`, '', ...o.message.text.trim().split('\n').map(l => `> ${l}`));
   }
-  if (rest.length) out.push('', '## Judged and left out', '', ...rest.map(o => `- [${cell(o.listing.title)}](<${o.listing.url}>), ${cell(price(o, r.currency))}: ${o.verdict === 'gone' ? 'no longer available. ' : ''}${cell(o.comment)}`));
+  if (r.leftOut?.length) out.push('', `${r.leftOut.length} more judged offers, with the reason each was left out, are in \`offers.json\` and at the end of the HTML report.`);
   out.push('', '## How it was scored', '', `Weights: ${r.criteria.map(c => `${cell(c.label)} ${c.weight}`).join(', ')}. An unknown criterion counts as 4, because it is a risk.`);
   if (r.coverage) out.push('', r.coverage.trim());
   return `${out.join('\n')}\n`;

@@ -6,8 +6,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { parseArgs, promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { SERVICES, serviceForUrl, parsePage, allegroGallery, triage, isNew, seenEntry, matchesQuery } from './services.mjs';
-import { compare, defaultPlaces, inCurrency, locationScore, photoFolder, placeOf, priceScore, problems, rank, toHtml, toMarkdown, unverified } from './report.mjs';
+import { SERVICES, serviceForUrl, parsePage, parseProduct, allegroGallery, triage, isNew, seenEntry, matchesQuery } from './services.mjs';
+import { compare, defaultPlaces, inCurrency, leftOut, locationScore, photoFolder, placeOf, priceScore, problems, rank, reachable, toHtml, toMarkdown, unverified } from './report.mjs';
 import { ACCOUNT_SESSION, ensureBrowser, loadInTab, openInUserChrome, run, shareUserTab, stateDir } from './browser.mjs';
 
 // Settings live outside the skill folder, because installing a new version replaces that folder.
@@ -127,6 +127,13 @@ export async function searchService(name, { query = '', maxPrice, used, pages = 
 async function details(url, { account } = {}) {
   const name = serviceForUrl(url);
   const s = SERVICES[name];
+  // Some sites refuse the browser and answer a plain request, or the reverse, so try both.
+  if (s?.plainDetails) {
+    const r = await http(url, s.paceMs).catch(() => null);
+    let facts = r?.status === 200 ? s.details(r.body) : null;
+    if (facts && facts.price === null) { const o = await http(s.offersUrl(facts.id), s.paceMs).catch(() => null); if (o?.status === 200) facts = s.details(r.body, o.body); }
+    if (facts) return { status: 'ok', ...facts };
+  }
   if (s?.transport === 'browser') {
     const r = await inTab(name, url, { kind: 'page' }, { account });
     if (r.status !== 'ok') return { url, status: r.status };
@@ -140,10 +147,10 @@ async function details(url, { account } = {}) {
   // Forums and small shops often refuse plain requests and open normally in Chrome.
   if (!s && [401, 403, 429, 503].includes(r.status)) {
     const page = await inTab(null, url, { kind: 'page' }, { account });
-    return page.status === 'ok' ? { status: 'ok', via: 'research window', ...parsePage(page.html, url, 30000) } : { url, status: page.status };
+    return page.status === 'ok' ? { status: 'ok', via: 'research window', ...parsePage(page.html, url, 30000), product: parseProduct(page.html) } : { url, status: page.status };
   }
   if (r.status !== 200) return { url, status: `http ${r.status}` };
-  return { status: 'ok', ...(s?.details?.(r.body) ?? parsePage(r.body, url, s ? undefined : 30000)) };
+  return { status: 'ok', ...(s?.details?.(r.body) ?? { ...parsePage(r.body, url, s ? undefined : 30000), product: parseProduct(r.body) }) };
 }
 
 const blocked = status => status === 'captcha' || status === 'site error' || /^http (403|429|503)/.test(status);
@@ -151,7 +158,7 @@ const blocked = status => status === 'captcha' || status === 'site error' || /^h
 async function runTopic(topic, { services, pages, account }) {
   const f = files(topic), brief = readJson(f.brief);
   if (!brief) throw new Error(`No brief at ${f.brief}. Run init first.`);
-  const seen = readJson(f.seen, {}), status = [], found = new Map(), dropped = {};
+  const places = placesOf(brief), seen = readJson(f.seen, {}), status = [], found = new Map(), dropped = {};
   // Returns the queries left undone when the service blocks, so that one block never stops the others.
   const searchAll = async (name, conf, queries) => {
     for (const [i, query] of queries.entries()) {
@@ -162,7 +169,7 @@ async function runTopic(topic, { services, pages, account }) {
       let fresh = 0;
       for (const item of r.items) {
         const n = isNew(item, seen);
-        const why = n.fresh ? triage(item, rules) : 'already seen';
+        const why = !n.fresh ? 'already seen' : !brief.pickupAnywhere && !reachable(item, placeOf(item, places)) ? 'pickup only, too far' : triage(item, rules);
         if (why) { (dropped[why] ??= new Map()).set(item.key, item.title); continue; }
         if (!found.has(item.key)) fresh++;
         found.set(item.key, n.priceWas ? { ...item, priceWas: n.priceWas } : item);
@@ -214,15 +221,18 @@ function judge(topic, input) {
   for (const o of input.offers ?? []) {
     const found = latestListing(f, o.key);
     const facts = found && { service: found.service, title: found.title, url: found.url, price: found.price, currency: found.currency, city: found.city, region: found.region, country: found.country, shipping: found.shipping, created: found.created, refreshed: found.refreshed, views: found.views ?? null, favourites: found.favourites ?? null, reserved: found.reserved, photos: found.photos.length };
-    const { live: _, ...judged } = o, { listing: stored, live } = all.offers[o.key] ?? {};
+    const { live: _, ...judged } = o, { listing: stored, live, ...before } = all.offers[o.key] ?? {};
     // What `verify` read on the page is newer than the search, unless the search ran again since.
-    const now = live?.now && !(found?.run > live.at.replace(/[:.]/g, '-')) ? live.now : {};
-    const offer = { ...judged, listing: { ...stored, ...facts, ...now, ...o.listing } };
+    const checked = live && !(found?.run > live.at.replace(/[:.]/g, '-'));
+    const known = checked ? { ...facts, ...stored, ...live.now } : { ...stored, ...facts, ...(stored?.shipping === false ? { shipping: false } : {}) };
+    if (SERVICES[o.key.split(':')[0]]?.compares && ['recommend', 'consider'].includes(o.verdict ?? before.verdict)) { errors.push(`${o.key}: a comparison site is only a lead and is often out of date. Open the shop it names with details, and judge the shop's own page`); continue; }
+    // A second pass may send only what it adds, such as a quality score. The page check stays valid unless the facts changed.
+    const offer = { ...before, ...judged, ...(before.scores || o.scores ? { scores: { ...before.scores, ...o.scores } } : {}), ...(live && !live.judgeAgain && !o.listing && !o.confirmed ? { live } : {}), listing: { ...known, ...o.listing } };
     const missing = problems(offer, criteria, localPhotos(f, o.key).length);
     if (offer.listing.currency && offer.listing.currency !== (brief.currency ?? 'EUR') && !brief.rates?.[offer.listing.currency]) missing.push(`brief.json rates.${offer.listing.currency}: look up today's rate to ${brief.currency ?? 'EUR'}`);
     if (missing.length) { errors.push(`${o.key}: ${missing.join('; ')}`); continue; }
     all.offers[o.key] = offer;
-    seen[o.key] = { verdict: o.verdict, reason: o.comment, price: offer.listing.price ?? null, date: new Date().toISOString().slice(0, 10) };
+    seen[o.key] = { verdict: offer.verdict, reason: offer.comment, price: offer.listing.price ?? null, date: new Date().toISOString().slice(0, 10) };
   }
   if (errors.length) throw new Error(`Nothing saved. Complete these first:\n${errors.join('\n')}`);
   if (input.needsUser?.some(n => typeof n !== 'string')) throw new Error('needsUser: write each point as one sentence for the user.');
@@ -232,43 +242,55 @@ function judge(topic, input) {
   return all;
 }
 
-// Opens every offer meant for the report and compares it with what was judged.
-async function verify(topic) {
-  const f = files(topic), all = readJson(f.offers), rows = [];
+const withDelivery = (price, delivery) => (price === null ? null : Math.round((price + (delivery ?? 0)) * 100) / 100);
+
+// Every judged offer stays in offers.json. Only the best of them get photos, a check of the live page and a place in the report.
+function ranking(topic, top) {
+  const f = files(topic), brief = readJson(f.brief), all = readJson(f.offers);
   if (!all) throw new Error('No judged offers yet. Run judge first.');
-  for (const [key, o] of Object.entries(all.offers)) {
-    if (!['recommend', 'consider'].includes(o.verdict)) continue;
+  const currency = brief.currency ?? 'EUR', places = placesOf(brief), byPlace = brief.criteria.some(c => c.id === 'location');
+  const entries = Object.entries(all.offers).map(([key, o]) => { const s = SERVICES[key.split(':')[0]];
+    return { ...o, key, shop: Boolean(s?.shop || o.listing.shop), compares: Boolean(s?.compares), place: placeOf(o.listing, places), converted: withDelivery(inCurrency(o.listing, currency, brief.rates), inCurrency({ ...o.listing, price: o.listing.delivery }, currency, brief.rates)) }; });
+  const why = new Map(entries.map(o => [o.key, leftOut(brief.pickupAnywhere ? { ...o, place: null } : o, brief.minQuality)]));
+  const prices = entries.filter(o => !why.get(o.key)).map(o => o.converted);
+  const scored = rank(entries.map(o => ({ ...o, scores: { ...o.scores, ...(o.scores?.price ? { price: priceScore(o.scores.price, o.converted, prices) } : {}),
+    ...(byPlace ? { location: locationScore(o.listing, o.place, o.shop) } : {}) } })), brief.criteria);
+  const fit = scored.filter(o => !why.get(o.key)), count = top ?? brief.top ?? 15;
+  return { f, brief, all, currency, places, best: fit.slice(0, count), rest: [...fit.slice(count).map(o => ({ ...o, why: `below the best ${count}` })), ...scored.filter(o => why.get(o.key)).map(o => ({ ...o, why: why.get(o.key) }))] };
+}
+
+// Opens the offers meant for the report and compares them with what was judged. Skips those checked already.
+async function verify(topic, { top, again } = {}) {
+  const { f, all, best } = ranking(topic, top), rows = [];
+  for (const { key, shop } of best) {
+    const o = all.offers[key];
+    if (!again && !unverified([{ ...o, key, shop }]).length) continue;
     const d = await details(o.listing.url).catch(e => ({ status: `error: ${e.message.slice(0, 200)}` }));
     const at = new Date().toISOString();
     if (d.status !== 'ok') o.live = { at, status: d.status, changes: [] };
-    else if (!d.key) o.live = { at, status: 'ok', changes: [], byHand: true };
-    else { const c = compare(o.listing, d); o.listing = c.listing; o.live = { at, status: 'ok', changes: c.changes, judgeAgain: c.judgeAgain, now: c.now }; }
+    else if (!d.key && !d.product) o.live = { at, status: 'ok', changes: [], byHand: true };
+    else { const c = compare(o.listing, d.key ? d : { price: d.product.price, currency: d.product.currency ?? o.listing.currency, active: d.product.active }); o.listing = c.listing; o.live = { at, status: 'ok', ...(d.product?.active === null ? { byHand: true } : {}), changes: c.changes, judgeAgain: c.judgeAgain, now: c.now }; }
     const l = o.listing;
     rows.push({ key, ...o.live, at: undefined, title: l.title, price: l.price, created: l.created, refreshed: l.refreshed, views: l.views, favourites: l.favourites, seller: l.seller,
       ...(o.live.byHand ? { note: 'no structured facts on this site: compare price, dates and availability with this text', text: d.text?.slice(0, 2500) } : {}) });
     writeJson(f.offers, all);
   }
-  return rows;
+  return { checked: rows, alreadyChecked: best.length - rows.length, ...(rows.length ? { next: 'Judge again what changed or ended. Other offers may then move up: run photos and verify until report accepts.' } : {}) };
 }
 
-function report(topic) {
-  const f = files(topic), brief = readJson(f.brief), all = readJson(f.offers);
-  if (!all) throw new Error('No judged offers yet. Run judge first.');
-  const open = unverified(Object.entries(all.offers).map(([key, o]) => ({ ...o, key })));
+function report(topic, top) {
+  const { f, brief, all, currency, places, best, rest } = ranking(topic, top);
+  const missing = best.flatMap(o => { const p = problems(o, brief.criteria, localPhotos(f, o.key).length, true); return p.length ? [`${o.key}: ${p.join('; ')}`] : []; });
+  if (missing.length) throw new Error(`Complete these with photos and judge first:\n${missing.join('\n')}`);
+  const open = unverified(best);
   if (open.length) throw new Error(`Run verify first, then correct what changed:\n${open.join('\n')}`);
-  const currency = brief.currency ?? 'EUR', places = placesOf(brief), byPlace = brief.criteria.some(c => c.id === 'location');
-  const missing = Object.entries(all.offers).flatMap(([key, o]) => { const p = problems(o, brief.criteria, localPhotos(f, key).length); return p.length ? [`${key}: ${p.join('; ')}`] : []; });
-  if (missing.length) throw new Error(`The criteria changed after these were judged. Complete them with judge:\n${missing.join('\n')}`);
-  const entries = Object.entries(all.offers).map(([key, o]) => ({ ...o, key, shop: Boolean(SERVICES[o.listing.service]?.shop), place: placeOf(o.listing, places), converted: inCurrency(o.listing, currency, brief.rates),
-    photos: localPhotos(f, key).map(n => ['data', 'photos', photoFolder(key), n].map(encodeURIComponent).join('/')) }));
-  const prices = entries.filter(o => !['reject', 'gone'].includes(o.verdict)).map(o => o.converted);
-  const offers = rank(entries.map(o => ({ ...o, scores: { ...o.scores, ...(o.scores?.price ? { price: priceScore(o.scores.price, o.converted, prices) } : {}),
-    ...(byPlace ? { location: locationScore(o.listing, o.place, o.shop) } : {}) } })), brief.criteria);
-  const r = { topic, title: all.title ?? topic, summary: all.summary, coverage: all.coverage, needsUser: all.needsUser, generated: new Date().toISOString().slice(0, 10), currency, criteria: brief.criteria, places: places.map(p => p.label), offers };
+  const offers = best.map(o => ({ ...o, photos: localPhotos(f, o.key).map(n => ['data', 'photos', photoFolder(o.key), n].map(encodeURIComponent).join('/')) }));
+  const others = rest.filter(o => !o.compares).map(o => ({ title: o.listing.title, url: o.listing.url, price: o.listing.price === null || o.listing.price === undefined ? 'no price' : `${o.listing.price} ${o.listing.currency ?? ''}`.trim(), why: o.why === 'rejected' ? o.comment : o.why }));
+  const r = { topic, title: all.title ?? topic, summary: all.summary, coverage: all.coverage, needsUser: all.needsUser, generated: new Date().toISOString().slice(0, 10), currency, criteria: brief.criteria, places: places.map(p => p.label), offers, leftOut: others };
   const md = path.join(f.dir, 'report.md'), html = path.join(f.dir, 'report.html');
   fs.writeFileSync(md, toMarkdown(r));
   fs.writeFileSync(html, toHtml(r));
-  return { markdown: md, html, ranking: offers.filter(o => o.total.score !== null && !['reject', 'gone'].includes(o.verdict)).map(o => ({ key: o.key, score: o.total.score, title: o.listing.title })) };
+  return { markdown: md, html, ranking: offers.map(o => ({ key: o.key, score: o.total.score, title: o.listing.title })) };
 }
 
 const ext = type => ({ 'image/png': 'png', 'image/webp': 'webp' }[type?.split(';')[0]] ?? 'jpg');
@@ -291,9 +313,23 @@ async function photos(topic, key, urls) {
   return saved;
 }
 
+// Photos only for the offers meant for the report. Those of other offers are deleted: they can be downloaded again.
+async function reportPhotos(topic, top) {
+  const { f, best } = ranking(topic, top), keep = new Set(best.map(o => photoFolder(o.key))), saved = {};
+  const removed = (fs.existsSync(f.photos) ? fs.readdirSync(f.photos, { withFileTypes: true }) : []).filter(d => d.isDirectory() && !keep.has(d.name)).map(d => d.name);
+  for (const name of removed) fs.rmSync(path.join(f.photos, name), { recursive: true });
+  for (const o of best) {
+    if (localPhotos(f, o.key).length || o.listing.photos === 0) continue;
+    const page = await details(o.listing.url).catch(() => ({})), urls = (page.photos ?? []).map(p => p.url);
+    try { saved[o.key] = (await photos(topic, o.key, urls.length ? urls : undefined)).filter(p => p.file).length; } catch (e) { saved[o.key] = e.message; }
+  }
+  return { downloaded: saved, removed, look: best.map(o => path.join(f.photos, photoFolder(o.key))) };
+}
+
 const BRIEF = {
   purpose: '', services: {}, require: [], reject: [], rejectTitle: [],
-  currency: 'EUR', rates: {}, criteria: [{ id: 'price', label: 'Price', weight: 50, hint: 'against a fair price' }, { id: 'quality', label: 'Quality', weight: 50, hint: '' }],
+  currency: 'EUR', rates: {}, criteria: [{ id: 'price', label: 'Price', weight: 50, hint: 'against a fair price' }, { id: 'quality', label: 'Quality and reviews', weight: 50, hint: 'materials, reliability and results, from reviews and owners' }],
+  top: 15, minQuality: 5, pickupAnywhere: false,
   permissions: { readMessages: false, sendMessages: false, offersOrBids: false, revealPhone: false, favourites: false, savedAlerts: false, useAccount: false },
 };
 const readInput = file => { if (!file || !fs.existsSync(expand(file))) throw new Error('Give the JSON file with your judgements. Format: references/report.md.'); return readJson(expand(file)); };
@@ -306,17 +342,19 @@ const USAGE = `node shops.mjs <command>
   search --service s --query q      one search, JSON output [--max-price n --pages n --used --account]
   run <topic>                       every search in the brief, new matches only [--service a,b --pages n --exit-code]
   details <url>                     full text and images of one listing, forum thread or shop page [--account]
-  photos <topic> <key>              download the largest photos [--url u, repeatable]
+  shortlist <topic>                 the best judged offers and why the others are left out [--top n]
+  photos <topic>                    photos for the shortlist only, deletes those of other offers [--top n]
+  photos <topic> <key>              photos of one offer [--url u, repeatable]
   seen <topic> [<key> --verdict v --reason r --price n]   list or record judged listings
   judge <topic> <file.json>         add judged offers, refused until each one is complete
-  verify <topic>                    open every offer meant for the report and compare it with the judged facts
-  report <topic>                    write report.md and report.html from the judged offers
+  verify <topic>                    open each shortlisted offer and compare it with the judged facts [--top n --again]
+  report <topic>                    write report.md and report.html from the shortlist [--top n]
   open-account <url>                open a page in the user's own Chrome [--profile name]
   share-account --logged-in         ask for access to that tab, after the user confirmed the login`;
 
 async function main() {
   const { values: o, positionals: [cmd, a, b] } = parseArgs({ allowPositionals: true, options: {
-    service: { type: 'string' }, query: { type: 'string' }, 'max-price': { type: 'string' }, pages: { type: 'string' }, used: { type: 'boolean' },
+    service: { type: 'string' }, query: { type: 'string' }, 'max-price': { type: 'string' }, pages: { type: 'string' }, top: { type: 'string' }, again: { type: 'boolean' }, used: { type: 'boolean' },
     account: { type: 'boolean' }, 'exit-code': { type: 'boolean' }, verdict: { type: 'string' }, reason: { type: 'string' }, price: { type: 'string' },
     url: { type: 'string', multiple: true }, profile: { type: 'string' }, 'logged-in': { type: 'boolean' }, dir: { type: 'string' },
     country: { type: 'string' }, city: { type: 'string' }, regions: { type: 'string' }, lat: { type: 'string' }, lon: { type: 'string' }, 'near-km': { type: 'string' },
@@ -348,7 +386,8 @@ async function main() {
   }
   if (cmd === 'search') return print(await searchService(o.service, { query: o.query, maxPrice: num(o['max-price']), pages: num(o.pages), used: o.used, account: o.account }));
   if (cmd === 'details') return print(await details(a, { account: o.account }));
-  if (cmd === 'photos') return print(await photos(a, b, o.url));
+  if (cmd === 'photos') return print(b ? await photos(a, b, o.url) : await reportPhotos(a, num(o.top)));
+  if (cmd === 'shortlist') { const { best, rest } = ranking(a, num(o.top)); const row = x => ({ key: x.key, score: x.total.score, price: x.converted, title: x.listing.title }); return print({ best: best.map(row), leftOut: rest.map(x => ({ ...row(x), why: x.why })) }); }
   if (cmd === 'run') {
     const r = await runTopic(a, { services: list, pages: num(o.pages), account: o.account });
     const places = placesOf(readJson(files(a).brief));
@@ -357,8 +396,8 @@ async function main() {
     return undefined;
   }
   if (cmd === 'judge') return print({ judged: Object.keys(judge(a, readInput(b)).offers).length });
-  if (cmd === 'verify') return print(await verify(a));
-  if (cmd === 'report') return print(report(a));
+  if (cmd === 'verify') return print(await verify(a, { top: num(o.top), again: o.again }));
+  if (cmd === 'report') return print(report(a, num(o.top)));
   if (cmd === 'seen') {
     const f = files(a), seen = readJson(f.seen, {});
     if (!b) return print(seen);
