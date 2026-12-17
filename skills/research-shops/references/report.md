@@ -7,11 +7,21 @@ The report holds only offers you checked yourself. Search results are raw materi
 Read the title, price and description of every candidate, and look at the first photo when the title is vague. Then, for each offer that could qualify:
 
 1. Open it with `details`: is it still for sale, at the same price, and what do the dates mean?
-2. Download the photos and look at all of them.
+2. Download the photos and look at all of them. Only the seller's photos belong in `data/photos`; keep your own screenshots and crops elsewhere. A contact sheet or screenshot from the seller stays, because it can show accessories no other photo does.
 3. Check claims against the photos: a "Japanese" item may have a "Made in China" plate.
 4. Look up a fair price.
 
 Show the few offers worth the user's time, usually 3 to 10. Add near misses as `reject` only when the user would otherwise wonder why they are missing.
+
+## Facts
+
+Most wrong reports come from sentences that sound like facts and were never checked.
+
+- Claims about what an item can or cannot do, such as "does not fit", "phone only" or "no spare parts", need a source for that exact model. Parts that look limiting can often be replaced or unscrewed. Without a source, write it as a question under `unknowns` and use `assumption`.
+- A search summary is a lead. Open the page it names with `details <url>`, which uses Chrome when a plain request is refused; when you cannot, say that the claim comes from a summary.
+- Look at each accessory at full size and read its marking before you count or name it.
+- Read what the user already has, such as earlier research, and check both it and your own claim when they disagree.
+- A missing feature the user needs is a deal breaker, however good the price is. When the user rejects an offer for a reason, add the reason to `requirements.md` and apply it to the other offers.
 
 ## Criteria
 
@@ -53,7 +63,7 @@ Write a JSON file and run `judge <topic> <file>`. It merges into `offers.json`, 
     "verdict": "recommend",
     "comment": "Your own judgement in two or three sentences.",
     "scores": {
-      "price": { "score": 8, "why": "150 EUR, similar ones sell for about 220" },
+      "price": { "score": 8, "why": "150 EUR, similar ones sell for about 220", "basis": "https://example.com/sold-prices" },
       "quality": { "score": null, "why": "no photo of the drivetrain" }
     },
     "pros": [], "cons": [], "unknowns": [],
@@ -64,7 +74,9 @@ Write a JSON file and run `judge <topic> <file>`. It merges into `offers.json`, 
 ```
 
 - Verdicts: `recommend`, `consider`, `reject`, `gone`. Only the first two need photos and scores.
-- A score is 0 to 10. Use `null` when you do not know. The script calculates the total and leaves unknown criteria out, so never guess to fill a gap.
+- A score is 0 to 10. Use `null` when you do not know. The script calculates the total and counts an unknown as 4, so never guess to fill a gap.
+- `basis` says how you know it: `photo`, `listing`, `offers` (the other offers in this research), `user`, the https address of a source you read, or `assumption`. The report marks an assumption as not confirmed.
+- Score `price` against the market only. The script then compares it with the other offers in the report, so a good deal that is also the most expensive choice gets a middle score.
 - For an offer found by hand, give `listing` with `title`, `url`, `price`, `currency`, `city`, `country`, `shipping`, `created` (YYYY-MM-DD) and `service`.
 
 ## Verify

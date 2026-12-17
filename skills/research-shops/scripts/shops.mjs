@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { parseArgs, promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { SERVICES, serviceForUrl, parsePage, allegroGallery, triage, isNew, seenEntry, matchesQuery } from './services.mjs';
-import { compare, inCurrency, locationScore, photoFolder, placeOf, problems, rank, toHtml, toMarkdown, unverified } from './report.mjs';
+import { compare, inCurrency, locationScore, photoFolder, placeOf, priceScore, problems, rank, toHtml, toMarkdown, unverified } from './report.mjs';
 import { ACCOUNT_SESSION, ensureBrowser, loadInTab, openInUserChrome, run, shareUserTab, stateDir } from './browser.mjs';
 
 // Settings live outside the skill folder, because installing a new version replaces that folder.
@@ -65,7 +65,7 @@ async function http(url, paceMs, retry = true) {
 }
 
 async function inTab(name, url, mode, { account } = {}) {
-  const s = SERVICES[name];
+  const s = SERVICES[name] ?? { hosts: [new URL(url).host], paceMs: 5000 }; // no name: any other site
   await pace(s.hosts[0], s.paceMs);
   const session = account ? ACCOUNT_SESSION : await ensureBrowser();
   return run(session, loadInTab, { url, host: s.hosts[0], navigate: mode.kind !== 'wallapop-search', retryWaitMs: 60000, settleMs: 4000, mode: { paceMs: s.paceMs, ...mode } });
@@ -120,8 +120,13 @@ async function details(url, { account } = {}) {
     return { status: 'ok', ...page };
   }
   const r = await http(url, s?.paceMs ?? 3000);
+  // Forums and small shops often refuse plain requests and open normally in Chrome.
+  if (!s && [401, 403, 429, 503].includes(r.status)) {
+    const page = await inTab(null, url, { kind: 'page' }, { account });
+    return page.status === 'ok' ? { status: 'ok', via: 'research window', ...parsePage(page.html, url, 30000) } : { url, status: page.status };
+  }
   if (r.status !== 200) return { url, status: `http ${r.status}` };
-  return { status: 'ok', ...(s?.details?.(r.body) ?? parsePage(r.body, url)) };
+  return { status: 'ok', ...(s?.details?.(r.body) ?? parsePage(r.body, url, s ? undefined : 30000)) };
 }
 
 const blocked = status => status === 'captcha' || /^http (403|429|503)/.test(status);
@@ -232,9 +237,11 @@ function report(topic) {
   const currency = brief.currency ?? 'EUR', places = placesOf(brief), byPlace = brief.criteria.some(c => c.id === 'location');
   const missing = Object.entries(all.offers).flatMap(([key, o]) => { const p = problems(o, brief.criteria, localPhotos(f, key).length); return p.length ? [`${key}: ${p.join('; ')}`] : []; });
   if (missing.length) throw new Error(`The criteria changed after these were judged. Complete them with judge:\n${missing.join('\n')}`);
-  const offers = rank(Object.entries(all.offers).map(([key, o]) => ({ ...o, key, place: placeOf(o.listing, places),
-    scores: byPlace ? { ...o.scores, location: locationScore(o.listing, placeOf(o.listing, places)) } : o.scores, converted: inCurrency(o.listing, currency, brief.rates),
-    photos: localPhotos(f, key).map(n => ['data', 'photos', photoFolder(key), n].map(encodeURIComponent).join('/')) })), brief.criteria);
+  const entries = Object.entries(all.offers).map(([key, o]) => ({ ...o, key, place: placeOf(o.listing, places), converted: inCurrency(o.listing, currency, brief.rates),
+    photos: localPhotos(f, key).map(n => ['data', 'photos', photoFolder(key), n].map(encodeURIComponent).join('/')) }));
+  const prices = entries.filter(o => !['reject', 'gone'].includes(o.verdict)).map(o => o.converted);
+  const offers = rank(entries.map(o => ({ ...o, scores: { ...o.scores, ...(o.scores?.price ? { price: priceScore(o.scores.price, o.converted, prices) } : {}),
+    ...(byPlace ? { location: locationScore(o.listing, o.place) } : {}) } })), brief.criteria);
   const r = { topic, title: all.title ?? topic, summary: all.summary, coverage: all.coverage, needsUser: all.needsUser, generated: new Date().toISOString().slice(0, 10), currency, criteria: brief.criteria, places: places.map(p => p.label), offers };
   const md = path.join(f.dir, 'report.md'), html = path.join(f.dir, 'report.html');
   fs.writeFileSync(md, toMarkdown(r));
@@ -275,7 +282,7 @@ const USAGE = `node shops.mjs <command>
   check [--service a,b]             test access with one small search each
   search --service s --query q      one search, JSON output [--max-price n --pages n --used --account]
   run <topic>                       every search in the brief, new matches only [--service a,b --pages n --exit-code]
-  details <url>                     full text and images of one listing [--account]
+  details <url>                     full text and images of one listing, forum thread or shop page [--account]
   photos <topic> <key>              download the largest photos [--url u, repeatable]
   seen <topic> [<key> --verdict v --reason r --price n]   list or record judged listings
   judge <topic> <file.json>         add judged offers, refused until each one is complete

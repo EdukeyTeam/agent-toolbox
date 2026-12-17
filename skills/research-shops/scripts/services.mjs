@@ -167,9 +167,9 @@ export function parseAstromaniak(html) {
 }
 
 // Ordinary page: title, readable text and images, for listings whose search result lacks them.
-export function parsePage(html, url) {
+export function parsePage(html, url, maxText = 6000) {
   const images = [...new Set([...html.matchAll(/https:\/\/[^"'\s)\\]+?\.(?:jpe?g|png|webp)|https:\/\/a\.allegroimg\.com\/original\/[\w/]+/gi)].map(m => decode(m[0])))];
-  return { url, title: decode(/<title[^>]*>([^<]*)/i.exec(html)?.[1] ?? '').trim(), text: stripHtml(html.replace(/[\s\S]*?<body/i, '<body')).slice(0, 6000), images };
+  return { url, title: decode(/<title[^>]*>([^<]*)/i.exec(html)?.[1] ?? '').trim(), text: stripHtml(html.replace(/[\s\S]*?<body/i, '<body')).slice(0, maxText), images };
 }
 
 const q = encodeURIComponent;

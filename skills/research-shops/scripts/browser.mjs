@@ -89,7 +89,7 @@ export function run(session, fn, args) {
 export async function loadInTab(page, { url, host, navigate, retryWaitMs, settleMs, mode }) {
   const ctx = page.context();
   const hostOf = p => { try { return new URL(p.url()).host; } catch { return ''; } };
-  const blocked = async p => /captcha|request could not be satisfied/i.test(await p.title().catch(() => '')) ||
+  const blocked = async p => /captcha|request could not be satisfied|^just a moment/i.test(await p.title().catch(() => '')) ||
     p.frames().some(f => /captcha-delivery\.com|allegrocaptcha\.com/.test(f.url())) ||
     await p.locator('form[action*="validateCaptcha"]').count().catch(() => 0) > 0;
   let failed = null;

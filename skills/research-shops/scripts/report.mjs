@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const VERDICTS = ['recommend', 'consider', 'reject', 'gone'];
+// Where a score comes from: something seen, or a page that says so. Anything else is an assumption and is shown as one.
+export const BASIS = ['photo', 'listing', 'offers', 'user', 'assumption'];
 export const photoFolder = key => key.replace(/[^\w.-]/g, '_');
 const shown = o => o.verdict === 'recommend' || o.verdict === 'consider';
 
@@ -29,16 +31,26 @@ export function locationScore(listing, place) {
   return { score: place.score, why: `${place.label}: ${listing.shipping ? 'ships, but you cannot check it first' : 'ask about shipping'}` };
 }
 
-// Weighted average of the known scores, 0-10. Unknown criteria (null) are left out instead of counting as zero.
+// The agent scores "price" against the market. A good deal can still be the most expensive choice, so half of the
+// final score compares the price with the other offers in the report: 10 for the cheapest, 2 for the most expensive.
+export function priceScore(score, price, prices) {
+  const known = prices.filter(p => typeof p === 'number'), low = Math.min(...known), high = Math.max(...known);
+  if (!score || typeof score.score !== 'number' || typeof price !== 'number' || known.length < 2 || low === high) return score;
+  const cost = Math.round((10 - 8 * (price - low) / (high - low)) * 10) / 10;
+  return { ...score, score: Math.round((score.score + cost) * 5) / 10, why: `${score.why} (deal ${score.score}, cost against the other offers here ${cost})` };
+}
+
+// Weighted average, 0-10. An unknown criterion (null) counts as 4: a risk, so it must not lift an offer above a checked one.
 // Also runs in the browser, so keep it free of outside references.
 export function total(scores, criteria) {
   let sum = 0, known = 0, all = 0;
   for (const c of criteria) {
     const s = scores?.[c.id]?.score;
     all += c.weight;
-    if (typeof s === 'number') { sum += s * c.weight; known += c.weight; }
+    sum += (typeof s === 'number' ? s : 4) * c.weight;
+    if (typeof s === 'number') known += c.weight;
   }
-  return { score: known ? Math.round((sum / known) * 10) / 10 : null, known: all ? Math.round((known / all) * 100) : 0 };
+  return { score: known ? Math.round((sum / all) * 10) / 10 : null, known: all ? Math.round((known / all) * 100) : 0 };
 }
 
 // Returns what is missing before an offer may be shown to the user.
@@ -54,6 +66,7 @@ export function problems(offer, criteria, photoCount) {
     if (c.id === 'location') continue;
     const s = offer.scores?.[c.id];
     if (!s || !text(s.why) || !(s.score === null || (typeof s.score === 'number' && s.score >= 0 && s.score <= 10))) p.push(`scores.${c.id}: give 0-10, or null when unknown, with a reason in "why"`);
+    else if (s.score !== null && !BASIS.includes(s.basis) && !/^https:\/\//.test(s.basis ?? '')) p.push(`scores.${c.id}.basis: ${BASIS.join(', ')} or the https address of the source`);
   }
   return p;
 }
@@ -99,6 +112,7 @@ const ship = l => (l.shipping === true ? 'ships' : l.shipping === false ? 'picku
 
 export function toMarkdown(r) {
   const best = r.offers.filter(shown), rest = r.offers.filter(o => !shown(o));
+  const basis = s => (s.basis === 'assumption' ? ' **Not confirmed.**' : /^https:/.test(s.basis ?? '') ? ` ([source](<${s.basis}>))` : '');
   const list = (name, items) => (items?.length ? [`- ${name}: ${items.map(cell).join('; ')}`] : []);
   const out = [`# ${cell(r.title)}`, '', `**[Open the interactive report](report.html)** - photos, filters, sorting. Generated ${r.generated}; change \`offers.json\` with \`judge\`, not this file.`, ''];
   if (r.needsUser?.length) out.push('## Needs you', '', ...r.needsUser.map(n => `- ${cell(n)}`), '');
@@ -108,12 +122,12 @@ export function toMarkdown(r) {
   if (!best.length) out.push('| | Nothing qualifies | | | | | |');
   for (const o of best) {
     out.push('', `## ${o.total.score ?? '?'}/10 ${cell(o.listing.title)}`, '', `\`${o.key}\`, ${o.verdict}. ${[dates(o.listing), interest(o.listing), o.listing.reserved && 'RESERVED', o.live?.status === 'ok' ? `live page checked ${o.live.at.slice(0, 10)}` : `live page NOT confirmed: ${o.live?.status}`].filter(Boolean).join(', ')}`, '', cell(o.comment), '');
-    out.push(...r.criteria.map(c => `- ${cell(c.label)} ${o.scores[c.id].score ?? 'unknown'}: ${cell(o.scores[c.id].why)}`));
+    out.push(...r.criteria.map(c => `- ${cell(c.label)} ${o.scores[c.id].score ?? 'unknown'}: ${cell(o.scores[c.id].why)}${basis(o.scores[c.id])}`));
     out.push(...list('For', o.pros), ...list('Against', o.cons), ...list('Ask or check', o.unknowns), ...list('Compared', o.comparison ? [o.comparison] : []));
     if (o.message?.text) out.push('', `Message (${cell(o.message.language)}):`, '', ...o.message.text.trim().split('\n').map(l => `> ${l}`));
   }
   if (rest.length) out.push('', '## Judged and left out', '', ...rest.map(o => `- [${cell(o.listing.title)}](<${o.listing.url}>), ${cell(price(o, r.currency))}: ${o.verdict === 'gone' ? 'no longer available. ' : ''}${cell(o.comment)}`));
-  out.push('', '## How it was scored', '', `Weights: ${r.criteria.map(c => `${cell(c.label)} ${c.weight}`).join(', ')}. Unknown criteria are left out of the average.`);
+  out.push('', '## How it was scored', '', `Weights: ${r.criteria.map(c => `${cell(c.label)} ${c.weight}`).join(', ')}. An unknown criterion counts as 4, because it is a risk.`);
   if (r.coverage) out.push('', r.coverage.trim());
   return `${out.join('\n')}\n`;
 }

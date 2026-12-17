@@ -53,6 +53,7 @@ details summary { cursor:pointer; }
 .facts strong { color:var(--ink); font-size:1.1rem; }
 /* a nearby offer can be checked before paying */
 .near { color:var(--accent); }
+.guess { color:var(--warn); }
 .bars { display:grid; gap:6px; margin:12px 0; }
 .bar { display:grid; grid-template-columns:130px 90px 1fr; gap:10px; font-size:.9rem; }
 .bar meter { width:100%; height:1.2em; }
@@ -61,10 +62,19 @@ details summary { cursor:pointer; }
 .lists h3 { margin:0; font-size:.9rem; }
 .lists ul { margin:4px 0 0; padding-left:18px; font-size:.95rem; }
 blockquote { margin:8px 0; padding:10px 12px; background:var(--bg); border-radius:6px; white-space:pre-line; }
-dialog { width:96vw; height:94vh; max-width:none; max-height:none; border:0; border-radius:10px; padding:12px; background:#111; color:#fff; }
-dialog[open] { display:grid; grid-template-rows:1fr auto; gap:8px; }
-dialog img { width:100%; height:100%; min-height:0; object-fit:contain; }
-dialog .row { justify-content:center; }
+dialog { max-width:none; max-height:none; border:0; padding:0; background:none; color:#fff; overflow:visible; }
+dialog:focus-visible { outline:0; }
+dialog::backdrop { background:rgb(0 0 0 / .72); }
+.stage { width:fit-content; margin:0 auto; position:relative; overflow:hidden; border-radius:8px; background:#111; cursor:pointer; }
+.stage img { display:block; max-width:min(76vw, 1100px); max-height:82vh; min-width:min(60vw, 280px); object-fit:contain; }
+.stage.zoom { cursor:zoom-in; }
+.stage.zoom:hover img { transform:scale(var(--zoom)); }
+.stage::before, .stage::after { position:absolute; top:50%; translate:0 -50%; z-index:1; padding:4px 12px; font-size:2rem; line-height:1.2; background:rgb(0 0 0 / .5); border-radius:6px; pointer-events:none; opacity:0; }
+.stage::before { content:'\2039'; left:8px; }
+.stage::after { content:'\203A'; right:8px; }
+.stage.left::before, .stage.right::after { opacity:1; }
+dialog .row { width:fit-content; margin:10px auto 0; padding:8px 10px; justify-content:center; border-radius:8px; background:#111; }
+dialog a { color:#fff; }
 dialog button { background:#222; border-color:#555; color:#fff; }
 @media (max-width:900px) { .layout { grid-template-columns:minmax(0,1fr); } aside { position:static; max-height:none; } .offer { grid-template-columns:minmax(0,1fr); } }
 @media (max-width:560px) { .bar { grid-template-columns:1fr 90px; } .bar span:last-child { grid-column:1/-1; } }
@@ -91,7 +101,7 @@ dialog button { background:#222; border-color:#555; color:#fff; }
   </aside>
   <main><p class="count" id="count"></p><div id="list"></div><p id="coverage"></p></main>
 </div>
-<dialog id="view" aria-label="Photo"><img alt=""><div class="row"><button data-step="-1">Previous</button><span></span><button data-step="1">Next</button><a target="_blank">Full size</a><button data-close>Close</button></div></dialog>
+<dialog id="view" aria-label="Photo"><div class="stage"><img alt=""></div><div class="row"><button data-step="-1">Previous</button><span></span><button data-step="1">Next</button><a target="_blank">Open full size</a><button data-close>Close</button></div></dialog>
 <script type="application/json" id="data">/*DATA*/</script>
 <script>
 /*TOTAL*/
@@ -113,11 +123,22 @@ const left = o => o.verdict === 'reject' || o.verdict === 'gone';
 const day = o => (o.listing.created || '').slice(0, 10), updated = o => (o.listing.refreshed || o.listing.created || '').slice(0, 10);
 const CHOICES = { interested: 'Interested', contacted: 'Contacted', no: 'Not for me' };
 
-const view = $('view'); let shots = [], at = 0;
-function show(step = 0) { at = (at + step + shots.length) % shots.length; view.querySelector('img').src = shots[at]; view.querySelector('a').href = shots[at]; view.querySelector('span').textContent = `${at + 1} of ${shots.length}`; }
-view.addEventListener('click', e => { if (e.target.dataset.step) show(Number(e.target.dataset.step)); else if ('close' in e.target.dataset || e.target === view) view.close(); });
-view.addEventListener('keydown', e => { if (e.key === 'ArrowRight') show(1); if (e.key === 'ArrowLeft') show(-1); });
-const open = (o, i) => { shots = o.photos; at = i; show(); view.showModal(); };
+const view = $('view'), stage = view.querySelector('.stage'), picture = stage.querySelector('img'); let shots = [], at = 0;
+function show(step = 0) { at = (at + step + shots.length) % shots.length; picture.src = shots[at]; view.querySelector('a').href = shots[at]; view.querySelector('span').textContent = `Seller's photo ${at + 1} of ${shots.length}`; }
+view.addEventListener('click', e => { if (e.target.dataset.step) show(Number(e.target.dataset.step)); else if ('close' in e.target.dataset || !e.target.closest('.stage, .row')) view.close(); });
+view.addEventListener('keydown', e => { const to = { ArrowRight: 1, ArrowLeft: -1, Home: -at, End: shots.length - 1 - at }[e.key]; if (to !== undefined) { e.preventDefault(); show(to); } });
+// The left and right half of the photo change it. With a mouse, a photo larger than shown is enlarged to its real size under the pointer.
+const isLeft = e => { const b = stage.getBoundingClientRect(); return e.clientX < b.left + b.width / 2; };
+stage.addEventListener('click', e => show(isLeft(e) ? -1 : 1));
+stage.addEventListener('pointermove', e => {
+  const b = stage.getBoundingClientRect();
+  stage.classList.toggle('left', isLeft(e)); stage.classList.toggle('right', !isLeft(e));
+  picture.style.transformOrigin = `${(e.clientX - b.left) / b.width * 100}% ${(e.clientY - b.top) / b.height * 100}%`;
+});
+stage.addEventListener('pointerleave', () => stage.classList.remove('left', 'right'));
+const fit = () => { const zoom = picture.naturalWidth / (picture.offsetWidth || 1); stage.style.setProperty('--zoom', zoom); stage.classList.toggle('zoom', zoom > 1.1 && matchMedia('(hover:hover)').matches); };
+picture.addEventListener('load', fit); addEventListener('resize', fit);
+const open = (o, i) => { shots = o.photos; at = i; view.showModal(); show(); };
 
 function card(o, t) {
   const l = o.listing, pic = (i, cls) => { const b = el('button', { className: cls, onclick: () => open(o, i) }, el('img', { src: o.photos[i], loading: 'lazy', alt: '' })); b.setAttribute('aria-label', `Photo ${i + 1} of ${l.title}`); return b; };
@@ -134,7 +155,7 @@ function card(o, t) {
       l.reserved ? el('p', {}, el('strong', { textContent: 'Reserved by another buyer.' })) : null,
       left(o) ? null : el('p', { className: 'count', textContent: o.live?.status === 'ok' ? `Checked on the live page ${o.live.at.slice(0, 10)}` : `Not confirmed on the live page: ${o.live?.status}` }),
       el('p', { textContent: o.comment }),
-      left(o) ? null : el('div', { className: 'bars' }, ...D.criteria.map(c => { const s = o.scores[c.id]; return el('div', { className: 'bar' }, el('span', { textContent: c.label }), s.score === null ? el('span', { textContent: 'unknown' }) : el('meter', { min: 0, max: 10, value: s.score, title: `${s.score} of 10` }), el('span', { textContent: (s.score === null ? '' : s.score + ' - ') + s.why })); })),
+      left(o) ? null : el('div', { className: 'bars' }, ...D.criteria.map(c => { const s = o.scores[c.id]; return el('div', { className: 'bar' }, el('span', { textContent: c.label }), s.score === null ? el('span', { textContent: 'unknown' }) : el('meter', { min: 0, max: 10, value: s.score, title: `${s.score} of 10` }), el('span', {}, (s.score === null ? '' : s.score + ' - ') + s.why, s.basis === 'assumption' ? el('b', { className: 'guess', textContent: ' Not confirmed' }) : null, /^https:/.test(s.basis || '') ? el('span', {}, ' ', el('a', { href: s.basis, target: '_blank', rel: 'noopener noreferrer', textContent: 'source' })) : null)); })),
       el('div', { className: 'lists' }, list('For', o.pros), list('Against', o.cons), list('Ask or check', o.unknowns)),
       o.comparison ? el('p', { textContent: o.comparison }) : null,
       o.message?.text ? el('details', {}, el('summary', { textContent: `Message to the seller (${o.message.language || ''})` }), el('blockquote', { textContent: o.message.text }), el('button', { textContent: 'Copy message', onclick: () => copy(o.message.text) })) : null,

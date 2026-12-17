@@ -2,7 +2,7 @@
 
 ## Setup once
 
-Allegro, Allegro Lokalnie, Amazon and Wallapop need Google Chrome and the Playwright CLI (`npm install -g @playwright/cli`). Other listed services need neither.
+Allegro, Allegro Lokalnie, Amazon and Wallapop need Google Chrome and the Playwright CLI (`npm install -g @playwright/cli`). Other listed services need neither. `details` also opens any other page there, such as a forum thread, when the site refuses a plain request.
 
 ## Research window (default)
 
@@ -18,7 +18,7 @@ Never ask the user to open a page you can open yourself.
 
 1. The script waits a minute, then opens the page once in a new tab of the same window and closes the blocked one.
 2. Still blocked: it reports `captcha`, searches the other services, and tries this one again at the end. The tab stays open.
-3. Still blocked after that: follow "When a service blocks you" in SKILL.md. When the user says it is solved, run that service again with `--service`.
+3. Still blocked after that: follow "Try harder" in SKILL.md. When the user says it is solved, run that service again with `--service`.
 
 Do not add more retries. Repeating them, switching profiles or hiding automation is not acceptable and makes blocks worse.
 

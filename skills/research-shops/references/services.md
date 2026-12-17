@@ -11,6 +11,7 @@ Checked in December 2026. These are mostly undocumented and can change; a `chang
 | amazon.es, amazon.de | Search page, research window | Refuses a client that identifies itself. New items, useful for checking retail prices. |
 | astropolis | RSS | Only the 10 latest ads, so it suits monitoring. Prices are in the text. |
 | astromaniak | Forum board "Sprzedam" | Titles only. `[S]` means selling. |
+| Cloudy Nights (astronomy forum) | `details <thread url>`, research window | Plain requests get 403. Six of six threads opened in the window (December 2026). Owners' measurements and modifications; read the replies too, they correct the first post. |
 
 Photos: OLX returns at most the size it stored, whatever `s=` asks for; `stored` shows that size. Wallapop's largest is 800 px wide. Allegro serves originals at `/original/`.
 

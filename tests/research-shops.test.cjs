@@ -177,11 +177,11 @@ test('setup saves the folder outside the skill, asks on first use and ignores da
 });
 
 const CRITERIA = [{ id: 'price', label: 'Price', weight: 60 }, { id: 'quality', label: 'Quality', weight: 40 }];
-const OFFER = { key: 'olx.pt:1', verdict: 'recommend', live: { at: '2026-12-17T10:00:00Z', status: 'ok', changes: [] }, comment: 'Good.', scores: { price: { score: 8, why: 'cheap' }, quality: { score: null, why: 'no close-up' } }, listing: { title: 'Scope', url: 'https://www.olx.pt/1', price: 100, currency: 'EUR', created: '2026-12-01' } };
+const OFFER = { key: 'olx.pt:1', verdict: 'recommend', live: { at: '2026-12-17T10:00:00Z', status: 'ok', changes: [] }, comment: 'Good.', scores: { price: { score: 8, why: 'cheap', basis: 'offers' }, quality: { score: null, why: 'no close-up' } }, listing: { title: 'Scope', url: 'https://www.olx.pt/1', price: 100, currency: 'EUR', created: '2026-12-01' } };
 
-test('unknown scores are left out of the total and ties go to the newest offer', async () => {
+test('unknown scores count as a risk in the total and ties go to the newest offer', async () => {
   const { total, rank, inCurrency } = await import(`file://${scripts}/report.mjs`);
-  assert.deepEqual(total(OFFER.scores, CRITERIA), { score: 8, known: 60 });
+  assert.deepEqual(total(OFFER.scores, CRITERIA), { score: 6.4, known: 60 });
   const newer = { ...OFFER, key: 'olx.pt:2', listing: { ...OFFER.listing, created: '2026-12-10' } };
   const out = { ...OFFER, key: 'olx.pt:3', verdict: 'reject', scores: { price: { score: 10, why: 'x' } } };
   assert.deepEqual(rank([out, OFFER, newer], CRITERIA).map(o => o.key), ['olx.pt:2', 'olx.pt:1', 'olx.pt:3']);
@@ -234,7 +234,7 @@ test('judge saves nothing until every offer is complete, then report writes both
     fs.writeFileSync(path.join(dir, 'brief.json'), JSON.stringify({ currency: 'EUR', criteria: added }));
     assert.match(node('report', 'scopes').stderr, /scores\.size/);
     assert.match(fs.readFileSync(path.join(dir, 'report.html'), 'utf8'), /data\/photos\/olx\.pt_1\/01\.jpg/);
-    assert.match(fs.readFileSync(path.join(dir, 'report.md'), 'utf8'), /8\/10 Scope/);
+    assert.match(fs.readFileSync(path.join(dir, 'report.md'), 'utf8'), /6\.4\/10 Scope/);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -310,4 +310,24 @@ test('OLX without its own delivery is unknown shipping, not pickup only', async 
   const { parseOlx } = await load();
   const ad = active => parseOlx({ data: [{ id: 1, title: 'S', url: 'https://www.olx.pt/x', delivery: { rock: { active } } }] }, 'olx.pt')[0].shipping;
   assert.deepEqual([ad(true), ad(false)], [true, null]);
+});
+
+test('a good deal that is the most expensive offer does not get a high price score', async () => {
+  const { priceScore } = await import(`file://${scripts}/report.mjs`);
+  const score = (deal, price) => priceScore({ score: deal, why: 'x' }, price, [50, 200, 125, null]).score;
+  assert.deepEqual([score(9, 200), score(9, 50), score(6, 125)], [5.5, 9.5, 6]);
+  assert.match(priceScore({ score: 9, why: 'half of new' }, 200, [50, 200]).why, /half of new \(deal 9, cost against the other offers here 2\)/);
+  assert.equal(priceScore({ score: 9, why: 'x' }, 200, [200]).score, 9);
+  assert.equal(priceScore({ score: null, why: 'x' }, 200, [50, 200]).score, null);
+});
+
+test('every score names its source and the report marks assumptions', async () => {
+  const { problems, toMarkdown, rank } = await import(`file://${scripts}/report.mjs`);
+  const withBasis = basis => ({ ...OFFER, photos: [], scores: { ...OFFER.scores, price: { score: 8, why: 'cheap', basis } } });
+  assert.match(problems(withBasis(undefined), CRITERIA, 1)[0], /scores\.price\.basis/);
+  assert.match(problems(withBasis('I think so'), CRITERIA, 1)[0], /basis/);
+  assert.deepEqual(problems(withBasis('https://shop.example/1'), CRITERIA, 1), []);
+  const md = o => toMarkdown({ topic: 't', title: 't', generated: 'x', currency: 'EUR', criteria: CRITERIA, offers: rank([o], CRITERIA) });
+  assert.match(md(withBasis('assumption')), /cheap \*\*Not confirmed\.\*\*/);
+  assert.match(md(withBasis('https://shop.example/1')), /\[source\]\(<https:\/\/shop\.example\/1>\)/);
 });
