@@ -1,0 +1,269 @@
+#!/usr/bin/env node
+// Search shops and classifieds, skip listings already judged, filter, fetch photos. See SKILL.md.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { parseArgs, promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { SERVICES, serviceForUrl, parsePage, allegroPhoto, triage, isNew, seenEntry } from './services.mjs';
+import { ACCOUNT_SESSION, ensureBrowser, loadInTab, openInUserChrome, run, shareUserTab, stateDir } from './browser.mjs';
+
+// Settings live outside the skill folder, because installing a new version replaces that folder.
+const CONFIG = process.env.RESEARCH_SHOPS_CONFIG || path.join(os.homedir(), '.agents', 'research-shops.json');
+const UA = 'Mozilla/5.0 (compatible; research-shops/1.0)';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const readJson = (f, fallback) => (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : fallback);
+const writeJson = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(`${f}.tmp`, `${JSON.stringify(v, null, 2)}\n`); fs.renameSync(`${f}.tmp`, f); };
+const expand = p => path.resolve(p.replace(/^~(?=$|[\\/])/, os.homedir()));
+
+export function researchDir() {
+  const dir = process.env.RESEARCH_SHOPS_HOME || readJson(CONFIG, {}).dir;
+  if (!dir) throw new Error(`First use: ask the user where to keep their research (suggest ~/Documents/research-shops), then run: setup --dir "<folder>". Settings are saved in ${CONFIG}.`);
+  return expand(dir);
+}
+
+const inGit = dir => { for (let d = dir; ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, '.git'))) return true; if (d === path.dirname(d)) return false; } };
+
+// Keeps photos, search runs and the list of judged offers out of Git. An existing .gitignore is left alone.
+function setup(dir) {
+  if (dir) writeJson(CONFIG, { ...readJson(CONFIG, {}), dir });
+  const root = researchDir(), ignore = path.join(root, '.gitignore');
+  fs.mkdirSync(root, { recursive: true });
+  if (inGit(root) && !fs.existsSync(ignore)) fs.writeFileSync(ignore, '# Photos, search runs and judged offers from research-shops\ndata/\n');
+  return { config: CONFIG, dir: root, insideGitRepository: inGit(root), gitignore: fs.existsSync(ignore) ? ignore : null };
+}
+
+export function topicDir(topic) {
+  if (!/^[\w-]+$/.test(topic ?? '')) throw new Error('Give a topic name made of letters, digits, - or _.');
+  return path.join(researchDir(), topic);
+}
+const files = topic => {
+  const dir = topicDir(topic), data = path.join(dir, 'data');
+  return { dir, brief: path.join(dir, 'brief.json'), seen: path.join(data, 'seen.json'), runs: path.join(data, 'runs'), photos: path.join(data, 'photos') };
+};
+
+// Waits so that requests to one host stay `ms` apart, also across separate runs of this script.
+async function pace(host, ms) {
+  const f = path.join(stateDir, 'pace.json');
+  const wait = (readJson(f, {})[host] ?? 0) + ms + Math.random() * ms * 0.3 - Date.now();
+  if (wait > 0) await sleep(Math.min(wait, ms * 1.3));
+  writeJson(f, { ...readJson(f, {}), [host]: Date.now() });
+}
+
+// curl instead of fetch: OLX answers curl and refuses Node's client with 403. Retries once after "too many requests".
+async function http(url, paceMs, retry = true) {
+  await pace(new URL(url).host, paceMs);
+  const mark = '\n#status:';
+  const { stdout } = await promisify(execFile)('curl', ['-sSL', '--compressed', '--max-time', '40', '-A', UA, '-H', 'Accept-Language: pt-PT,pl;q=0.9,en;q=0.8', '-w', `${mark}%{http_code}`, '--', url],
+    { maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+  const at = stdout.lastIndexOf(mark), status = Number(stdout.slice(at + mark.length));
+  if (status === 429 && retry) { await sleep(60000); return http(url, paceMs, false); }
+  return { status, body: stdout.slice(0, at) };
+}
+
+async function inTab(name, url, mode, { account } = {}) {
+  const s = SERVICES[name];
+  await pace(s.hosts[0], s.paceMs);
+  const session = account ? ACCOUNT_SESSION : await ensureBrowser();
+  return run(session, loadInTab, { url, host: s.hosts[0], navigate: mode.kind !== 'wallapop-search', retryWaitMs: 60000, settleMs: 4000, mode: { paceMs: s.paceMs, ...mode } });
+}
+
+export async function searchService(name, { query = '', maxPrice, used, pages = 3, lat = 40.42, lon = -3.7, account } = {}) {
+  const s = SERVICES[name];
+  if (!s) throw new Error(`Unknown service ${name}. Known: ${Object.keys(SERVICES).join(', ')}`);
+  const items = new Map();
+  const add = list => list.forEach(i => items.set(i.key, i));
+  let retried = false;
+  const done = (status, text) => {
+    const note = [retried && status === 'ok' ? 'a CAPTCHA cleared after reopening the page' : null, text].filter(Boolean).join('; ');
+    return { service: name, query, status, ...(note ? { note } : {}), items: [...items.values()] };
+  };
+  if (name === 'wallapop') {
+    const r = await inTab(name, s.home, { kind: 'wallapop-search', query, maxPrice, pages, lat: String(lat), lon: String(lon) }, { account });
+    retried = r.retried;
+    add(s.parse(r.elements ?? []));
+    return done(r.status);
+  }
+  for (let page = 0; page < (s.feed ? 1 : pages); page++) {
+    const url = s.url({ query, maxPrice, used, page });
+    const before = items.size;
+    if (s.transport === 'browser') {
+      const r = await inTab(name, url, { kind: name === 'allegro' ? 'allegro-search' : 'page' }, { account });
+      retried ||= r.retried;
+      if (r.status !== 'ok') return done(r.status);
+      add(s.parse(r.elements ?? r.html));
+      if (s.more && !s.more(r.html)) break;
+    } else {
+      const r = await http(url, s.paceMs);
+      if (r.status !== 200) return done(`http ${r.status}`);
+      add(s.parse(r.body));
+      if (s.more && !s.more(r.body)) break;
+    }
+    if (items.size === before) break;
+  }
+  return done('ok', items.size ? undefined : 'no results: check the query in a browser before trusting this');
+}
+
+async function details(url, { account } = {}) {
+  const name = serviceForUrl(url);
+  const s = SERVICES[name];
+  if (s?.transport === 'browser') {
+    const r = await inTab(name, url, { kind: 'page' }, { account });
+    if (r.status !== 'ok') return { url, status: r.status };
+    const page = parsePage(r.html, url);
+    if (name === 'allegro') page.images = allegroGallery(r.html);
+    return { status: 'ok', ...page };
+  }
+  const r = await http(url, s?.paceMs ?? 3000);
+  if (r.status !== 200) return { url, status: `http ${r.status}` };
+  return { status: 'ok', ...(s?.details?.(r.body) ?? parsePage(r.body, url)) };
+}
+
+// Gallery photos carry the listing's name after the hash; unnamed /original/ images are banners.
+export function allegroGallery(html) {
+  const all = [...html.matchAll(/https:\/\/a\.allegroimg\.com\/s\d+\/([0-9a-f]+\/[0-9a-f]+)/g)];
+  return [...new Map(all.map(m => [m[1], allegroPhoto(m[0]).url])).values()];
+}
+
+const blocked = status => status === 'captcha' || /^http (403|429|503)/.test(status);
+
+async function runTopic(topic, { services, pages, account }) {
+  const f = files(topic), brief = readJson(f.brief);
+  if (!brief) throw new Error(`No brief at ${f.brief}. Run init first.`);
+  const seen = readJson(f.seen, {}), status = [], found = new Map(), dropped = {};
+  // Returns the queries left undone when the service blocks, so that one block never stops the others.
+  const searchAll = async (name, conf, queries) => {
+    for (const [i, query] of queries.entries()) {
+      let r;
+      try { r = await searchService(name, { ...conf, query, pages: pages ?? conf.pages ?? 2, account }); }
+      catch (e) { r = { service: name, query, status: `error: ${e.message.slice(0, 200)}`, items: [] }; }
+      const rules = { require: brief.require, reject: brief.reject, rejectTitle: brief.rejectTitle, maxPrice: conf.maxPrice, minPrice: conf.minPrice };
+      let fresh = 0;
+      for (const item of r.items) {
+        const n = isNew(item, seen);
+        const why = n.fresh ? triage(item, rules) : 'already seen';
+        if (why) { (dropped[why] ??= new Set()).add(item.key); continue; }
+        if (!found.has(item.key)) fresh++;
+        found.set(item.key, n.priceWas ? { ...item, priceWas: n.priceWas } : item);
+      }
+      status.push({ service: name, query, status: r.status, results: r.items.length, fresh, ...(r.note ? { note: r.note } : {}) });
+      if (blocked(r.status)) return queries.slice(i);
+    }
+    return [];
+  };
+  const later = [];
+  for (const [name, conf] of Object.entries(brief.services)) {
+    if (services && !services.includes(name)) continue;
+    const left = await searchAll(name, conf, SERVICES[name]?.feed ? [''] : conf.queries ?? []);
+    if (!left.length) continue;
+    later.push([name, conf, left]);
+    console.error(`${name}: ${status.at(-1).status}, ${left.length} searches waiting. Continuing with the other services.`);
+  }
+  // Short limits often pass while the other services are searched, so try each blocked one once more at the end.
+  const needsUser = [];
+  for (const [name, conf, queries] of later) {
+    const left = await searchAll(name, conf, queries);
+    if (!left.length) continue;
+    needsUser.push({ service: name, status: status.at(-1).status, searchesNotDone: left });
+    console.error(`${name}: still ${status.at(-1).status}, needs the user.`);
+  }
+  const out = path.join(f.runs, `${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+  const result = { topic, status, needsUser, dropped: Object.fromEntries(Object.entries(dropped).map(([k, v]) => [k, v.size])), candidates: [...found.values()] };
+  writeJson(out, result);
+  return { out, ...result };
+}
+
+const ext = type => ({ 'image/png': 'png', 'image/webp': 'webp' }[type?.split(';')[0]] ?? 'jpg');
+async function photos(topic, key, urls) {
+  const f = files(topic);
+  let list = urls?.map(url => ({ url }));
+  if (!list) {
+    const runs = (fs.existsSync(f.runs) ? fs.readdirSync(f.runs) : []).sort().reverse();
+    for (const r of runs) { const c = readJson(path.join(f.runs, r)).candidates.find(i => i.key === key); if (c) { list = c.photos; break; } }
+  }
+  if (!list?.length) throw new Error(`No photos known for ${key}. Run details on its URL and pass the images with --url.`);
+  const dir = path.join(f.photos, key.replace(/[^\w.-]/g, '_'));
+  fs.mkdirSync(dir, { recursive: true });
+  const saved = [];
+  for (const [i, p] of list.entries()) {
+    const r = await fetch(p.url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(60000) });
+    if (!r.ok || !/^image\//.test(r.headers.get('content-type') ?? '')) { saved.push({ url: p.url, status: r.status }); continue; }
+    const file = path.join(dir, `${String(i + 1).padStart(2, '0')}.${ext(r.headers.get('content-type'))}`);
+    fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
+    saved.push({ file, ...(p.width ? { stored: `${p.width}x${p.height}` } : {}) });
+    await sleep(300);
+  }
+  return saved;
+}
+
+const BRIEF = {
+  purpose: '', services: { 'olx.pt': { queries: [], maxPrice: null } }, require: [], reject: [], rejectTitle: [],
+  permissions: { readMessages: false, sendMessages: false, offersOrBids: false, revealPhone: false, favourites: false, savedAlerts: false, useAccount: false },
+};
+const USAGE = `node shops.mjs <command>
+  setup [--dir folder]              first use: where to keep research, with a .gitignore inside a Git repository
+  services                          list services and how each is read
+  init <topic>                      create the private folder and an empty brief
+  check [--service a,b]             test access with one small search each
+  search --service s --query q      one search, JSON output [--max-price n --pages n --used --account]
+  run <topic>                       every search in the brief, new matches only [--service a,b --pages n --exit-code]
+  details <url>                     full text and images of one listing [--account]
+  photos <topic> <key>              download the largest photos [--url u, repeatable]
+  seen <topic> [<key> --verdict v --reason r --price n]   list or record judged listings
+  open-account <url>                open a page in the user's own Chrome [--profile name]
+  share-account --logged-in         ask for access to that tab, after the user confirmed the login`;
+
+async function main() {
+  const { values: o, positionals: [cmd, a, b] } = parseArgs({ allowPositionals: true, options: {
+    service: { type: 'string' }, query: { type: 'string' }, 'max-price': { type: 'string' }, pages: { type: 'string' }, used: { type: 'boolean' },
+    account: { type: 'boolean' }, 'exit-code': { type: 'boolean' }, verdict: { type: 'string' }, reason: { type: 'string' }, price: { type: 'string' },
+    url: { type: 'string', multiple: true }, profile: { type: 'string' }, 'logged-in': { type: 'boolean' }, dir: { type: 'string' },
+  } });
+  const num = v => (v === undefined ? undefined : Number(v));
+  const list = o.service?.split(',');
+  const print = v => console.log(JSON.stringify(v, null, 2));
+  if (cmd === 'services') return print(Object.fromEntries(Object.entries(SERVICES).map(([k, s]) => [k, { transport: s.transport, secondsBetweenPages: s.paceMs / 1000 }])));
+  if (cmd === 'setup') return print(setup(o.dir));
+  if (cmd === 'init') {
+    const f = files(a);
+    setup();
+    if (!fs.existsSync(f.brief)) writeJson(f.brief, BRIEF);
+    return print({ brief: f.brief, requirements: path.join(f.dir, 'requirements.md'), seen: f.seen, learnings: path.join(researchDir(), 'learnings.md') });
+  }
+  if (cmd === 'check') {
+    const rows = [];
+    for (const name of list ?? Object.keys(SERVICES)) {
+      try { const r = await searchService(name, { query: o.query ?? 'bosch', pages: 1, account: o.account }); rows.push({ service: name, status: r.status, results: r.items.length }); }
+      catch (e) { rows.push({ service: name, status: `error: ${e.message}`, results: 0 }); }
+    }
+    return print(rows);
+  }
+  if (cmd === 'search') return print(await searchService(o.service, { query: o.query, maxPrice: num(o['max-price']), pages: num(o.pages), used: o.used, account: o.account }));
+  if (cmd === 'details') return print(await details(a, { account: o.account }));
+  if (cmd === 'photos') return print(await photos(a, b, o.url));
+  if (cmd === 'run') {
+    const r = await runTopic(a, { services: list, pages: num(o.pages), account: o.account });
+    print({ file: r.out, status: r.status, needsUser: r.needsUser, dropped: r.dropped, candidates: r.candidates.map(c => ({ key: c.key, price: c.price, currency: c.currency, priceWas: c.priceWas, title: c.title, city: c.city, country: c.country, shipping: c.shipping, created: c.created?.slice(0, 10), photos: c.photos.length, url: c.url })) });
+    if (o['exit-code']) process.exitCode = r.candidates.length ? 10 : r.needsUser.length || r.status.some(s => s.status !== 'ok' && !blocked(s.status)) ? 11 : 0;
+    return undefined;
+  }
+  if (cmd === 'seen') {
+    const f = files(a), seen = readJson(f.seen, {});
+    if (!b) return print(seen);
+    if (!o.verdict) return print(seenEntry({ key: b }, seen));
+    seen[b] = { verdict: o.verdict, reason: o.reason ?? '', price: num(o.price) ?? null, date: new Date().toISOString().slice(0, 10) };
+    writeJson(f.seen, seen);
+    return print({ [b]: seen[b] });
+  }
+  if (cmd === 'open-account') { openInUserChrome(a, o.profile); return print({ opened: a, next: 'Ask the user to confirm they are logged in on this page. Only then run share-account --logged-in.' }); }
+  if (cmd === 'share-account') {
+    if (!o['logged-in']) throw new Error('Ask the user to confirm they are logged in first. Without a login, use the research window instead.');
+    return print(shareUserTab({ profile: o.profile }));
+  }
+  console.log(USAGE);
+  if (cmd) process.exitCode = 2;
+  return undefined;
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(e => { console.error(e.message); process.exitCode = 1; });
