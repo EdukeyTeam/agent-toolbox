@@ -30,10 +30,12 @@ export function cli(args, { timeout = 120000, env } = {}) {
     if (r.error?.code === 'ENOENT') throw new Error('playwright-cli is not installed. See references/browser-access.md.');
     return r;
   };
-  let r = call(args);
   // Omarchy's playwright-cli is a wrapper for the `playwright` package, whose commands need `cli` in front.
-  wrapped ??= r.status !== 0 && /unknown command/.test(r.stderr ?? '');
-  if (wrapped && args[0] !== 'cli') r = call(['cli', ...args]);
+  let r = call(wrapped ? ['cli', ...args] : args);
+  if (wrapped === undefined) {
+    wrapped = args[0] !== 'cli' && r.status !== 0 && /unknown command/.test(r.stderr ?? '');
+    if (wrapped) r = call(['cli', ...args]);
+  }
   return { ok: r.status === 0, out: r.stdout ?? '', err: r.stderr ?? '' };
 }
 const workDir = () => { const d = path.join(stateDir, 'work'); fs.mkdirSync(d, { recursive: true, mode: 0o700 }); return d; };

@@ -509,7 +509,7 @@ else { process.stderr.write(a[0] === 'boom' ? 'error: boom' : "error: unknown co
   try {
     fs.rmSync(log, { force: true });
     assert.deepEqual(calls(['list'], ['attach', '--cdp=x']), [{ ok: true, out: 'done list', err: '' }, { ok: true, out: 'done attach --cdp=x', err: '' }]);
-    assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), ['list', 'cli list', 'attach --cdp=x', 'cli attach --cdp=x']);
+    assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), ['list', 'cli list', 'cli attach --cdp=x']);
     // A failure for another reason is not read as the wrapper.
     fs.rmSync(log, { force: true });
     assert.deepEqual(calls(['boom']), [{ ok: false, out: '', err: 'error: boom' }]);
