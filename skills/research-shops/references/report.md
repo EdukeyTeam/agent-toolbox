@@ -85,7 +85,7 @@ Write a JSON file and run `judge <topic> <file>`. It merges into `offers.json`, 
 
 ## Verify
 
-`verify <topic>` opens every offer meant for the report again, compares it with the stored facts and adds views, favourites and the last update. `report` refuses to run when an offer was not verified in the last 24 hours, or when its price or title changed or it is gone: judge it again.
+`verify <topic>` opens every offer meant for the report again, compares it with the stored facts and adds views, favourites and the last update. `report` refuses to run when an offer was not verified in the last 24 hours, or when its price or title changed or it is gone: judge it again. `judge` then uses the new price and title by itself.
 
 Read the output, also when nothing changed, and compare your own sentences with it. Comments, reasons and messages are not checked by the script.
 

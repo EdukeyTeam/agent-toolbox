@@ -97,7 +97,9 @@ export function compare(listing, live) {
   if (live.active === false) changes.push('no longer active');
   if (live.reserved) changes.push('reserved');
   const fresh = Object.fromEntries(['refreshed', 'views', 'favourites', 'shipping', 'reserved', 'seller'].filter(k => live[k] !== null && live[k] !== undefined && !(k === 'shipping' && pickup)).map(k => [k, live[k]]));
-  return { changes, judgeAgain: live.active === false || changes.some(c => /^(title|price|currency): /.test(c)), listing: { ...listing, created: listing.created ?? live.created ?? null, ...fresh } };
+  // Kept apart until the offer is judged again: the scores still describe the old price.
+  const now = Object.fromEntries(['title', 'price', 'currency'].filter(k => live[k] !== null && live[k] !== undefined && live[k] !== '').map(k => [k, live[k]]));
+  return { changes, now, judgeAgain: live.active === false || changes.some(c => /^(title|price|currency): /.test(c)), listing: { ...listing, created: listing.created ?? live.created ?? null, ...fresh } };
 }
 
 // Why the report cannot be written yet. A page that could not be opened does not stop it, but is shown in the report.

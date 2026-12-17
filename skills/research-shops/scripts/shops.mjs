@@ -199,7 +199,7 @@ async function runTopic(topic, { services, pages, account }) {
 
 const placesOf = brief => brief?.places ?? readJson(CONFIG, {}).places ?? defaultPlaces(readJson(CONFIG, {}).location);
 const latestListing = (f, key) => {
-  for (const r of (fs.existsSync(f.runs) ? fs.readdirSync(f.runs) : []).sort().reverse()) { const c = readJson(path.join(f.runs, r)).candidates.find(i => i.key === key); if (c) return c; }
+  for (const r of (fs.existsSync(f.runs) ? fs.readdirSync(f.runs) : []).sort().reverse()) { const c = readJson(path.join(f.runs, r)).candidates.find(i => i.key === key); if (c) return { ...c, run: r.replace('.json', '') }; }
   return null;
 };
 const localPhotos = (f, key) => { const d = path.join(f.photos, photoFolder(key)); return fs.existsSync(d) ? fs.readdirSync(d).filter(n => /\.(jpe?g|png|webp)$/i.test(n)).sort() : []; };
@@ -214,8 +214,10 @@ function judge(topic, input) {
   for (const o of input.offers ?? []) {
     const found = latestListing(f, o.key);
     const facts = found && { service: found.service, title: found.title, url: found.url, price: found.price, currency: found.currency, city: found.city, region: found.region, country: found.country, shipping: found.shipping, created: found.created, refreshed: found.refreshed, views: found.views ?? null, favourites: found.favourites ?? null, reserved: found.reserved, photos: found.photos.length };
-    const { live: _, ...judged } = o;
-    const offer = { ...judged, listing: { ...all.offers[o.key]?.listing, ...facts, ...o.listing } };
+    const { live: _, ...judged } = o, { listing: stored, live } = all.offers[o.key] ?? {};
+    // What `verify` read on the page is newer than the search, unless the search ran again since.
+    const now = live?.now && !(found?.run > live.at.replace(/[:.]/g, '-')) ? live.now : {};
+    const offer = { ...judged, listing: { ...stored, ...facts, ...now, ...o.listing } };
     const missing = problems(offer, criteria, localPhotos(f, o.key).length);
     if (offer.listing.currency && offer.listing.currency !== (brief.currency ?? 'EUR') && !brief.rates?.[offer.listing.currency]) missing.push(`brief.json rates.${offer.listing.currency}: look up today's rate to ${brief.currency ?? 'EUR'}`);
     if (missing.length) { errors.push(`${o.key}: ${missing.join('; ')}`); continue; }
@@ -240,7 +242,7 @@ async function verify(topic) {
     const at = new Date().toISOString();
     if (d.status !== 'ok') o.live = { at, status: d.status, changes: [] };
     else if (!d.key) o.live = { at, status: 'ok', changes: [], byHand: true };
-    else { const c = compare(o.listing, d); o.listing = c.listing; o.live = { at, status: 'ok', changes: c.changes, judgeAgain: c.judgeAgain }; }
+    else { const c = compare(o.listing, d); o.listing = c.listing; o.live = { at, status: 'ok', changes: c.changes, judgeAgain: c.judgeAgain, now: c.now }; }
     const l = o.listing;
     rows.push({ key, ...o.live, at: undefined, title: l.title, price: l.price, created: l.created, refreshed: l.refreshed, views: l.views, favourites: l.favourites, seller: l.seller,
       ...(o.live.byHand ? { note: 'no structured facts on this site: compare price, dates and availability with this text', text: d.text?.slice(0, 2500) } : {}) });
@@ -351,7 +353,7 @@ async function main() {
     const r = await runTopic(a, { services: list, pages: num(o.pages), account: o.account });
     const places = placesOf(readJson(files(a).brief));
     print({ file: r.out, status: r.status, needsUser: r.needsUser, notSearched: r.notSearched, dropped: r.dropped, candidates: r.candidates.map(c => ({ ...c, place: placeOf(c, places) })).sort((x, y) => (x.place?.level ?? 99) - (y.place?.level ?? 99)).map(c => ({ key: c.key, place: c.place?.label, price: c.price, currency: c.currency, priceWas: c.priceWas, title: c.title, city: c.city, country: c.country, shipping: c.shipping, created: c.created?.slice(0, 10), photos: c.photos.length, url: c.url })) });
-    if (o['exit-code']) process.exitCode = r.candidates.length ? 10 : r.needsUser.length || r.status.some(s => s.status !== 'ok' && !blocked(s.status)) ? 11 : 0;
+    if (o['exit-code']) process.exitCode = r.candidates.length ? 10 : r.needsUser.length || r.status.some(s => !['ok', 'not open yet'].includes(s.status) && !blocked(s.status)) ? 11 : 0;
     return undefined;
   }
   if (cmd === 'judge') return print({ judged: Object.keys(judge(a, readInput(b)).offers).length });

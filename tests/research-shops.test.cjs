@@ -91,6 +91,7 @@ test('a blocked service does not stop the others and is tried again at the end',
   fs.writeFileSync(path.join(bin, 'curl'), `#!${process.execPath}
 const fs = require('node:fs');
 const url = new URL(process.argv.at(-1)), log = ${JSON.stringify(log)};
+if (process.argv.includes('%{url_effective}')) { process.stdout.write('https://www.amazon.es/'); process.exit(); }
 fs.appendFileSync(log, url.host + '\\n');
 const asked = fs.readFileSync(log, 'utf8').split('\\n').filter(h => h === 'www.olx.pt').length;
 const refused = url.host === 'www.olx.pt' && asked <= Number(process.env.BLOCKS);
@@ -103,7 +104,7 @@ process.stdout.write((refused ? '' : JSON.stringify({ data: [ad] })) + '\\n#stat
     const node = (...args) => spawnSync(process.execPath, [shops, ...args], { env, encoding: 'utf8' });
     node('init', 'scopes');
     const brief = path.join(root, 'home', 'scopes', 'brief.json');
-    fs.writeFileSync(brief, JSON.stringify({ services: { 'olx.pt': { queries: ['scope'] }, 'olx.pl': { queries: ['scope'] } } }));
+    fs.writeFileSync(brief, JSON.stringify({ services: { 'olx.pt': { queries: ['scope'] }, 'olx.pl': { queries: ['scope'] }, 'amazon.pt': { queries: ['scope'] } } }));
     const r = node('run', 'scopes', '--pages', '1', '--exit-code');
     return { ...JSON.parse(r.stdout), exit: r.status, judge: key => node('seen', 'scopes', key, '--verdict', 'reject'), stderr: r.stderr, order: fs.readFileSync(log, 'utf8').trim().split('\n') };
   };
@@ -117,7 +118,9 @@ process.stdout.write((refused ? '' : JSON.stringify({ data: [ad] })) + '\\n#stat
     assert.deepEqual(stuck.candidates.map(c => c.key), ['olx.pl:1']);
     assert.deepEqual([recovered.exit, stuck.exit], [10, 10]);
     for (const key of ['olx.pt:1', 'olx.pl:1']) stuck.judge(key);
-    assert.equal(run(1).exit, 0);
+    // A shop that has not opened yet is expected, not a failure that monitoring should report.
+    const quiet = run(1);
+    assert.deepEqual([quiet.exit, quiet.status.find(s => s.service === 'amazon.pt').status], [0, 'not open yet']);
     assert.equal(run(2).exit, 11);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
@@ -401,4 +404,27 @@ test('a saved location is enough to score places, inside and outside Europe', as
 test('every country and hobby file is linked from services.md', () => {
   const refs = path.join(scripts, '..', 'references'), text = fs.readFileSync(path.join(refs, 'services.md'), 'utf8');
   for (const dir of ['countries', 'hobbies']) for (const file of fs.readdirSync(path.join(refs, dir))) assert.ok(text.includes(`(${dir}/${file})`), `${dir}/${file}`);
+});
+
+test('judging again after a price change takes the live price, unless a newer search knows better', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'research-shops-')), dir = path.join(home, 'scopes');
+  const env = { ...process.env, RESEARCH_SHOPS_HOME: home };
+  const write = (name, v) => { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), JSON.stringify(v)); };
+  const key = 'olx.pt:1', found = price => ({ candidates: [{ key, service: 'olx.pt', title: 'Scope', url: 'https://www.olx.pt/x', price, currency: 'EUR', photos: [] }] });
+  const price = () => JSON.parse(fs.readFileSync(path.join(dir, 'offers.json'), 'utf8')).offers[key].listing.price;
+  const judge = () => {
+    write('offers.json', { offers: { [key]: { verdict: 'reject', comment: 'Old', listing: { price: 100 }, live: { at: '2026-12-02T10:00:00.000Z', status: 'ok', changes: ['price: 100 -> 80'], judgeAgain: true, now: { price: 80 } } } } });
+    const r = spawnSync(process.execPath, [shops, 'judge', 'scopes', path.join(dir, 'in.json')], { env, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  try {
+    write('brief.json', { criteria: [{ id: 'price', label: 'Price', weight: 1 }] });
+    write('in.json', { offers: [{ key, verdict: 'reject', comment: 'Still too expensive' }] });
+    write('data/runs/2026-12-01T10-00-00-000Z.json', found(100));
+    judge();
+    assert.equal(price(), 80);
+    write('data/runs/2026-12-03T10-00-00-000Z.json', found(70));
+    judge();
+    assert.equal(price(), 70);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
