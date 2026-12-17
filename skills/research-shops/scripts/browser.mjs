@@ -30,7 +30,7 @@ export function cli(args, { timeout = 120000, env } = {}) {
     if (r.error?.code === 'ENOENT') throw new Error('playwright-cli is not installed. See references/browser-access.md.');
     return r;
   };
-  // Omarchy's playwright-cli is a wrapper for the `playwright` package, whose commands need `cli` in front.
+  // Some systems, such as Omarchy, wrap playwright-cli around the `playwright` package, whose commands need `cli` in front.
   let r = call(wrapped ? ['cli', ...args] : args);
   if (wrapped === undefined) {
     wrapped = args[0] !== 'cli' && r.status !== 0 && /unknown command/.test(r.stderr ?? '');

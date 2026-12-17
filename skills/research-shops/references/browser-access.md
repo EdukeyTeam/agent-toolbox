@@ -2,7 +2,7 @@
 
 ## Setup once
 
-Services marked "research window", such as Allegro, Amazon and Wallapop, need Google Chrome and the Playwright CLI (`npm install -g @playwright/cli`). Other listed services need neither. On Omarchy, `playwright-cli` is a wrapper for the `playwright` package, whose commands need `cli` in front; the script adds it by itself. `details` also opens any other page there, such as a forum thread, when the site refuses a plain request.
+Services marked "research window", such as Allegro, Amazon and Wallapop, need Google Chrome and the Playwright CLI (`npm install -g @playwright/cli`). Other listed services need neither. Some systems, such as Omarchy, wrap `playwright-cli` around the `playwright` package, whose commands need `cli` in front; the script notices that by itself. `details` also opens any other page there, such as a forum thread, when the site refuses a plain request.
 
 ## Research window (default)
 
