@@ -6,7 +6,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { parseArgs, promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { SERVICES, serviceForUrl, parsePage, allegroPhoto, triage, isNew, seenEntry } from './services.mjs';
+import { SERVICES, serviceForUrl, parsePage, allegroPhoto, triage, isNew, seenEntry, matchesQuery } from './services.mjs';
+import { inCurrency, photoFolder, problems, rank, toHtml, toMarkdown } from './report.mjs';
 import { ACCOUNT_SESSION, ensureBrowser, loadInTab, openInUserChrome, run, shareUserTab, stateDir } from './browser.mjs';
 
 // Settings live outside the skill folder, because installing a new version replaces that folder.
@@ -25,12 +26,13 @@ export function researchDir() {
 
 const inGit = dir => { for (let d = dir; ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, '.git'))) return true; if (d === path.dirname(d)) return false; } };
 
-// Keeps photos, search runs and the list of judged offers out of Git. An existing .gitignore is left alone.
+// Keeps photos, search runs and the list of judged offers out of Git. Other rules in an existing .gitignore stay.
 function setup(dir) {
-  if (dir) writeJson(CONFIG, { ...readJson(CONFIG, {}), dir });
+  if (dir) writeJson(CONFIG, { ...readJson(CONFIG, {}), dir: expand(dir) });
   const root = researchDir(), ignore = path.join(root, '.gitignore');
   fs.mkdirSync(root, { recursive: true });
-  if (inGit(root) && !fs.existsSync(ignore)) fs.writeFileSync(ignore, '# Photos, search runs and judged offers from research-shops\ndata/\n');
+  const rules = fs.existsSync(ignore) ? fs.readFileSync(ignore, 'utf8') : '';
+  if (inGit(root) && !/^!?\/?(\*\*\/)?data\/?\s*$/m.test(rules)) fs.writeFileSync(ignore, `${rules}${rules && !rules.endsWith('\n') ? '\n' : ''}# Photos, search runs and judged offers from research-shops\ndata/\n`);
   return { config: CONFIG, dir: root, insideGitRepository: inGit(root), gitignore: fs.existsSync(ignore) ? ignore : null };
 }
 
@@ -40,7 +42,7 @@ export function topicDir(topic) {
 }
 const files = topic => {
   const dir = topicDir(topic), data = path.join(dir, 'data');
-  return { dir, brief: path.join(dir, 'brief.json'), seen: path.join(data, 'seen.json'), runs: path.join(data, 'runs'), photos: path.join(data, 'photos') };
+  return { dir, brief: path.join(dir, 'brief.json'), offers: path.join(dir, 'offers.json'), seen: path.join(data, 'seen.json'), runs: path.join(data, 'runs'), photos: path.join(data, 'photos') };
 };
 
 // Waits so that requests to one host stay `ms` apart, also across separate runs of this script.
@@ -77,7 +79,7 @@ export async function searchService(name, { query = '', maxPrice, used, pages = 
   let retried = false;
   const done = (status, text) => {
     const note = [retried && status === 'ok' ? 'a CAPTCHA cleared after reopening the page' : null, text].filter(Boolean).join('; ');
-    return { service: name, query, status, ...(note ? { note } : {}), items: [...items.values()] };
+    return { service: name, query, status, ...(query ? { matching: [...items.values()].filter(i => matchesQuery(i, query)).length } : {}), ...(note ? { note } : {}), items: [...items.values()] };
   };
   if (name === 'wallapop') {
     const r = await inTab(name, s.home, { kind: 'wallapop-search', query, maxPrice, pages, lat: String(lat), lon: String(lon) }, { account });
@@ -102,7 +104,7 @@ export async function searchService(name, { query = '', maxPrice, used, pages = 
     }
     if (items.size === before) break;
   }
-  return done('ok', items.size ? undefined : 'no results: check the query in a browser before trusting this');
+  return done('ok', items.size ? undefined : 'no results: try other wordings sellers use, then check in a browser before trusting this');
 }
 
 async function details(url, { account } = {}) {
@@ -147,7 +149,7 @@ async function runTopic(topic, { services, pages, account }) {
         if (!found.has(item.key)) fresh++;
         found.set(item.key, n.priceWas ? { ...item, priceWas: n.priceWas } : item);
       }
-      status.push({ service: name, query, status: r.status, results: r.items.length, fresh, ...(r.note ? { note: r.note } : {}) });
+      status.push({ service: name, query, status: r.status, results: r.items.length, ...(query ? { matching: r.items.filter(i => matchesQuery(i, query)).length } : {}), fresh, ...(r.note ? { note: r.note } : {}) });
       if (blocked(r.status)) return queries.slice(i);
     }
     return [];
@@ -174,16 +176,55 @@ async function runTopic(topic, { services, pages, account }) {
   return { out, ...result };
 }
 
+const latestListing = (f, key) => {
+  for (const r of (fs.existsSync(f.runs) ? fs.readdirSync(f.runs) : []).sort().reverse()) { const c = readJson(path.join(f.runs, r)).candidates.find(i => i.key === key); if (c) return c; }
+  return null;
+};
+const localPhotos = (f, key) => { const d = path.join(f.photos, photoFolder(key)); return fs.existsSync(d) ? fs.readdirSync(d).filter(n => /\.(jpe?g|png|webp)$/i.test(n)).sort() : []; };
+
+// Adds the agent's judgements to offers.json. Nothing is saved unless every offer in the file is complete.
+function judge(topic, input) {
+  const f = files(topic), brief = readJson(f.brief), seen = readJson(f.seen, {});
+  const criteria = brief?.criteria ?? [];
+  if (!criteria.length) throw new Error('brief.json has no "criteria". Agree them with the user first: id, label, weight, hint.');
+  const all = readJson(f.offers, { offers: {} }), errors = [];
+  for (const o of input.offers ?? []) {
+    const found = latestListing(f, o.key);
+    const facts = found && { service: found.service, title: found.title, url: found.url, price: found.price, currency: found.currency, city: found.city, country: found.country, shipping: found.shipping, created: found.created, photos: found.photos.length };
+    const offer = { ...o, listing: { ...all.offers[o.key]?.listing, ...facts, ...o.listing } };
+    const missing = problems(offer, criteria, localPhotos(f, o.key).length);
+    if (offer.listing.currency && offer.listing.currency !== (brief.currency ?? 'EUR') && !brief.rates?.[offer.listing.currency]) missing.push(`brief.json rates.${offer.listing.currency}: look up today's rate to ${brief.currency ?? 'EUR'}`);
+    if (missing.length) { errors.push(`${o.key}: ${missing.join('; ')}`); continue; }
+    all.offers[o.key] = offer;
+    seen[o.key] = { verdict: o.verdict, reason: o.comment, price: offer.listing.price ?? null, date: new Date().toISOString().slice(0, 10) };
+  }
+  if (errors.length) throw new Error(`Nothing saved. Complete these first:\n${errors.join('\n')}`);
+  for (const k of ['title', 'summary', 'coverage', 'needsUser']) if (input[k] !== undefined) all[k] = input[k];
+  writeJson(f.offers, all);
+  writeJson(f.seen, seen);
+  return all;
+}
+
+function report(topic) {
+  const f = files(topic), brief = readJson(f.brief), all = readJson(f.offers);
+  if (!all) throw new Error('No judged offers yet. Run judge first.');
+  const currency = brief.currency ?? 'EUR';
+  const offers = rank(Object.entries(all.offers).map(([key, o]) => ({ ...o, key, converted: inCurrency(o.listing, currency, brief.rates),
+    photos: localPhotos(f, key).map(n => ['data', 'photos', photoFolder(key), n].map(encodeURIComponent).join('/')) })), brief.criteria);
+  const r = { topic, title: all.title ?? topic, summary: all.summary, coverage: all.coverage, needsUser: all.needsUser, generated: new Date().toISOString().slice(0, 10), currency, criteria: brief.criteria, offers };
+  const md = path.join(f.dir, 'report.md'), html = path.join(f.dir, 'report.html');
+  fs.writeFileSync(md, toMarkdown(r));
+  fs.writeFileSync(html, toHtml(r));
+  return { markdown: md, html, ranking: offers.filter(o => o.total.score !== null && !['reject', 'gone'].includes(o.verdict)).map(o => ({ key: o.key, score: o.total.score, title: o.listing.title })) };
+}
+
 const ext = type => ({ 'image/png': 'png', 'image/webp': 'webp' }[type?.split(';')[0]] ?? 'jpg');
 async function photos(topic, key, urls) {
   const f = files(topic);
   let list = urls?.map(url => ({ url }));
-  if (!list) {
-    const runs = (fs.existsSync(f.runs) ? fs.readdirSync(f.runs) : []).sort().reverse();
-    for (const r of runs) { const c = readJson(path.join(f.runs, r)).candidates.find(i => i.key === key); if (c) { list = c.photos; break; } }
-  }
+  list ??= latestListing(f, key)?.photos;
   if (!list?.length) throw new Error(`No photos known for ${key}. Run details on its URL and pass the images with --url.`);
-  const dir = path.join(f.photos, key.replace(/[^\w.-]/g, '_'));
+  const dir = path.join(f.photos, photoFolder(key));
   fs.mkdirSync(dir, { recursive: true });
   const saved = [];
   for (const [i, p] of list.entries()) {
@@ -199,8 +240,10 @@ async function photos(topic, key, urls) {
 
 const BRIEF = {
   purpose: '', services: { 'olx.pt': { queries: [], maxPrice: null } }, require: [], reject: [], rejectTitle: [],
+  currency: 'EUR', rates: {}, criteria: [{ id: 'price', label: 'Price', weight: 50, hint: 'against a fair price' }, { id: 'quality', label: 'Quality', weight: 50, hint: '' }],
   permissions: { readMessages: false, sendMessages: false, offersOrBids: false, revealPhone: false, favourites: false, savedAlerts: false, useAccount: false },
 };
+const readInput = file => { if (!file || !fs.existsSync(expand(file))) throw new Error('Give the JSON file with your judgements. Format: references/report.md.'); return readJson(expand(file)); };
 const USAGE = `node shops.mjs <command>
   setup [--dir folder]              first use: where to keep research, with a .gitignore inside a Git repository
   services                          list services and how each is read
@@ -211,6 +254,8 @@ const USAGE = `node shops.mjs <command>
   details <url>                     full text and images of one listing [--account]
   photos <topic> <key>              download the largest photos [--url u, repeatable]
   seen <topic> [<key> --verdict v --reason r --price n]   list or record judged listings
+  judge <topic> <file.json>         add judged offers, refused until each one is complete
+  report <topic>                    write report.md and report.html from the judged offers
   open-account <url>                open a page in the user's own Chrome [--profile name]
   share-account --logged-in         ask for access to that tab, after the user confirmed the login`;
 
@@ -248,9 +293,12 @@ async function main() {
     if (o['exit-code']) process.exitCode = r.candidates.length ? 10 : r.needsUser.length || r.status.some(s => s.status !== 'ok' && !blocked(s.status)) ? 11 : 0;
     return undefined;
   }
+  if (cmd === 'judge') return print({ judged: Object.keys(judge(a, readInput(b)).offers).length });
+  if (cmd === 'report') return print(report(a));
   if (cmd === 'seen') {
     const f = files(a), seen = readJson(f.seen, {});
     if (!b) return print(seen);
+    if (!/^[\w.-]+:./.test(b)) throw new Error('Give the key with its service, for example olx.pt:123456 or olx.pt:IDabC1.');
     if (!o.verdict) return print(seenEntry({ key: b }, seen));
     seen[b] = { verdict: o.verdict, reason: o.reason ?? '', price: num(o.price) ?? null, date: new Date().toISOString().slice(0, 10) };
     writeJson(f.seen, seen);

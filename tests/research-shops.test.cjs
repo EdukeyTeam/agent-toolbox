@@ -77,6 +77,12 @@ test('triage ignores accents and case and names the rule', async () => {
   assert.equal(triage({ title: 'Telescopio', description: 'Trípode incluido', price: 50 }, titleOnly), null);
 });
 
+test('only offers with every word of the query count as matching', async () => {
+  const { matchesQuery } = await load();
+  assert.equal(matchesQuery({ title: 'Japońska luneta', description: 'Teleskop Tasco' }, 'teleskop japonska'), true);
+  assert.equal(matchesQuery({ title: 'Teleskop Sky-Watcher', description: '' }, 'teleskop japan'), false);
+});
+
 test('a blocked service does not stop the others and is tried again at the end', { skip: process.platform === 'win32' }, () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'research-shops-'));
   const bin = path.join(root, 'bin'), log = path.join(root, 'log');
@@ -98,8 +104,8 @@ process.stdout.write((refused ? '' : JSON.stringify({ data: [ad] })) + '\\n#stat
     node('init', 'scopes');
     const brief = path.join(root, 'home', 'scopes', 'brief.json');
     fs.writeFileSync(brief, JSON.stringify({ services: { 'olx.pt': { queries: ['scope'] }, 'olx.pl': { queries: ['scope'] } } }));
-    const r = node('run', 'scopes', '--pages', '1');
-    return { ...JSON.parse(r.stdout), stderr: r.stderr, order: fs.readFileSync(log, 'utf8').trim().split('\n') };
+    const r = node('run', 'scopes', '--pages', '1', '--exit-code');
+    return { ...JSON.parse(r.stdout), exit: r.status, judge: key => node('seen', 'scopes', key, '--verdict', 'reject'), stderr: r.stderr, order: fs.readFileSync(log, 'utf8').trim().split('\n') };
   };
   try {
     const recovered = run(1);
@@ -109,6 +115,10 @@ process.stdout.write((refused ? '' : JSON.stringify({ data: [ad] })) + '\\n#stat
     const stuck = run(2);
     assert.deepEqual(stuck.needsUser, [{ service: 'olx.pt', status: 'http 403', searchesNotDone: ['scope'] }]);
     assert.deepEqual(stuck.candidates.map(c => c.key), ['olx.pl:1']);
+    assert.deepEqual([recovered.exit, stuck.exit], [10, 10]);
+    for (const key of ['olx.pt:1', 'olx.pl:1']) stuck.judge(key);
+    assert.equal(run(1).exit, 0);
+    assert.equal(run(2).exit, 11);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -118,6 +128,8 @@ test('a judged listing returns only after a 10% price drop, also by its short id
   const item = { key: 'olx.pt:1', aliases: ['olx.pt:IDabC1'] };
   assert.deepEqual(isNew({ ...item, price: 95 }, seen), { fresh: false });
   assert.deepEqual(isNew({ ...item, price: 90 }, seen), { fresh: true, priceWas: 100 });
+  assert.deepEqual(isNew({ ...item, price: 0 }, seen), { fresh: true, priceWas: 100 });
+  assert.deepEqual(isNew({ ...item, price: null }, seen), { fresh: false });
   assert.deepEqual(isNew({ key: 'olx.pt:2', price: 1 }, seen), { fresh: true });
 });
 
@@ -152,8 +164,95 @@ test('setup saves the folder outside the skill, asks on first use and ignores da
     assert.equal(node('setup', '--dir', notes).status, 0);
     assert.match(fs.readFileSync(path.join(notes, '.gitignore'), 'utf8'), /^data\/$/m);
     assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')).dir, notes);
-    fs.writeFileSync(path.join(notes, '.gitignore'), 'mine\n');
+    fs.writeFileSync(path.join(notes, '.gitignore'), 'mine');
     assert.equal(node('init', 'scopes').status, 0);
-    assert.equal(fs.readFileSync(path.join(notes, '.gitignore'), 'utf8'), 'mine\n');
+    assert.equal(node('init', 'bikes').status, 0);
+    const rules = fs.readFileSync(path.join(notes, '.gitignore'), 'utf8');
+    assert.match(rules, /^mine\n/);
+    assert.equal(rules.match(/^data\/$/gm).length, 1);
+    assert.equal(spawnSync(process.execPath, [shops, 'setup', '--dir', 'relative'], { env, cwd: root, encoding: 'utf8' }).status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')).dir, path.join(fs.realpathSync(root), 'relative'));
+    assert.match(node('seen', 'scopes', 'IDabC1', '--verdict', 'reject').stderr, /key with its service/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+const CRITERIA = [{ id: 'price', label: 'Price', weight: 60 }, { id: 'quality', label: 'Quality', weight: 40 }];
+const OFFER = { key: 'olx.pt:1', verdict: 'recommend', checked: '2026-12-17', comment: 'Good.', scores: { price: { score: 8, why: 'cheap' }, quality: { score: null, why: 'no close-up' } }, listing: { title: 'Scope', url: 'https://www.olx.pt/1', price: 100, currency: 'EUR', created: '2026-12-01' } };
+
+test('unknown scores are left out of the total and ties go to the newest offer', async () => {
+  const { total, rank, inCurrency } = await import(`file://${scripts}/report.mjs`);
+  assert.deepEqual(total(OFFER.scores, CRITERIA), { score: 8, known: 60 });
+  const newer = { ...OFFER, key: 'olx.pt:2', listing: { ...OFFER.listing, created: '2026-12-10' } };
+  const out = { ...OFFER, key: 'olx.pt:3', verdict: 'reject', scores: { price: { score: 10, why: 'x' } } };
+  assert.deepEqual(rank([out, OFFER, newer], CRITERIA).map(o => o.key), ['olx.pt:2', 'olx.pt:1', 'olx.pt:3']);
+  assert.equal(inCurrency({ price: 100, currency: 'PLN' }, 'EUR', { PLN: 0.25 }), 25);
+  assert.equal(inCurrency({ price: 100, currency: 'PLN' }, 'EUR', {}), null);
+});
+
+test('an offer needs a live check, photos, a comment and a reason for every score', async () => {
+  const { problems } = await import(`file://${scripts}/report.mjs`);
+  assert.deepEqual(problems(OFFER, CRITERIA, 1), []);
+  const missing = problems({ ...OFFER, checked: undefined, comment: ' ', scores: { price: { score: 12, why: 'x' } } }, CRITERIA, 0).join('\n');
+  for (const word of ['checked', 'comment', 'photos', 'scores.price', 'scores.quality']) assert.match(missing, new RegExp(word));
+  assert.deepEqual(problems({ verdict: 'reject', comment: 'Toy', listing: OFFER.listing }, CRITERIA, 0), []);
+});
+
+test('the report escapes listing text in both files and links them', async () => {
+  const { toHtml, toMarkdown, rank } = await import(`file://${scripts}/report.mjs`);
+  const nasty = { ...OFFER, photos: [], listing: { ...OFFER.listing, title: '</script><script>alert(1)</script> | [x](http://evil) $&' } };
+  const r = { topic: 'scopes', title: 'Scopes', generated: '2026-12-17', currency: 'EUR', criteria: CRITERIA, offers: rank([nasty], CRITERIA) };
+  const html = toHtml(r), md = toMarkdown(r);
+  assert.equal(html.includes('<script>alert'), false);
+  const data = JSON.parse(html.match(/<script type="application\/json" id="data">(.*?)<\/script>/s)[1]);
+  assert.equal(data.offers[0].listing.title, nasty.listing.title);
+  assert.match(md, /\[Open the interactive report\]\(report\.html\)/);
+  assert.equal(md.includes('| [x](http'), false);
+});
+
+test('judge saves nothing until every offer is complete, then report writes both files', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'research-shops-'));
+  const env = { ...process.env, RESEARCH_SHOPS_HOME: home };
+  const node = (...args) => spawnSync(process.execPath, [shops, ...args], { env, encoding: 'utf8' });
+  const dir = path.join(home, 'scopes'), input = path.join(home, 'in.json');
+  try {
+    node('init', 'scopes');
+    fs.writeFileSync(path.join(dir, 'brief.json'), JSON.stringify({ currency: 'EUR', criteria: CRITERIA }));
+    fs.writeFileSync(input, JSON.stringify({ offers: [OFFER] }));
+    assert.match(node('judge', 'scopes', input).stderr, /Nothing saved[\s\S]*photos/);
+    assert.equal(fs.existsSync(path.join(dir, 'offers.json')), false);
+    const photos = path.join(dir, 'data', 'photos', 'olx.pt_1');
+    fs.mkdirSync(photos, { recursive: true });
+    fs.writeFileSync(path.join(photos, '01.jpg'), 'x');
+    assert.equal(node('judge', 'scopes', input).status, 0);
+    assert.equal(JSON.parse(node('seen', 'scopes').stdout)['olx.pt:1'].verdict, 'recommend');
+    assert.equal(node('report', 'scopes').status, 0);
+    assert.match(fs.readFileSync(path.join(dir, 'report.html'), 'utf8'), /data\/photos\/olx\.pt_1\/01\.jpg/);
+    assert.match(fs.readFileSync(path.join(dir, 'report.md'), 'utf8'), /8\/10 Scope/);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('a page that fails to load is reported, not read as an empty result', async () => {
+  const { loadInTab } = await import(`file://${scripts}/browser.mjs`);
+  const load = goto => {
+    const none = { count: async () => 0, isVisible: async () => false };
+    const tab = { url: () => 'about:blank', title: async () => 'x', frames: () => [], locator: () => none, waitForTimeout: async () => {}, content: async () => '<p>hi</p>', goto };
+    return loadInTab({ context: () => ({ pages: () => [tab] }) }, { url: 'https://shop.example/', host: 'shop.example', mode: { kind: 'page' } });
+  };
+  assert.equal((await load(async () => ({ status: () => 503 }))).status, 'http 503');
+  assert.match((await load(async () => { throw new Error('net::ERR_TIMED_OUT'); })).status, /^error: net::ERR_TIMED_OUT/);
+  assert.equal((await load(async () => ({ status: () => 200 }))).status, 'ok');
+});
+
+test('the research window refuses a browser the skill did not start', async () => {
+  const server = require('node:http').createServer((_, res) => res.end(JSON.stringify({ webSocketDebuggerUrl: 'ws://other' })));
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'research-shops-'));
+  try {
+    const child = require('node:child_process').spawn(process.execPath, ['--input-type=module', '-e', `const { ensureBrowser } = await import(${JSON.stringify(`file://${scripts}/browser.mjs`)}); await ensureBrowser().catch(e => console.log(e.message));`],
+      { env: { ...process.env, RESEARCH_SHOPS_PORT: String(server.address().port), RESEARCH_SHOPS_STATE: state } });
+    let out = '';
+    child.stdout.on('data', d => { out += d; });
+    await new Promise(r => child.on('close', r));
+    assert.match(out, /did not start/);
+  } finally { server.close(); fs.rmSync(state, { recursive: true, force: true }); }
 });

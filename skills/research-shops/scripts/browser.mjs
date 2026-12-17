@@ -30,17 +30,24 @@ export function cli(args, { timeout = 120000, env } = {}) {
 }
 const workDir = () => { const d = path.join(stateDir, 'work'); fs.mkdirSync(d, { recursive: true, mode: 0o700 }); return d; };
 
-const debugUp = async () => { try { return (await fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; } };
+// The id of the browser behind the port. It stays the same until that browser closes.
+const browserId = async () => { try { return (await (await fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: AbortSignal.timeout(2000) })).json()).webSocketDebuggerUrl ?? null; } catch { return null; } };
 const sessionUp = name => cli(['-s=' + name, '--raw', 'eval', '1'], { timeout: 20000 }).ok;
 
 export async function ensureBrowser() {
-  if (!await debugUp()) {
+  const started = path.join(stateDir, 'browser-id');
+  const id = await browserId();
+  // Another Chrome on this port could be the user's own, logged-in one.
+  if (id && !(fs.existsSync(started) && fs.readFileSync(started, 'utf8') === id)) throw new Error(`Port ${PORT} belongs to a browser this skill did not start. Set RESEARCH_SHOPS_PORT to a free port.`);
+  if (!id) {
     const profile = path.join(stateDir, 'chrome-profile');
     fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     spawn(findChrome(), [`--user-data-dir=${profile}`, `--remote-debugging-port=${PORT}`, '--no-first-run', '--no-default-browser-check', 'about:blank'],
       { detached: true, stdio: 'ignore' }).unref();
-    for (let i = 0; i < 30 && !await debugUp(); i++) await sleep(500);
-    if (!await debugUp()) throw new Error(`Chrome did not open its local port ${PORT}.`);
+    let now = null;
+    for (let i = 0; i < 30 && !now; i++) { await sleep(500); now = await browserId(); }
+    if (!now) throw new Error(`Chrome did not open its local port ${PORT}.`);
+    fs.writeFileSync(started, now);
   }
   if (!sessionUp(SESSION)) {
     const r = cli(['attach', `--cdp=http://127.0.0.1:${PORT}`, `--session=${SESSION}`], { timeout: 60000 });
@@ -85,7 +92,13 @@ export async function loadInTab(page, { url, host, navigate, retryWaitMs, settle
   const blocked = async p => /captcha|request could not be satisfied/i.test(await p.title().catch(() => '')) ||
     p.frames().some(f => /captcha-delivery\.com|allegrocaptcha\.com/.test(f.url())) ||
     await p.locator('form[action*="validateCaptcha"]').count().catch(() => 0) > 0;
-  const open = async p => { await p.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => {}); await p.waitForTimeout(settleMs); };
+  let failed = null;
+  const open = async p => {
+    failed = null;
+    try { const code = (await p.goto(url, { waitUntil: 'domcontentloaded' }))?.status() ?? 200; if (code >= 400) failed = `http ${code}`; }
+    catch (e) { failed = `error: ${String(e.message).split('\n')[0].slice(0, 200)}`; }
+    await p.waitForTimeout(settleMs);
+  };
   let tab = ctx.pages().find(p => hostOf(p) === host);
   if (!tab) { tab = ctx.pages().find(p => p.url() === 'about:blank') ?? await ctx.newPage(); navigate = true; }
   if (navigate) await open(tab);
@@ -99,6 +112,7 @@ export async function loadInTab(page, { url, host, navigate, retryWaitMs, settle
     await open(tab);
     if (await blocked(tab)) return { status: 'captcha', retried, url: tab.url() };
   }
+  if (failed) return { status: failed, retried, url: tab.url() };
   const reject = tab.locator('[data-role="reject-rodo"]');
   if (await reject.isVisible().catch(() => false)) { await reject.click().catch(() => {}); await tab.waitForTimeout(1000); }
   if (mode.kind === 'allegro-search') {

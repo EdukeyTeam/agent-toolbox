@@ -4,7 +4,7 @@ Checked in December 2026. These are mostly undocumented and can change; a `chang
 
 | Service | Route | Notes |
 |---|---|---|
-| olx.pt, olx.pl | `GET /api/v1/offers/?query=`, no browser | Answers `curl`, refuses Node's `fetch` with 403. Full description and photos in search. "Newest" follows the refresh date, so judge age by `created`. The endpoint for one offer answers 403; `details` reads the listing page instead. |
+| olx.pt, olx.pl | `GET /api/v1/offers/?query=`, no browser | Answers `curl`, refuses Node's `fetch` with 403. Full description and photos in search. Fills every search up to about 70 offers with unrelated ones, so use `matching`, not `results`. "Newest" follows the refresh date, so judge age by `created`. The endpoint for one offer answers 403; `details` reads the listing page instead. |
 | wallapop | `api.wallapop.com/api/v3/search/section` from inside its own tab | Direct requests get 403. Sort by relevance: sorting by newest returned nothing for some searches of several words. Covers Portugal and Spain. Searches around Madrid unless the service's entry in `brief.json` has `lat` and `lon`. |
 | allegro | JSON inside the listing page, research window | Search results lack descriptions: use `details`. The public search API is closed to outside apps. Results include sponsored and loosely related items. |
 | allegrolokalnie | JSON-LD in the search page, research window | Plain requests work at first, then get 429 with a JavaScript check. Do not mix the two: a page opened in the window seconds after a refused plain request showed a CAPTCHA. Description only through `details`. |

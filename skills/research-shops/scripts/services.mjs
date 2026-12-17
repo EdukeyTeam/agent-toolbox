@@ -182,7 +182,7 @@ export const serviceForUrl = url => {
   return Object.keys(SERVICES).find(n => SERVICES[n].hosts.includes(host)) ?? null;
 };
 
-const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').replace(/Ł/g, 'L');
 const matches = (rule, text) => new RegExp(norm(rule), 'i').test(text);
 
 // First rule that rules a listing out, or null. Rules are case- and accent-insensitive regular expressions.
@@ -198,6 +198,12 @@ export function triage(item, { require = [], reject = [], rejectTitle = [], maxP
   return hit ? `reject rule: ${hit}` : null;
 }
 
+// Sites pad short result lists with loosely related offers, so count only those that contain every word of the query.
+export function matchesQuery(item, query) {
+  const text = norm(`${item.title}\n${item.description ?? ''}`).toLowerCase();
+  return norm(query).toLowerCase().split(/\s+/).filter(Boolean).every(word => text.includes(word));
+}
+
 export function seenEntry(item, seen) {
   return [item.key, ...(item.aliases ?? [])].map(k => seen[k]).find(Boolean) ?? null;
 }
@@ -206,6 +212,6 @@ export function seenEntry(item, seen) {
 export function isNew(item, seen) {
   const old = seenEntry(item, seen);
   if (!old) return { fresh: true };
-  if (old.price && item.price && item.price <= old.price * 0.9) return { fresh: true, priceWas: old.price };
+  if (old.price && typeof item.price === 'number' && item.price <= old.price * 0.9) return { fresh: true, priceWas: old.price };
   return { fresh: false };
 }
