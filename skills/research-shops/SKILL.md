@@ -1,21 +1,21 @@
 ---
 name: research-shops
-description: Use when researching products to buy, or watching for new offers, in online shops, classifieds and second-hand marketplaces such as OLX, Allegro, Allegro Lokalnie, Wallapop, Amazon or hobby forums. Covers searching several services at once, sites that block agents or show a CAPTCHA, full-size listing photos, comparing offers with the user's requirements, seller messages, and scheduled monitoring.
+description: Use when researching products to buy, or watching for new offers, in online shops, classifieds, second-hand marketplaces, price comparison sites or hobby forums, in any country; ready-made access to OLX, Wallapop, Amazon, Allegro, Vinted and others. Covers searching several services at once, sites that block agents or show a CAPTCHA, full-size listing photos, comparing offers with the user's requirements, seller messages, and scheduled monitoring.
 ---
 
 # Research shops
 
 Find the few offers worth the user's time. Do every step that does not need a person, and ask only for what does: decisions, logins, CAPTCHAs.
 
-`<skill-dir>` is the folder containing this file. The scripts need Node.js 20 or newer and `curl`; Allegro, Allegro Lokalnie, Amazon and Wallapop also need Chrome and `playwright-cli` ([browser access](references/browser-access.md)). Run `node "<skill-dir>/scripts/shops.mjs"` for all commands.
+`<skill-dir>` is the folder containing this file. The scripts need Node.js 20 or newer and `curl`; services marked "research window" also need Chrome and `playwright-cli` ([browser access](references/browser-access.md)). Run `node "<skill-dir>/scripts/shops.mjs"` for all commands.
 
 ## 1. Set up with the user
 
 Settle everything here so that the rest runs without them. Read what they already gave you first, then ask only what is missing, in one message:
 
 - **What and why:** requirements, deal breakers, budget, delivery area, and earlier research, including offers already seen.
-- **Which services.** Suggest suitable ones, including specialist forums for the product. Let the user choose.
-- **What matters most.** Propose 3 to 7 criteria with weights, such as price, condition, features and location, and let the user correct them. They decide the ranking in the report. On first use also ask which places they prefer, from nearby to far; for used items, seeing the item before paying should count a lot. See [location](references/report.md#location).
+- **Which services.** Suggest suitable ones, including specialist forums for the product. Let the user choose. Start from `alwaysCheck` in the settings. Otherwise read the file for the user's country in [services](references/services.md), propose the ones it lists, and save the choice there.
+- **What matters most.** Propose 3 to 7 criteria with weights, such as price, condition, features and location, and let the user correct them. They decide the ranking in the report. For used items, seeing the item before paying should count a lot. See [location](references/report.md#location).
 - **Whether an account is needed.** Public search almost never needs one.
 - **Permissions.** Everything below is off until the user allows it for this research: reading messages, sending messages, offers or bids, revealing phone numbers, favourites or follows, saved alerts, using their logged-in account.
 
@@ -25,7 +25,11 @@ One-time research is the default. Do not ask about monitoring now; offer it at t
 
 Then prepare and test:
 
-1. On first use the script says no research folder is set. Ask the user where to keep research; `~/Documents/research-shops` is a good default, and a notes vault works too. Run `setup --dir "<folder>"`. The choice is saved in `~/.agents/research-shops.json`, which skill updates do not touch. Never store settings in the skill folder: updates delete them.
+1. On first use the script asks for two things. Ask the user both in one message:
+   - **Where to keep research.** `~/Documents/research-shops` is a good default, and a notes vault works too.
+   - **Where they are:** country, town, the regions they would drive to, and which other countries they like to buy from. The town is enough; never ask for an address. Look up its coordinates yourself.
+
+   Then run `setup --dir "<folder>" --country ES --city Toledo --regions "Madrid,Toledo" --lat=39.86 --lon=-4.02 --near-km 100`. Nearby offers then score higher and are searched first. Everything is saved in `~/.agents/research-shops.json`, which skill updates do not touch. Edit `places` there for a finer order, see [location](references/report.md#location). Never store settings in the skill folder: updates delete them.
 2. `init <topic>` creates one folder for the topic. Everything about it stays there: `brief.json`, `requirements.md`, your judgements and the report, plus `data/` with photos, search runs and judged offers. Inside a Git repository `data/` is ignored through a `.gitignore` in the research folder. Never put user data in this skill or a public repository.
 3. Fill in `brief.json`: [search phrases](#search-phrases) per service, `maxPrice` in its currency, rules (regular expressions), permissions. `require` must match the title, `rejectTitle` drops accessories and look-alikes by title, and `reject` drops models by title or description, so keep words for included extras out of it. Add the agreed `criteria`. Put requirements and product knowledge in `requirements.md` beside it.
 4. Record known offers with `seen`, using the key with its service: `olx.pt:123456`, or for OLX also the code from the address, `olx.pt:IDabC1`.
@@ -33,22 +37,22 @@ Then prepare and test:
 
 ### Search phrases
 
-Search with the words sellers type, not a translation of the requirement. Polish sellers write "teleskop japan" or "teleskop japoński"; almost nobody writes "teleskop japonia".
+Search with the words sellers type, not a translation of the requirement. A seller names the brand, the everyday word or the English term, and often not the correct one.
 
 - Give every important idea 2 to 4 variants: the English or brand wording, the local adjective, inflected forms, the usual abbreviation or model number, and the everyday name a seller who does not know the product would use.
 - Take the wording from titles of real listings, also in the first results, rather than from memory.
 - Try the variants with `search` and compare `matching`, the offers that contain every word of the phrase. Do not judge by the number of results: sites such as OLX fill a short list with loosely related offers, even for a nonsense word. Keep variants that bring different offers and drop the rest.
+- Use the language of each seller, not of the site. A marketplace that covers two countries needs the phrases in both languages.
 - Few or no matching offers for a common product means the phrase is wrong until another variant shows the same. Do not report "nothing found" from one phrase.
 - Save the phrases that worked, and those that did not, in `learnings.md`.
 
 ## 2. Work on your own
 
-1. `run <topic>` searches everything, drops judged and rejected offers, and prints new candidates. Read the `status` list first: a blocked or changed service is not the same as no results. Report it.
+1. `run <topic>` searches everything, drops judged and rejected offers, and prints new candidates. Read the `status` list first: a blocked or changed service is not the same as no results. Report it. `notSearched` names regular services this brief forgot: add them, or tell the user why not. Read the titles under `dropped` too: a rule for accessories such as `adapter` or `barlow` also drops complete sets sold "with adapter". Loosen such a rule and run again.
 2. Judge candidates from title, price and description in the run file. Record clear rejections with `seen <topic> <key> --verdict reject --reason "..." --price n`. They return only if the price falls by 10%.
 3. For the rest, get `details <url>`, then `photos <topic> <key>`. When `details` shows more photos than the search did, as on Allegro, pass each with `--url`. Look at every photo: model plates, markings, damage, missing parts. If a plate is unreadable at the stored size, say so and ask the seller for a close-up. Do not guess a model.
-4. Check the current new price yourself. Sellers' "cost 300 new" claims are often wrong.
+4. Check the current new price yourself, and judge the best new items too: they show whether a second-hand offer is worth it. Sellers' "cost 300 new" claims are often wrong.
 5. Score each remaining offer against the criteria and record every verdict with `judge`. Read [judging and the report](references/report.md) first.
-
 6. `verify <topic>` opens each offer again and compares price, availability and dates. Fix every difference before the report.
 
 You are responsible for what reaches the user. Check every offer in the report yourself: a search result or a passed rule is not a recommendation, and a limitation you did not look up is not a fact.

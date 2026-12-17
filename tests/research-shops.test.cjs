@@ -173,6 +173,15 @@ test('setup saves the folder outside the skill, asks on first use and ignores da
     assert.equal(spawnSync(process.execPath, [shops, 'setup', '--dir', 'relative'], { env, cwd: root, encoding: 'utf8' }).status, 0);
     assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')).dir, path.join(fs.realpathSync(root), 'relative'));
     assert.match(node('seen', 'scopes', 'IDabC1', '--verdict', 'reject').stderr, /key with its service/);
+    assert.match(JSON.parse(node('setup').stdout).location, /ask the user/);
+    assert.match(node('setup', '--country', 'Spain').stderr, /two letters/);
+    assert.match(node('setup', '--lat', 'north').stderr, /must be numbers/);
+    assert.equal(node('setup', '--country', 'es', '--city', 'Toledo', '--regions', 'Madrid, Toledo', '--lat=39.86', '--lon=-4.02').status, 0);
+    assert.deepEqual(JSON.parse(node('setup', '--near-km', '80').stdout).location, { country: 'ES', city: 'Toledo', regions: ['Madrid', 'Toledo'], lat: 39.86, lon: -4.02, nearKm: 80 });
+    fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ dir: notes, alwaysCheck: { custojusto: {}, wallapop: { nearKm: 100 } } }));
+    assert.equal(node('init', 'lamps').status, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(notes, 'lamps', 'brief.json'), 'utf8')).services, { custojusto: { queries: [] }, wallapop: { queries: [], nearKm: 100 } });
+    assert.deepEqual(JSON.parse(node('run', 'lamps').stdout).notSearched, ['custojusto', 'wallapop']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -295,6 +304,7 @@ test('location levels rank nearby offers first and halve distant pickup', async 
   const level = l => placeOf(l, places)?.level ?? null;
   assert.deepEqual([{ country: 'PT', region: 'Porto' }, { country: 'PT', city: 'Guimaraes' }, { country: 'PT', region: 'Lisboa' }, { country: 'DE' }, { country: 'US' }, {}].map(level), [1, 1, 2, 3, 4, null]);
   const score = l => locationScore(l, placeOf(l, places)).score;
+  assert.equal(locationScore({ country: 'PT', shipping: true }, placeOf({ country: 'PT' }, places), true).score, 8);
   assert.deepEqual([score({ country: 'PT', region: 'Porto', shipping: false }), score({ country: 'PT', shipping: false }), score({ country: 'PT', shipping: null }), score({})], [10, 3.5, 7, null]);
   assert.deepEqual(problems(OFFER, [...CRITERIA, { id: 'location', label: 'Location', weight: 30 }], 1), []);
 });
@@ -304,6 +314,12 @@ test('an Allegro gallery leaves out recommended offers and banners', async () =>
   const img = 'https://a.allegroimg.com/';
   const html = [`${img}s720/11/ab/Scope`, `${img}s128/11/ab/Scope`, `${img}s512x512/22/cd`, `${img}s480/33/ef/Other-offer`, `${img}s512/44/aa`, `${img}original/55/bb`].map(u => `"${u}"`).join(' ');
   assert.deepEqual(allegroGallery(html), [`${img}original/11/ab`, `${img}original/22/cd`]);
+});
+
+test('pickup only, read in the description, survives the check of the live page', async () => {
+  const { compare } = await import(`file://${scripts}/report.mjs`);
+  const c = compare({ title: 'S', price: 5, shipping: false }, { title: 'S', price: 5, shipping: true, active: true });
+  assert.deepEqual([c.changes, c.listing.shipping, c.judgeAgain], [[], false, false]);
 });
 
 test('OLX without its own delivery is unknown shipping, not pickup only', async () => {
@@ -330,4 +346,59 @@ test('every score names its source and the report marks assumptions', async () =
   const md = o => toMarkdown({ topic: 't', title: 't', generated: 'x', currency: 'EUR', criteria: CRITERIA, offers: rank([o], CRITERIA) });
   assert.match(md(withBasis('assumption')), /cheap \*\*Not confirmed\.\*\*/);
   assert.match(md(withBasis('https://shop.example/1')), /\[source\]\(<https:\/\/shop\.example\/1>\)/);
+});
+
+test('CustoJusto: renewal date is not the publication date, wanted ads are left out', async () => {
+  const { parseCustoJusto, parseCustoJustoPage } = await load();
+  const page = props => `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: props } })}</script>`;
+  const ad = { listID: '7', title: 'Microscópio', body: 'Bom', type: 'sell', price: 0, listTime: '2026-12-01T00:00:00Z', url: '/porto/x/microscopio-7', imageFullURL: 'https://img.example/1.jpg', locationNames: { district: 'Porto', county: 'Maia' } };
+  const items = parseCustoJusto(page({ listItems: [ad, { ...ad, listID: '8', type: 'buy' }] }));
+  assert.equal(items.length, 1);
+  assert.deepEqual([items[0].key, items[0].url, items[0].price, items[0].created, items[0].refreshed, items[0].city, items[0].region, items[0].country],
+    ['custojusto:7', 'https://www.custojusto.pt/porto/x/microscopio-7', null, null, '2026-12-01T00:00:00Z', 'Maia', 'Porto', 'PT']);
+  const one = parseCustoJustoPage(page({ adData: { ...ad, price: 20, extraImages: [{ yams_oid: 'https://img.example/{rule}/1.jpg' }], adResources: { regionName: 'Porto', areaName: 'Maia' } }, userData: { firstApprovedAd: '2016-01-01' } }));
+  assert.deepEqual([one.price, one.created, one.city, one.photos[0].url], [20, null, 'Maia', 'https://img.example/play/1.jpg']);
+  assert.equal(parseCustoJustoPage('<html></html>'), null);
+});
+
+test('Vinted: seller price without the protection fee, and no invented country or date', async () => {
+  const { parseVinted, parseVintedPage } = await load();
+  const [v] = parseVinted('<img src="https://images1.vinted.net/t/a/310x430/1.webp?s=1&amp;b=2" alt="Microscópio, azul, marca: Acme, estado: Muito bom, 1 250.00 €, 1 313.20 €" data-testid="product-item-id-5--image--img"/><a href="/items/5-microscopio?referrer=catalog"></a>');
+  assert.deepEqual([v.key, v.title, v.price, v.condition, v.url, v.country, v.created, v.photos[0].url],
+    ['vinted.pt:5', 'Microscópio, azul', 1250, 'Muito bom', 'https://www.vinted.pt/items/5-microscopio', null, null, 'https://images1.vinted.net/t/a/310x430/1.webp?s=1&b=2']);
+  const ld = { '@type': 'Product', name: 'Microscópio', description: 'Bom', offers: { url: 'https://www.vinted.pt/items/5-microscopio', price: 20, priceCurrency: 'EUR', availability: 'InStock' } };
+  const d = parseVintedPage(`<script type="application/ld+json">${JSON.stringify(ld)}</script><img src="https://images1.vinted.net/t/a/f800/1.webp?s=1" data-testid="item-photo-1--img"><img role="img" src="https://images1.vinted.net/t/b/f800/2.webp?s=1">`);
+  assert.deepEqual([d.key, d.price, d.active, d.photos.length], ['vinted.pt:5', 20, true, 1]);
+  assert.equal(parseVintedPage('<html></html>'), null);
+});
+
+test('KuantoKusta and Amazon pages give a new item with price, availability and photos', async () => {
+  const { parseKuantoKusta, parseKuantoKustaPage, parseAmazonPage, SERVICES, decode } = await load();
+  const page = props => `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: props } })}</script>`;
+  const p = { id: 5, name: 'Microscópio', url: '/p/5/microscopio', priceMin: 79.5, totalOffers: 2, images: ['https://img.example/1.jpg'] };
+  const [i] = parseKuantoKusta(page({ basePage: { data: [p, { id: 6, name: 'Sold out', url: '/p/6/x', totalOffers: 0 }] } }));
+  assert.deepEqual([i.key, i.price, i.condition, i.offers, i.url], ['kuantokusta:5', 79.5, 'new', 2, 'https://www.kuantokusta.pt/p/5/microscopio']);
+  const d = parseKuantoKustaPage(page({ basePage: { product: { ...p, tags: { inStock: true }, offers: [{ storeName: 'Loja', price: 79.5, shipping: { minimumPrice: 4 } }] } }, features: { description: '<p>Bom c&eacute;u</p>' } }));
+  assert.deepEqual([d.active, d.shops[0], d.description], [true, 'Loja: 79.5 EUR, delivery 4', 'Bom céu']);
+  const amazon = extra => `<input type="hidden" id="ASIN" name="ASIN" value="B000000001"><span id="productTitle"> Scope </span><div id="corePriceDisplay_desktop_feature_div"><span class="a-offscreen">230,50 €</span></div>"hiRes":"https://m.example/1.jpg"${extra}`;
+  const a = parseAmazonPage(amazon(''), 'amazon.es');
+  assert.deepEqual([a.key, a.title, a.price, a.active, a.country, a.photos.length], ['amazon.es:B000000001', 'Scope', 230.5, true, 'ES', 1]);
+  assert.equal(parseAmazonPage(amazon('<div id="outOfStock">'), 'amazon.es').active, false);
+  assert.equal(decode('a&ccedil;&atilde;o'), 'ação');
+  assert.ok(SERVICES.kuantokusta.shop && SERVICES['amazon.es'].shop && !SERVICES['olx.pt'].shop);
+});
+
+test('a saved location is enough to score places, inside and outside Europe', async () => {
+  const { defaultPlaces, placeOf } = await import(`file://${scripts}/report.mjs`);
+  const level = (places, l) => { const p = placeOf(l, places); return [p.label, p.visit]; };
+  const es = defaultPlaces({ country: 'ES', city: 'Toledo', regions: ['Madrid'] });
+  assert.deepEqual([{ country: 'ES', city: 'Toledo' }, { country: 'ES', region: 'Madrid' }, { country: 'ES', region: 'Sevilla' }, { country: 'PT' }, { country: 'US' }].map(l => level(es, l)),
+    [['Toledo area', true], ['Toledo area', true], ['ES', false], ['Europe', false], ['Elsewhere', false]]);
+  assert.deepEqual(defaultPlaces({ country: 'US' }).map(p => p.label), ['US', 'Elsewhere']);
+  assert.deepEqual(defaultPlaces(), []);
+});
+
+test('every country and hobby file is linked from services.md', () => {
+  const refs = path.join(scripts, '..', 'references'), text = fs.readFileSync(path.join(refs, 'services.md'), 'utf8');
+  for (const dir of ['countries', 'hobbies']) for (const file of fs.readdirSync(path.join(refs, dir))) assert.ok(text.includes(`(${dir}/${file})`), `${dir}/${file}`);
 });

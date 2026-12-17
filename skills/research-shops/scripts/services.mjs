@@ -4,6 +4,7 @@
 export const decode = (s = '') => String(s)
   .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
   .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+  .replace(/&([a-z])(acute|grave|circ|tilde|uml|cedil|ring);/gi, (_, c, mark) => (c + { acute: '\u0301', grave: '\u0300', circ: '\u0302', tilde: '\u0303', uml: '\u0308', cedil: '\u0327', ring: '\u030a' }[mark.toLowerCase()]).normalize('NFC'))
   .replace(/&nbsp;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&raquo;/g, '»').replace(/&amp;/g, '&');
 
@@ -180,9 +181,75 @@ const olx = (service, host) => ({
   parse: body => parseOlx(JSON.parse(body), service), more: body => { const d = JSON.parse(body); return Boolean(d.links?.next); },
 });
 const amazon = host => ({
-  transport: 'browser', hosts: [`www.${host}`], paceMs: 8000, url: ({ query, page }) => `https://www.${host}/s?k=${q(query)}&page=${page + 1}`,
+  transport: 'browser', shop: true, hosts: [`www.${host}`], paceMs: 8000, details: html => parseAmazonPage(html, host), url: ({ query, page }) => `https://www.${host}/s?k=${q(query)}&page=${page + 1}`,
   parse: body => parseAmazon(body, host), more: body => /s-pagination-next(?![^"]*disabled)/.test(body),
 });
+
+const nextData = html => jsonScripts(html, '__NEXT_DATA__')[0]?.props?.pageProps ?? {};
+
+// The site gives one date, which moves when the ad is renewed, so it is `refreshed`. `firstApprovedAd` belongs to the seller.
+export function parseCustoJusto(html) {
+  return (nextData(html).listItems ?? []).filter(i => i.type === 'sell').map(i => listing('custojusto', i.listID, {
+    title: i.title, url: new URL(i.url, 'https://www.custojusto.pt').href.split('?')[0], price: i.price || null, currency: 'EUR', refreshed: i.listTime ?? null,
+    city: i.locationNames?.county ?? null, region: i.locationNames?.district ?? null, country: 'PT', description: i.body ?? '',
+    photos: i.imageFullURL ? [{ url: i.imageFullURL }] : [],
+  }));
+}
+
+export function parseCustoJustoPage(html) {
+  const a = nextData(html).adData;
+  if (!a?.listID) return null;
+  return listing('custojusto', a.listID, {
+    title: a.title, url: new URL(a.url, 'https://www.custojusto.pt').href, price: a.price || null, currency: 'EUR', refreshed: a.listTime ?? null, active: true,
+    city: a.adResources?.areaName ?? null, region: a.adResources?.regionName ?? null, country: 'PT', description: stripHtml(a.body),
+    photos: (a.extraImages ?? []).map(p => ({ url: p.yams_oid.replace('{rule}', 'play') })),
+  });
+}
+
+// A price comparison site for new items: the lowest price among shops that deliver to Portugal, without delivery.
+const kuanto = (p, rest) => listing('kuantokusta', p.id, { title: p.name, url: `https://www.kuantokusta.pt${p.url}`, price: p.priceMin ?? null, currency: 'EUR', country: 'PT', shipping: true, condition: 'new', photos: (p.images ?? []).map(url => ({ url })), ...rest });
+export const parseKuantoKusta = html => (nextData(html).basePage?.data ?? []).filter(p => p.id && p.url && p.totalOffers !== 0).map(p => kuanto(p, { offers: p.totalOffers }));
+export function parseKuantoKustaPage(html) {
+  const { basePage, features } = nextData(html), p = basePage?.product;
+  if (!p?.id) return null;
+  const shops = (p.offers ?? []).map(o => `${o.storeName}: ${o.price} EUR, delivery ${o.shipping?.minimumPrice ?? 'unknown'}`);
+  return kuanto(p, { active: p.tags?.inStock !== false && p.totalOffers > 0, offers: p.totalOffers, shops, description: stripHtml(features?.description ?? '') });
+}
+
+export function parseAmazonPage(html, host) {
+  const id = /<input[^>]*id="ASIN"[^>]*value="(\w+)"/.exec(html)?.[1] ?? /\/dp\/(\w{10})/.exec(/<link[^>]*rel="canonical"[^>]*>/.exec(html)?.[0] ?? '')?.[1];
+  const title = stripHtml(/id="productTitle"[^>]*>([\s\S]*?)<\/span>/.exec(html)?.[1] ?? '');
+  if (!id || !title) return null;
+  const box = /id="(?:corePriceDisplay_desktop_feature_div|corePrice_feature_div|apex_desktop)"[\s\S]{0,6000}/.exec(html)?.[0] ?? '';
+  const price = parsePrice(/class="a-offscreen">\s*([^<]*\d[^<]*)</.exec(box)?.[1]);
+  return listing(host, id, {
+    title, url: `https://www.${host}/dp/${id}`, price, currency: 'EUR', active: price !== null && !/id="outOfStock"/.test(html), country: host === 'amazon.pt' ? 'PT' : host === 'amazon.de' ? 'DE' : 'ES', shipping: true, condition: 'new',
+    description: stripHtml(/id="feature-bullets"[^>]*>([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? ''), photos: [...new Set([...html.matchAll(/"hiRes":"(https:[^"]+)"/g)].map(m => m[1]))].map(url => ({ url })),
+  });
+}
+
+// Vinted shows neither the date nor the country in search. The price is the seller's, without the buyer protection fee.
+export function parseVinted(html) {
+  return [...html.matchAll(/<img\b[^>]*product-item-id-(\d+)--image--img[^>]*>/g)].map(([tag, id]) => {
+    const alt = decode(/\balt="([^"]*)"/.exec(tag)?.[1] ?? ''), prices = [...alt.matchAll(/([\d\s.,]+)\s*€/g)].map(m => parsePrice(m[1]));
+    return listing('vinted.pt', id, {
+      title: alt.split(/, (?:marca|estado|tamanho): |, [\d\s.,]+€/)[0].trim(), url: `https://www.vinted.pt${new RegExp(`/items/${id}[^"?]*`).exec(html)?.[0] ?? `/items/${id}`}`,
+      price: prices[0] ?? null, currency: 'EUR', condition: /estado: ([^,]+)/.exec(alt)?.[1] ?? null, shipping: true,
+      photos: /\bsrc="([^"]+)"/.test(tag) ? [{ url: decode(/\bsrc="([^"]+)"/.exec(tag)[1]) }] : [],
+    });
+  });
+}
+
+export function parseVintedPage(html) {
+  const p = jsonScripts(html, 'application/ld+json').find(j => j['@type'] === 'Product'), id = /\/items\/(\d+)/.exec(p?.offers?.url ?? '')?.[1];
+  if (!id) return null;
+  // The seller's avatar has the same address format as the photos of the item.
+  const avatars = new Set([...html.matchAll(/<img role="img" src="([^"]+)"/g)].map(m => decode(m[1])));
+  return listing('vinted.pt', id, {
+    title: p.name, url: p.offers.url, price: parsePrice(p.offers.price), currency: p.offers.priceCurrency, active: /InStock/.test(p.offers.availability), shipping: true,
+    description: p.description ?? '', photos: [...new Set([...html.matchAll(/https:\/\/images\d*\.vinted\.net\/t\/[^"\\\s]+?\/f800\/[^"\\\s]+/g)].map(m => decode(m[0])))].filter(url => !avatars.has(url)).map(url => ({ url })),
+  });
+}
 
 export const SERVICES = {
   'olx.pt': olx('olx.pt', 'www.olx.pt'),
@@ -191,6 +258,20 @@ export const SERVICES = {
     transport: 'browser', hosts: ['allegrolokalnie.pl'], paceMs: 12000, parse: parseAllegroLokalnie,
     url: ({ query, page }) => `https://allegrolokalnie.pl/oferty/q/${q(query)}${page ? `?page=${page + 1}` : ''}`,
   },
+  custojusto: {
+    transport: 'http', hosts: ['www.custojusto.pt'], paceMs: 4000, parse: parseCustoJusto, details: parseCustoJustoPage,
+    url: ({ query, page }) => `https://www.custojusto.pt/portugal/q/${q(query)}${page ? `?o=${page + 1}` : ''}`, more: html => Boolean(nextData(html).metadata?.next),
+  },
+  kuantokusta: {
+    transport: 'http', shop: true, hosts: ['www.kuantokusta.pt'], paceMs: 5000, parse: parseKuantoKusta, details: parseKuantoKustaPage,
+    url: ({ query, page }) => `https://www.kuantokusta.pt/search?q=${q(query)}${page ? `&pag=${page + 1}` : ''}`,
+  },
+  'vinted.pt': {
+    transport: 'http', hosts: ['www.vinted.pt'], paceMs: 5000, parse: parseVinted, details: parseVintedPage,
+    url: ({ query, maxPrice, page }) => `https://www.vinted.pt/catalog?search_text=${q(query)}${maxPrice ? `&price_to=${maxPrice}&currency=EUR` : ''}${page ? `&page=${page + 1}` : ''}`,
+  },
+  // Announced for 2027 without a day. Until it opens, the address redirects to amazon.es, which `opensAt` detects.
+  'amazon.pt': { ...amazon('amazon.pt'), opensAt: 'https://www.amazon.pt/' },
   'amazon.es': amazon('amazon.es'), 'amazon.de': amazon('amazon.de'),
   astropolis: { transport: 'http', hosts: ['astropolis.pl'], paceMs: 3000, feed: true, url: () => 'https://astropolis.pl/classifieds/adverts.xml/', parse: parseAstropolis },
   astromaniak: { transport: 'http', hosts: ['astromaniak.pl'], paceMs: 3000, feed: true, url: () => 'https://astromaniak.pl/viewforum.php?f=31', parse: parseAstromaniak },

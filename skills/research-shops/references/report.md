@@ -11,7 +11,11 @@ Read the title, price and description of every candidate, and look at the first 
 3. Check claims against the photos: a "Japanese" item may have a "Made in China" plate.
 4. Look up a fair price.
 
-Show the few offers worth the user's time, usually 3 to 10. Add near misses as `reject` only when the user would otherwise wonder why they are missing.
+There is no limit on the number of offers. Use `consider` for every offer the user could reasonably want or compare with, also one with a low score: the score and your comment rank it, and the user filters. Use `reject` only for a deal breaker, a false description or a clearly worse copy of another offer, and say which.
+
+Never remove an offer the user has already seen unless they ask. When they criticise it, correct its scores and comment and keep it. "Not what I am looking for" lowers its score; it is not a request to delete it.
+
+**Compare new with second-hand.** When the user accepts both, the report needs judged offers of each: search shops and a price comparison site as well as classifieds, and include the best new items in the same price range. Say how many new offers you found and judged; a search whose results nobody judged does not count.
 
 ## Facts
 
@@ -21,7 +25,7 @@ Most wrong reports come from sentences that sound like facts and were never chec
 - A search summary is a lead. Open the page it names with `details <url>`, which uses Chrome when a plain request is refused; when you cannot, say that the claim comes from a summary.
 - Look at each accessory at full size and read its marking before you count or name it.
 - Read what the user already has, such as earlier research, and check both it and your own claim when they disagree.
-- A missing feature the user needs is a deal breaker, however good the price is. When the user rejects an offer for a reason, add the reason to `requirements.md` and apply it to the other offers.
+- A missing feature the user needs must cost an offer many points, however good the price is. When the user gives a reason against an offer, add it to `requirements.md` and apply it to the other offers.
 
 ## Criteria
 
@@ -29,9 +33,9 @@ Agree these with the user at the start and store them in `brief.json`: 3 to 7 cr
 
 ### Location
 
-Where an offer is matters most for used items: nearby, the user can check it before paying. For used items give a criterion with the id `location` a high weight, about a quarter of the total; for new ones a low weight or none. The script scores it, so leave it out of `scores`.
+Where an offer is matters most for used items: nearby, the user can check it before paying. For used items give a criterion with the id `location` a high weight, about a quarter of the total; for new ones a low weight or none. The script scores it, so leave it out of `scores`. In a report with both, a new item delivered by a shop gets at least 8, because it can be sent back.
 
-It needs the user's preferences once, as `places` in `~/.agents/research-shops.json`, best first. They apply to every research unless `brief.json` has its own `places`.
+The saved `location` gives four levels: the user's area, their country, Europe when they live there, and elsewhere. When the user prefers another order, such as a neighbouring country before the rest of Europe, write `places` in `~/.agents/research-shops.json`, best first. It applies to every research unless `brief.json` has its own `places`.
 
 ```json
 "places": [

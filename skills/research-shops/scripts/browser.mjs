@@ -112,6 +112,8 @@ export async function loadInTab(page, { url, host, navigate, retryWaitMs, settle
     await open(tab);
     if (await blocked(tab)) return { status: 'captcha', retried, url: tab.url() };
   }
+  // Amazon answers with an error page and code 200 when it refuses or fails.
+  if (/^(lo sentimos|sorry|desculpe|tut uns leid)/i.test(await tab.title().catch(() => ''))) failed = 'site error';
   if (failed) return { status: failed, retried, url: tab.url() };
   const reject = tab.locator('[data-role="reject-rodo"]');
   if (await reject.isVisible().catch(() => false)) { await reject.click().catch(() => {}); await tab.waitForTimeout(1000); }
@@ -125,12 +127,13 @@ export async function loadInTab(page, { url, host, navigate, retryWaitMs, settle
     return { status: elements ? 'ok' : 'changed', retried, elements: elements ?? [] };
   }
   if (mode.kind === 'wallapop-search') {
-    const res = await tab.evaluate(async ({ query, maxPrice, pages, lat, lon, paceMs }) => {
+    const res = await tab.evaluate(async ({ query, maxPrice, pages, lat, lon, nearKm, paceMs }) => {
       const api = 'https://api.wallapop.com/api/v3/search/section?';
       const headers = { 'x-deviceos': '0', deviceos: '0' };
       const p = new URLSearchParams({ keywords: query, source: 'deep_link', order_by: 'most_relevance', search_id: crypto.randomUUID(), latitude: lat, longitude: lon,
         search_country: 'PT', search_section: 'organic_search_results', section_type: 'keyword_search' });
       if (maxPrice) p.set('max_sale_price', maxPrice);
+      if (nearKm) p.set('distance_in_km', nearKm);
       const items = []; let next = p.toString(); let status = 200; let empty = 0;
       // Sorting by newest returns nothing for some searches of several words, so sort by relevance and use `created`.
       for (let i = 0; i < pages && next && empty < 3; i++) {

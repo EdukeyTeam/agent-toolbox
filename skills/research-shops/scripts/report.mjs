@@ -12,6 +12,18 @@ const shown = o => o.verdict === 'recommend' || o.verdict === 'consider';
 const EUROPE = 'AD AL AT BA BE BG CH CY CZ DE DK EE ES FI FR GB GR HR HU IE IS IT LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS SE SI SK SM UA'.split(' ');
 const plain = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/gi, 'l').toLowerCase().trim();
 
+// Levels for a user who saved only where they are. `places` in the settings or the brief replaces them.
+export function defaultPlaces({ country, city, regions = [] } = {}) {
+  if (!country) return [];
+  const near = [...new Set([city, ...regions].filter(Boolean))];
+  return [
+    ...(near.length ? [{ label: `${city ?? regions[0]} area`, countries: [country], regions, cities: city ? [city] : [], score: 10, visit: true }] : []),
+    { label: country, countries: [country], score: 7 },
+    ...(EUROPE.includes(country) ? [{ label: 'Europe', countries: ['EUROPE'], score: 4 }] : []),
+    { label: 'Elsewhere', countries: ['*'], score: 1 },
+  ];
+}
+
 // The first of the user's location levels that fits, best first. A level without regions and cities covers its whole countries.
 export function placeOf(listing, places = []) {
   if (!listing.country) return null;
@@ -24,8 +36,10 @@ export function placeOf(listing, places = []) {
 }
 
 // The script scores the criterion called "location", so it is the same for every offer.
-export function locationScore(listing, place) {
+export function locationScore(listing, place, shop = false) {
   if (!place) return { score: null, why: 'location unknown' };
+  // A new item from a shop can be returned, so seeing it first matters much less.
+  if (shop && listing.shipping !== false) return { score: Math.max(place.score, 8), why: `${place.label}: new, from a shop, delivered` };
   if (place.visit) return { score: place.score, why: `${place.label}: you can see it before paying` };
   if (listing.shipping === false) return { score: place.score / 2, why: `${place.label}: pickup only` };
   return { score: place.score, why: `${place.label}: ${listing.shipping ? 'ships, but you cannot check it first' : 'ask about shipping'}` };
@@ -74,13 +88,15 @@ export function problems(offer, criteria, photoCount) {
 // Compares the judged facts with the live page. `judgeAgain` means the judgement no longer fits the offer.
 export function compare(listing, live) {
   const day = v => (v ? String(v).slice(0, 10) : v), changes = [];
-  for (const [name, read] of [['title', v => v], ['price', v => v], ['currency', v => v], ['city', v => v], ['shipping', v => v], ['created', day]]) {
+  // "Pickup only" often stands only in the description, where the judge read it. The site's own flag must not undo that.
+  const pickup = listing.shipping === false;
+  for (const [name, read] of [['title', v => v], ['price', v => v], ['currency', v => v], ['city', v => v], ...(pickup ? [] : [['shipping', v => v]]), ['created', day]]) {
     const was = read(listing[name] ?? null), now = read(live[name] ?? null);
     if (was !== null && now !== null && was !== '' && now !== '' && was !== now) changes.push(`${name}: ${was} -> ${now}`);
   }
   if (live.active === false) changes.push('no longer active');
   if (live.reserved) changes.push('reserved');
-  const fresh = Object.fromEntries(['refreshed', 'views', 'favourites', 'shipping', 'reserved', 'seller'].filter(k => live[k] !== null && live[k] !== undefined).map(k => [k, live[k]]));
+  const fresh = Object.fromEntries(['refreshed', 'views', 'favourites', 'shipping', 'reserved', 'seller'].filter(k => live[k] !== null && live[k] !== undefined && !(k === 'shipping' && pickup)).map(k => [k, live[k]]));
   return { changes, judgeAgain: live.active === false || changes.some(c => /^(title|price|currency): /.test(c)), listing: { ...listing, created: listing.created ?? live.created ?? null, ...fresh } };
 }
 

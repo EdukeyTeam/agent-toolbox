@@ -2,18 +2,29 @@
 
 Checked in December 2026. These are mostly undocumented and can change; a `changed` status, or no results where the website shows some, means a parser needs attention.
 
+Read only what this research needs:
+
+- Countries: [Portugal](countries/portugal.md), [Poland](countries/poland.md). Read the user's country, and others they buy from.
+- Hobbies: [astronomy](hobbies/astronomy.md).
+
+## Services used in several countries
+
 | Service | Route | Notes |
 |---|---|---|
 | olx.pt, olx.pl | `GET /api/v1/offers/?query=`, no browser | Answers `curl`, refuses Node's `fetch` with 403. Full description and photos in search. Fills every search up to about 70 offers with unrelated ones, so use `matching`, not `results`. "Newest" follows the refresh date, so judge age by `created`. The endpoint for one offer answers 403; `details` reads the listing page instead. |
-| wallapop | `api.wallapop.com/api/v3/search/section` from inside its own tab | Direct requests get 403. Sort by relevance: sorting by newest returned nothing for some searches of several words. Covers Portugal and Spain. Searches around Madrid unless the service's entry in `brief.json` has `lat` and `lon`. |
-| allegro | JSON inside the listing page, research window | Search results lack descriptions: use `details`. The public search API is closed to outside apps. Results include sponsored and loosely related items. |
-| allegrolokalnie | JSON-LD in the search page, research window | Plain requests work at first, then get 429 with a JavaScript check. Do not mix the two: a page opened in the window seconds after a refused plain request showed a CAPTCHA. Description only through `details`. |
-| amazon.es, amazon.de | Search page, research window | Refuses a client that identifies itself. New items, useful for checking retail prices. |
-| astropolis | RSS | Only the 10 latest ads, so it suits monitoring. Prices are in the text. |
-| astromaniak | Forum board "Sprzedam" | Titles only. `[S]` means selling. |
-| Cloudy Nights (astronomy forum) | `details <thread url>`, research window | Plain requests get 403. Six of six threads opened in the window (December 2026). Owners' measurements and modifications; read the replies too, they correct the first post. |
+| wallapop (Spain, Portugal) | `api.wallapop.com/api/v3/search/section` from inside its own tab | Direct requests get 403. Sort by relevance: sorting by newest returned nothing for some searches of several words. Spanish offers crowd out the rest, so the script searches near the user first (`lat`, `lon` and `nearKm`, from the saved location or the brief), then everywhere. |
+| amazon.es, amazon.de, amazon.pt | Search page, research window | Refuses a client that identifies itself. New items, useful for checking retail prices. It sometimes answers every page with an error and code 200; the script reports `site error`. Use a price comparison site meanwhile and try again later. |
 
 Photos: OLX returns at most the size it stored, whatever `s=` asks for; `stored` shows that size. Wallapop's largest is 800 px wide. Allegro serves originals at `/original/`.
+
+## Adding a country
+
+When the user's country has no file here, build it once instead of searching from memory:
+
+1. Search the web in the local language for the most used second-hand sites, marketplaces and price comparison sites. Cover second-hand and new.
+2. Test each with one common product: does it answer, how many offers match, do the price, place and date agree with the website?
+3. Propose the 3 to 6 most useful to the user and save their choice in `alwaysCheck`. Sites without a script entry still work through `details` and the research window.
+4. Write what you learned in the user's `learnings.md`, in the layout of the files above: what to check every time, what to ask about first, notes. Offer it as `references/countries/<country>.md` for this skill's repository, without anything about the user.
 
 ## Adding a service
 

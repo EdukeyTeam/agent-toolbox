@@ -88,6 +88,7 @@ dialog button { background:#222; border-color:#555; color:#fff; }
     <details id="filters" open><summary>Filters</summary><div class="stack">
     <label class="field">Search<input type="search" id="q"></label>
     <label class="field">Location<select id="place"><option value="">Anywhere</option></select></label>
+    <label class="field">New or second-hand<select id="type"><option value="">Both</option><option value="shop">New, from shops</option><option value="used">From private sellers and classifieds</option></select></label>
     <label class="field">Service<select id="service"><option value="">All</option></select></label>
     <label class="field"><span>Highest price (<span id="cur"></span>)</span><input type="number" id="max" min="0"></label>
     <label class="field"><span>Lowest score: <output id="minOut">0</output></span><input type="range" id="min" min="0" max="10" step="0.5" value="0"></label>
@@ -151,7 +152,7 @@ function card(o, t) {
       el('div', { className: 'top' }, el('h2', {}, el('a', { href: l.url, target: '_blank', rel: 'noopener noreferrer', textContent: l.title })),
         left(o) ? el('div', { className: 'score', textContent: o.verdict === 'gone' ? 'Gone' : 'Left out' }) : el('div', { className: 'score' }, el('b', { textContent: t.score?.toFixed(1) ?? '?' }), el('small', { textContent: t.known < 100 ? `of 10, ${t.known}% known` : 'of 10' }))),
       el('div', { className: 'facts' }, el('strong', { textContent: price }), el('span', {}, [l.city, l.country].filter(Boolean).join(', ') || 'Place unknown', o.place?.visit ? el('b', { className: 'near', textContent: ' You can see it in person' }) : null), el('span', { textContent: l.shipping === true ? 'Ships' : l.shipping === false ? 'Pickup only' : 'Shipping unknown' }), el('span', { textContent: day(o) ? `First published ${day(o)}` : 'Publication date unknown' }), l.refreshed ? el('span', { textContent: `Updated ${updated(o)}` }) : null,
-        typeof l.views === 'number' ? el('span', { textContent: `${l.views} views` }) : null, typeof l.favourites === 'number' ? el('span', { textContent: `${l.favourites} favourites` }) : null, el('span', { textContent: l.service || '' })),
+        typeof l.views === 'number' ? el('span', { textContent: `${l.views} views` }) : null, typeof l.favourites === 'number' ? el('span', { textContent: `${l.favourites} favourites` }) : null, o.shop ? el('b', { textContent: 'New' }) : null, el('span', { textContent: l.service || '' })),
       l.reserved ? el('p', {}, el('strong', { textContent: 'Reserved by another buyer.' })) : null,
       left(o) ? null : el('p', { className: 'count', textContent: o.live?.status === 'ok' ? `Checked on the live page ${o.live.at.slice(0, 10)}` : `Not confirmed on the live page: ${o.live?.status}` }),
       el('p', { textContent: o.comment }),
@@ -167,6 +168,7 @@ function draw() {
   $('minOut').textContent = min;
   const rows = D.offers.map(o => ({ o, t: total(o.scores, c) })).filter(({ o, t }) => {
     if (left(o) ? !$('out').checked : (t.score ?? 0) < min) return false;
+    if ($('type').value && ($('type').value === 'shop') !== o.shop) return false;
     if ($('service').value && o.listing.service !== $('service').value) return false;
     const [kind, value] = $('place').value.split(':');
     if (kind === 'level' && !(o.place?.level <= Number(value))) return false;
@@ -198,7 +200,7 @@ $('copyChoices').onclick = () => {
   if (!lines.length && !weights) return say('Choose something first.');
   copy(`My choices for the research "${D.topic}":\n${lines.join('\n')}${weights}`);
 };
-for (const id of ['sort', 'q', 'service', 'max', 'min', 'mine', 'ships', 'out', 'place']) $(id).addEventListener('input', draw);
+for (const id of ['sort', 'q', 'type', 'service', 'max', 'min', 'mine', 'ships', 'out', 'place']) $(id).addEventListener('input', draw);
 if (matchMedia('(max-width:900px)').matches) $('filters').open = false;
 sliders(); draw();
 </script>

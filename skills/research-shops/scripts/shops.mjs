@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { parseArgs, promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { SERVICES, serviceForUrl, parsePage, allegroGallery, triage, isNew, seenEntry, matchesQuery } from './services.mjs';
-import { compare, inCurrency, locationScore, photoFolder, placeOf, priceScore, problems, rank, toHtml, toMarkdown, unverified } from './report.mjs';
+import { compare, defaultPlaces, inCurrency, locationScore, photoFolder, placeOf, priceScore, problems, rank, toHtml, toMarkdown, unverified } from './report.mjs';
 import { ACCOUNT_SESSION, ensureBrowser, loadInTab, openInUserChrome, run, shareUserTab, stateDir } from './browser.mjs';
 
 // Settings live outside the skill folder, because installing a new version replaces that folder.
@@ -27,13 +27,16 @@ export function researchDir() {
 const inGit = dir => { for (let d = dir; ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, '.git'))) return true; if (d === path.dirname(d)) return false; } };
 
 // Keeps photos, search runs and the list of judged offers out of Git. Other rules in an existing .gitignore stay.
-function setup(dir) {
-  if (dir) writeJson(CONFIG, { ...readJson(CONFIG, {}), dir: expand(dir) });
+function setup(dir, location) {
+  const saved = readJson(CONFIG, {});
+  if (location?.country && !/^[A-Z]{2}$/.test(location.country)) throw new Error('Give --country as two letters, for example ES.');
+  if (dir || location) writeJson(CONFIG, { ...saved, ...(dir ? { dir: expand(dir) } : {}), ...(location ? { location: { ...saved.location, ...location } } : {}) });
   const root = researchDir(), ignore = path.join(root, '.gitignore');
   fs.mkdirSync(root, { recursive: true });
   const rules = fs.existsSync(ignore) ? fs.readFileSync(ignore, 'utf8') : '';
   if (inGit(root) && !/^!?\/?(\*\*\/)?data\/?\s*$/m.test(rules)) fs.writeFileSync(ignore, `${rules}${rules && !rules.endsWith('\n') ? '\n' : ''}# Photos, search runs and judged offers from research-shops\ndata/\n`);
-  return { config: CONFIG, dir: root, insideGitRepository: inGit(root), gitignore: fs.existsSync(ignore) ? ignore : null };
+  const where = readJson(CONFIG, {}).location;
+  return { config: CONFIG, dir: root, location: where ?? 'not saved: ask the user for country, town and the regions they would drive to, then run setup with --country, --city, --regions, --lat=, --lon= and --near-km', insideGitRepository: inGit(root), gitignore: fs.existsSync(ignore) ? ignore : null };
 }
 
 export function topicDir(topic) {
@@ -71,7 +74,13 @@ async function inTab(name, url, mode, { account } = {}) {
   return run(session, loadInTab, { url, host: s.hosts[0], navigate: mode.kind !== 'wallapop-search', retryWaitMs: 60000, settleMs: 4000, mode: { paceMs: s.paceMs, ...mode } });
 }
 
-export async function searchService(name, { query = '', maxPrice, used, pages = 3, lat = 40.42, lon = -3.7, account } = {}) {
+// A shop that is announced but not open redirects to another address.
+async function isOpen(url) {
+  const { stdout } = await promisify(execFile)('curl', ['-sSL', '-o', os.devNull, '--max-time', '30', '-A', UA, '-w', '%{url_effective}', '--', url], { windowsHide: true });
+  return new URL(stdout).host === new URL(url).host;
+}
+
+export async function searchService(name, { query = '', maxPrice, used, pages = 3, lat, lon, nearKm, account } = {}) {
   const s = SERVICES[name];
   if (!s) throw new Error(`Unknown service ${name}. Known: ${Object.keys(SERVICES).join(', ')}`);
   const items = new Map();
@@ -82,11 +91,19 @@ export async function searchService(name, { query = '', maxPrice, used, pages = 
     return { service: name, query, status, ...(query ? { matching: [...items.values()].filter(i => matchesQuery(i, query)).length } : {}), ...(note ? { note } : {}), items: [...items.values()] };
   };
   if (name === 'wallapop') {
-    const r = await inTab(name, s.home, { kind: 'wallapop-search', query, maxPrice, pages, lat: String(lat), lon: String(lon) }, { account });
-    retried = r.retried;
-    add(s.parse(r.elements ?? []));
-    return done(r.status);
+    const home = readJson(CONFIG, {}).location ?? {};
+    if (lat === undefined || lon === undefined) ({ lat, lon } = home.lat === undefined ? { lat: 40.42, lon: -3.7 } : home);
+    nearKm ??= home.nearKm;
+    // Most listings are Spanish and crowd out the few nearby ones, so search the user's area first, then everywhere.
+    for (const near of nearKm ? [String(nearKm), null] : [null]) {
+      const r = await inTab(name, s.home, { kind: 'wallapop-search', query, maxPrice, pages, lat: String(lat), lon: String(lon), nearKm: near }, { account });
+      retried ||= r.retried;
+      add(s.parse(r.elements ?? []));
+      if (r.status !== 'ok') return done(r.status);
+    }
+    return done('ok');
   }
+  if (s.opensAt && !(await isOpen(s.opensAt))) return done('not open yet');
   for (let page = 0; page < (s.feed ? 1 : pages); page++) {
     const url = s.url({ query, maxPrice, used, page });
     const before = items.size;
@@ -129,7 +146,7 @@ async function details(url, { account } = {}) {
   return { status: 'ok', ...(s?.details?.(r.body) ?? parsePage(r.body, url, s ? undefined : 30000)) };
 }
 
-const blocked = status => status === 'captcha' || /^http (403|429|503)/.test(status);
+const blocked = status => status === 'captcha' || status === 'site error' || /^http (403|429|503)/.test(status);
 
 async function runTopic(topic, { services, pages, account }) {
   const f = files(topic), brief = readJson(f.brief);
@@ -146,12 +163,13 @@ async function runTopic(topic, { services, pages, account }) {
       for (const item of r.items) {
         const n = isNew(item, seen);
         const why = n.fresh ? triage(item, rules) : 'already seen';
-        if (why) { (dropped[why] ??= new Set()).add(item.key); continue; }
+        if (why) { (dropped[why] ??= new Map()).set(item.key, item.title); continue; }
         if (!found.has(item.key)) fresh++;
         found.set(item.key, n.priceWas ? { ...item, priceWas: n.priceWas } : item);
       }
       status.push({ service: name, query, status: r.status, results: r.items.length, ...(query ? { matching: r.items.filter(i => matchesQuery(i, query)).length } : {}), fresh, ...(r.note ? { note: r.note } : {}) });
       if (blocked(r.status)) return queries.slice(i);
+      if (r.status === 'not open yet') return [];
     }
     return [];
   };
@@ -172,12 +190,14 @@ async function runTopic(topic, { services, pages, account }) {
     console.error(`${name}: still ${status.at(-1).status}, needs the user.`);
   }
   const out = path.join(f.runs, `${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
-  const result = { topic, status, needsUser, dropped: Object.fromEntries(Object.entries(dropped).map(([k, v]) => [k, v.size])), candidates: [...found.values()] };
+  // The user's regular services that this run left out, so that a forgotten one is noticed.
+  const notSearched = services ? [] : Object.keys(readJson(CONFIG, {}).alwaysCheck ?? {}).filter(n => !status.some(s => s.service === n));
+  const result = { topic, status, needsUser, notSearched, dropped: Object.fromEntries(Object.entries(dropped).map(([k, v]) => [k, { count: v.size, ...(/rule|match/.test(k) ? { examples: [...v.values()].slice(0, 5) } : {}) }])), candidates: [...found.values()] };
   writeJson(out, result);
   return { out, ...result };
 }
 
-const placesOf = brief => brief?.places ?? readJson(CONFIG, {}).places ?? [];
+const placesOf = brief => brief?.places ?? readJson(CONFIG, {}).places ?? defaultPlaces(readJson(CONFIG, {}).location);
 const latestListing = (f, key) => {
   for (const r of (fs.existsSync(f.runs) ? fs.readdirSync(f.runs) : []).sort().reverse()) { const c = readJson(path.join(f.runs, r)).candidates.find(i => i.key === key); if (c) return c; }
   return null;
@@ -237,11 +257,11 @@ function report(topic) {
   const currency = brief.currency ?? 'EUR', places = placesOf(brief), byPlace = brief.criteria.some(c => c.id === 'location');
   const missing = Object.entries(all.offers).flatMap(([key, o]) => { const p = problems(o, brief.criteria, localPhotos(f, key).length); return p.length ? [`${key}: ${p.join('; ')}`] : []; });
   if (missing.length) throw new Error(`The criteria changed after these were judged. Complete them with judge:\n${missing.join('\n')}`);
-  const entries = Object.entries(all.offers).map(([key, o]) => ({ ...o, key, place: placeOf(o.listing, places), converted: inCurrency(o.listing, currency, brief.rates),
+  const entries = Object.entries(all.offers).map(([key, o]) => ({ ...o, key, shop: Boolean(SERVICES[o.listing.service]?.shop), place: placeOf(o.listing, places), converted: inCurrency(o.listing, currency, brief.rates),
     photos: localPhotos(f, key).map(n => ['data', 'photos', photoFolder(key), n].map(encodeURIComponent).join('/')) }));
   const prices = entries.filter(o => !['reject', 'gone'].includes(o.verdict)).map(o => o.converted);
   const offers = rank(entries.map(o => ({ ...o, scores: { ...o.scores, ...(o.scores?.price ? { price: priceScore(o.scores.price, o.converted, prices) } : {}),
-    ...(byPlace ? { location: locationScore(o.listing, o.place) } : {}) } })), brief.criteria);
+    ...(byPlace ? { location: locationScore(o.listing, o.place, o.shop) } : {}) } })), brief.criteria);
   const r = { topic, title: all.title ?? topic, summary: all.summary, coverage: all.coverage, needsUser: all.needsUser, generated: new Date().toISOString().slice(0, 10), currency, criteria: brief.criteria, places: places.map(p => p.label), offers };
   const md = path.join(f.dir, 'report.md'), html = path.join(f.dir, 'report.html');
   fs.writeFileSync(md, toMarkdown(r));
@@ -270,13 +290,14 @@ async function photos(topic, key, urls) {
 }
 
 const BRIEF = {
-  purpose: '', services: { 'olx.pt': { queries: [], maxPrice: null } }, require: [], reject: [], rejectTitle: [],
+  purpose: '', services: {}, require: [], reject: [], rejectTitle: [],
   currency: 'EUR', rates: {}, criteria: [{ id: 'price', label: 'Price', weight: 50, hint: 'against a fair price' }, { id: 'quality', label: 'Quality', weight: 50, hint: '' }],
   permissions: { readMessages: false, sendMessages: false, offersOrBids: false, revealPhone: false, favourites: false, savedAlerts: false, useAccount: false },
 };
 const readInput = file => { if (!file || !fs.existsSync(expand(file))) throw new Error('Give the JSON file with your judgements. Format: references/report.md.'); return readJson(expand(file)); };
 const USAGE = `node shops.mjs <command>
-  setup [--dir folder]              first use: where to keep research, with a .gitignore inside a Git repository
+  setup [--dir folder]              first use: where to keep research, with a .gitignore inside a Git repository,
+                                    and where the user is [--country ES --city c --regions a,b --lat=n --lon=n --near-km n]
   services                          list services and how each is read
   init <topic>                      create the private folder and an empty brief
   check [--service a,b]             test access with one small search each
@@ -296,16 +317,23 @@ async function main() {
     service: { type: 'string' }, query: { type: 'string' }, 'max-price': { type: 'string' }, pages: { type: 'string' }, used: { type: 'boolean' },
     account: { type: 'boolean' }, 'exit-code': { type: 'boolean' }, verdict: { type: 'string' }, reason: { type: 'string' }, price: { type: 'string' },
     url: { type: 'string', multiple: true }, profile: { type: 'string' }, 'logged-in': { type: 'boolean' }, dir: { type: 'string' },
+    country: { type: 'string' }, city: { type: 'string' }, regions: { type: 'string' }, lat: { type: 'string' }, lon: { type: 'string' }, 'near-km': { type: 'string' },
   } });
   const num = v => (v === undefined ? undefined : Number(v));
   const list = o.service?.split(',');
   const print = v => console.log(JSON.stringify(v, null, 2));
   if (cmd === 'services') return print(Object.fromEntries(Object.entries(SERVICES).map(([k, s]) => [k, { transport: s.transport, secondsBetweenPages: s.paceMs / 1000 }])));
-  if (cmd === 'setup') return print(setup(o.dir));
+  if (cmd === 'setup') {
+    const at = { country: o.country?.toUpperCase(), city: o.city, regions: o.regions?.split(',').map(r => r.trim()).filter(Boolean), lat: num(o.lat), lon: num(o.lon), nearKm: num(o['near-km']) };
+    if ([at.lat, at.lon, at.nearKm].some(Number.isNaN)) throw new Error('--lat, --lon and --near-km must be numbers.');
+    const given = Object.fromEntries(Object.entries(at).filter(([, v]) => v !== undefined));
+    return print(setup(o.dir, Object.keys(given).length ? given : undefined));
+  }
   if (cmd === 'init') {
     const f = files(a);
     setup();
-    if (!fs.existsSync(f.brief)) writeJson(f.brief, BRIEF);
+    const usual = Object.entries(readJson(CONFIG, {}).alwaysCheck ?? {}).map(([name, conf]) => [name, { queries: [], ...conf }]);
+    if (!fs.existsSync(f.brief)) writeJson(f.brief, usual.length ? { ...BRIEF, services: Object.fromEntries(usual) } : BRIEF);
     return print({ brief: f.brief, requirements: path.join(f.dir, 'requirements.md'), seen: f.seen, learnings: path.join(researchDir(), 'learnings.md') });
   }
   if (cmd === 'check') {
@@ -322,7 +350,7 @@ async function main() {
   if (cmd === 'run') {
     const r = await runTopic(a, { services: list, pages: num(o.pages), account: o.account });
     const places = placesOf(readJson(files(a).brief));
-    print({ file: r.out, status: r.status, needsUser: r.needsUser, dropped: r.dropped, candidates: r.candidates.map(c => ({ ...c, place: placeOf(c, places) })).sort((x, y) => (x.place?.level ?? 99) - (y.place?.level ?? 99)).map(c => ({ key: c.key, place: c.place?.label, price: c.price, currency: c.currency, priceWas: c.priceWas, title: c.title, city: c.city, country: c.country, shipping: c.shipping, created: c.created?.slice(0, 10), photos: c.photos.length, url: c.url })) });
+    print({ file: r.out, status: r.status, needsUser: r.needsUser, notSearched: r.notSearched, dropped: r.dropped, candidates: r.candidates.map(c => ({ ...c, place: placeOf(c, places) })).sort((x, y) => (x.place?.level ?? 99) - (y.place?.level ?? 99)).map(c => ({ key: c.key, place: c.place?.label, price: c.price, currency: c.currency, priceWas: c.priceWas, title: c.title, city: c.city, country: c.country, shipping: c.shipping, created: c.created?.slice(0, 10), photos: c.photos.length, url: c.url })) });
     if (o['exit-code']) process.exitCode = r.candidates.length ? 10 : r.needsUser.length || r.status.some(s => s.status !== 'ok' && !blocked(s.status)) ? 11 : 0;
     return undefined;
   }

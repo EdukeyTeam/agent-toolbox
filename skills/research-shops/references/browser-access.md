@@ -2,7 +2,7 @@
 
 ## Setup once
 
-Allegro, Allegro Lokalnie, Amazon and Wallapop need Google Chrome and the Playwright CLI (`npm install -g @playwright/cli`). Other listed services need neither. `details` also opens any other page there, such as a forum thread, when the site refuses a plain request.
+Services marked "research window", such as Allegro, Amazon and Wallapop, need Google Chrome and the Playwright CLI (`npm install -g @playwright/cli`). Other listed services need neither. `details` also opens any other page there, such as a forum thread, when the site refuses a plain request.
 
 ## Research window (default)
 
