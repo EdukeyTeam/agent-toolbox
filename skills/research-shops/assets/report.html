@@ -160,7 +160,7 @@ function card(o, t) {
       o.comparison ? el('p', { textContent: o.comparison }) : null,
       o.included?.length ? el('p', {}, el('strong', { textContent: 'In the box: ' }), o.included.join(', ')) : null,
       o.addOns?.length ? el('p', {}, el('strong', { textContent: 'To add: ' }), o.addOns.map(a => `${a.item} (${typeof a.price === 'number' ? `${a.price} ${D.currency}` : 'price unknown'})`).join(', '),
-        typeof o.converted === 'number' ? `. Total with these: about ${Math.round(o.converted + o.addOns.reduce((s, a) => s + (typeof a.price === 'number' ? a.price : 0), 0))} ${D.currency}` : '') : null,
+        typeof o.converted === 'number' ? `. Total with these: about ${Math.round(o.converted + o.addOns.reduce((s, a) => s + (typeof a.price === 'number' ? a.price : 0), 0))} ${D.currency}${o.addOns.some(a => typeof a.price !== 'number') ? ', not counting unknown prices' : ''}` : '') : null,
       ...(Array.isArray(o.messages) ? o.messages : o.message?.text ? [{ step: 'questions', ...o.message }] : []).filter(m => m && m.text).map(m => el('details', {}, el('summary', { textContent: `${STEPS[m.step] || 'Message to the seller'} (${m.language || ''})` }), el('blockquote', { textContent: m.text }), el('button', { textContent: 'Copy message', onclick: () => copy(m.text) }))),
       el('div', { className: 'row', style: 'margin-top:12px' }, ...choose)));
 }

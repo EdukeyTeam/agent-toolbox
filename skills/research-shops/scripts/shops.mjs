@@ -354,11 +354,12 @@ function checklist(topic, key) {
   if (!o) throw new Error(`${key} is not in offers.json. Judge it first.`);
   const out = path.join(f.dir, `checklist-${photoFolder(key)}.md`);
   if (fs.existsSync(out)) return { file: out, created: false };
-  const l = o.listing, currency = readJson(f.brief)?.currency ?? l.currency ?? '', bullets = items => (items?.length ? items.map(i => `- [ ] ${i}`).join('\n') : '- (none known)');
+  const brief = readJson(f.brief) ?? {}, l = o.listing, currency = brief.currency ?? l.currency ?? '', bullets = items => (items?.length ? items.map(i => `- [ ] ${i}`).join('\n') : '- (none known)');
   const price = typeof l.price === 'number' ? `${l.price} ${l.currency ?? ''}`.trim() : 'unknown';
   const fill = { title: l.title, url: l.url, price, place: [l.city, l.region, l.country].filter(Boolean).join(', ') || 'unknown',
     seller: [l.seller?.name, l.seller?.rating && `rated ${l.seller.rating}`].filter(Boolean).join(', ') || 'see the listing',
-    total: o.addOns?.length && typeof l.price === 'number' ? `about ${Math.round(l.price + addOnTotal(o))} ${currency}` : price,
+    // Add-ons are priced in the report currency, so the listing price is converted first; without a rate the total stays unknown.
+    total: (() => { if (!o.addOns?.length) return price; const base = inCurrency(l, currency, brief.rates); return typeof base === 'number' ? `about ${Math.round(base + addOnTotal(o))} ${currency}${o.addOns.some(a => typeof a.price !== 'number') ? ', not counting unknown prices' : ''}` : `unknown: no rate from ${l.currency} to ${currency}`; })(),
     unknowns: bullets(o.unknowns), included: bullets(o.included), addOns: o.addOns?.length ? o.addOns.map(a => `- ${a.item}${typeof a.price === 'number' ? `: about ${a.price} ${currency}` : ''}${a.why ? ` (${a.why})` : ''}`).join('\n') : '- Nothing known yet.' };
   const template = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'checklist.md'), 'utf8');
   fs.writeFileSync(out, template.replace(/\{\{(\w+)\}\}/g, (_, k) => String(fill[k] ?? '')));
@@ -373,22 +374,38 @@ async function gallery(topic, manifest) {
   for (const it of items) {
     const url = it?.image;
     if (!url || local.has(url)) continue;
-    if (!/^https?:\/\//.test(url)) { local.set(url, fs.existsSync(path.join(f.dir, url)) ? url : null); if (!local.get(url)) failed.push({ image: url, reason: 'no such file' }); continue; }
+    if (!/^https?:\/\//.test(url)) {
+      // A local picture must stay inside the topic folder, also through links, so one research never shows another's photos.
+      let real = null;
+      try { real = fs.realpathSync(path.resolve(f.dir, url)); } catch {}
+      const inside = real && real.startsWith(fs.realpathSync(f.dir) + path.sep);
+      local.set(url, inside ? path.relative(f.dir, real).split(path.sep).join('/') : null);
+      if (!inside) failed.push({ image: url, reason: real ? 'outside the topic folder' : 'no such file' });
+      continue;
+    }
     const name = crypto.createHash('sha256').update(url).digest('hex').slice(0, 16), done = fs.readdirSync(dir).find(n => n.startsWith(`${name}.`));
     if (done) { local.set(url, `data/gallery/${done}`); continue; }
     try {
       const r = await fetch(url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(60000) });
       const type = r.headers.get('content-type') ?? '', size = Number(r.headers.get('content-length') ?? 0);
       if (!r.ok || !/^image\//.test(type) || size > 15e6) { failed.push({ image: url, reason: r.ok ? `not an image or too large (${type})` : `http ${r.status}` }); local.set(url, null); continue; }
-      const body = Buffer.from(await r.arrayBuffer());
-      if (body.length > 15e6) { failed.push({ image: url, reason: 'too large' }); local.set(url, null); continue; }
+      // Count bytes as they arrive: a server need not announce the size.
+      const chunks = [];
+      let bytes = 0;
+      for await (const chunk of r.body) {
+        bytes += chunk.length;
+        if (bytes > 15e6) break;
+        chunks.push(chunk);
+      }
+      if (bytes > 15e6) { failed.push({ image: url, reason: 'too large' }); local.set(url, null); continue; }
+      const body = Buffer.concat(chunks);
       const file = `${name}.${ext(type)}`;
       fs.writeFileSync(path.join(dir, file), body);
       local.set(url, `data/gallery/${file}`);
       await sleep(1000);
     } catch (e) { failed.push({ image: url, reason: e.message.slice(0, 120) }); local.set(url, null); }
   }
-  const out = path.join(f.dir, manifest.file ?? 'gallery.html');
+  const out = path.join(f.dir, 'gallery.html');
   fs.writeFileSync(out, toGallery(manifest, it => local.get(it.image) ?? null));
   return { html: out, pictures: [...local.values()].filter(Boolean).length, failed };
 }

@@ -540,14 +540,21 @@ test('checklist and gallery write their pages and never overwrite an edited chec
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'research-shops-')), dir = path.join(home, 'scopes');
   const env = { ...process.env, RESEARCH_SHOPS_HOME: home };
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
-  const server = require('node:http').createServer((req, res) => (req.url === '/a.png' ? res.writeHead(200, { 'content-type': 'image/png' }).end(png) : res.writeHead(404).end()));
+  const server = require('node:http').createServer((req, res) => {
+    if (req.url === '/a.png') return res.writeHead(200, { 'content-type': 'image/png' }).end(png);
+    // A big picture sent without a size, so only counting the bytes can stop it.
+    if (req.url === '/huge.png') { res.writeHead(200, { 'content-type': 'image/png' }); for (let i = 0; i < 17; i++) res.write(Buffer.alloc(1e6)); return res.end(); }
+    return res.writeHead(404).end();
+  });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const node = (...args) => new Promise(resolve => { const c = require('node:child_process').spawn(process.execPath, [shops, ...args], { env }); let out = '', err = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { err += d; }); c.on('close', status => resolve({ status, out, err })); });
   try {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'brief.json'), JSON.stringify({ currency: 'EUR', criteria: CRITERIA }));
-    fs.writeFileSync(path.join(dir, 'offers.json'), JSON.stringify({ offers: { 'olx.pt:1': { ...OFFER, unknowns: ['Lens clean?'], included: ['Case'], addOns: [{ item: 'Barlow', price: 40, why: 'for planets' }] } } }));
+    const pln = { ...OFFER.listing, price: 400, currency: 'PLN' }, addOns = [{ item: 'Barlow', price: 40, why: 'for planets' }];
+    fs.writeFileSync(path.join(dir, 'offers.json'), JSON.stringify({ offers: { 'olx.pt:1': { ...OFFER, unknowns: ['Lens clean?'], included: ['Case'], addOns },
+      'olx.pl:2': { ...OFFER, listing: pln, addOns }, 'olx.pl:3': { ...OFFER, listing: { ...pln, currency: 'CZK' }, addOns: [...addOns, { item: 'Adapter', price: null }] } } }));
     const first = JSON.parse((await node('checklist', 'scopes', 'olx.pt:1')).out);
     const text = fs.readFileSync(first.file, 'utf8');
     for (const part of ['# Before you buy: Scope', 'about 140 EUR', '- [ ] Lens clean?', '- [ ] Case', '- Barlow: about 40 EUR (for planets)']) assert.ok(text.includes(part), part);
@@ -555,11 +562,20 @@ test('checklist and gallery write their pages and never overwrite an edited chec
     assert.equal(JSON.parse((await node('checklist', 'scopes', 'olx.pt:1')).out).created, false);
     assert.equal(fs.readFileSync(first.file, 'utf8'), 'edited');
     assert.match((await node('checklist', 'scopes', 'olx.pt:9')).err, /not in offers\.json/);
+    // Add-ons are in the report currency, so the listing price is converted first, or the total stays unknown.
+    fs.writeFileSync(path.join(dir, 'brief.json'), JSON.stringify({ currency: 'EUR', rates: { PLN: 0.25 }, criteria: CRITERIA }));
+    assert.match(fs.readFileSync(JSON.parse((await node('checklist', 'scopes', 'olx.pl:2')).out).file, 'utf8'), /Total with the extras you need: about 140 EUR/);
+    assert.match(fs.readFileSync(JSON.parse((await node('checklist', 'scopes', 'olx.pl:3')).out).file, 'utf8'), /unknown: no rate from CZK to EUR/);
+    fs.mkdirSync(path.join(home, 'other', 'data', 'photos'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'other', 'data', 'photos', 'private.jpg'), png);
     const manifest = path.join(home, 'gallery.json');
     fs.writeFileSync(manifest, JSON.stringify({ title: 'Scopes <script>', columns: ['60 mm', '150 mm'], sections: [{ title: 'Moon', rows: [{ label: 'Low, 20-50x',
-      cells: [[{ image: `${base}/a.png`, caption: 'Tasco & co', setting: '40x', kind: 'Phone, single shot', source: 'javascript:alert(1)' }], [{ image: `${base}/gone.png`, caption: 'Heritage', source: 'https://example.com/p' }]] }] }] }));
+      cells: [[{ image: `${base}/a.png`, caption: 'Tasco & co', setting: '40x', kind: 'Phone, single shot', source: 'javascript:alert(1)' }], [{ image: `${base}/gone.png`, caption: 'Heritage', source: 'https://example.com/p' }]] },
+      { label: 'Other', cells: [[{ image: '../other/data/photos/private.jpg', caption: 'Another research' }], [{ image: `${base}/huge.png`, caption: 'Too big' }]] }] }], file: 'offers.json' }));
     const g = JSON.parse((await node('gallery', 'scopes', manifest)).out);
-    assert.deepEqual([g.pictures, g.failed.map(f => f.reason)], [1, ['http 404']]);
+    assert.deepEqual([g.pictures, g.failed.map(f => f.reason)], [1, ['http 404', 'outside the topic folder', 'too large']]);
+    assert.equal(path.basename(g.html), 'gallery.html');
+    assert.ok(fs.readFileSync(path.join(dir, 'offers.json'), 'utf8').startsWith('{'), 'a manifest cannot choose the output file');
     const html = fs.readFileSync(g.html, 'utf8');
     assert.ok(!html.includes('<script'), 'text is escaped and the page has no scripts');
     assert.match(html, /<img src="data\/gallery\/[0-9a-f]{16}\.png"/);
