@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan or publish an immutable pinned release. Mutations are CI/main-only."""
+"""Plan a build, check a pull request, report the release state, or publish an immutable pinned release. Only main can publish."""
 
 from __future__ import annotations
 
@@ -36,6 +36,29 @@ def api(repository, endpoint, *, data=None, missing=False):
         raise ValueError(f"GitHub {endpoint} failed with HTTP {code}; refusing to assume absence") from exc
 
 
+WORKFLOW = "release-legacy-tools.yml"
+
+
+def complete(policy, release):
+    """Raise unless the release is neither a draft nor a prerelease and has every required asset."""
+    if release.get("draft") or release.get("prerelease"):
+        raise ValueError("an existing draft/prerelease occupies this tag; inspect it for recovery, never overwrite")
+    required = {policy["release_manifest"], "SHA256SUMS", *(item["archive"] for item in policy["platforms"].values())}
+    available = {asset["name"] for asset in release.get("assets", []) if asset.get("state") == "uploaded"}
+    if not required <= available:
+        raise ValueError("existing published release lacks required assets; never overwrite it, inspect recovery or bump the version")
+
+
+def gh_api(repository, endpoint):
+    # `status` runs on a developer machine, where gh holds the login and GH_TOKEN is rarely exported.
+    result = subprocess.run(["gh", "api", f"repos/{repository}/{endpoint}"], capture_output=True, text=True)
+    if result.returncode == 0:
+        return json.loads(result.stdout)
+    if "HTTP 404" in result.stderr:
+        return None
+    raise ValueError(f"GitHub {endpoint} failed: {' '.join(result.stderr.split())[:300]}; refusing to assume absence")
+
+
 def main_source(root, source):
     # Full history is fetched. Do not accept feature-branch/tag dispatches.
     if os.environ.get("GITHUB_REF") != "refs/heads/main" or os.environ.get("GITHUB_EVENT_NAME") not in ("push", "workflow_dispatch"):
@@ -62,12 +85,7 @@ def plan(root=ROOT, requested=""):
     repository, tag = policy["repository"], policy["release_tag"]
     release = api(repository, f"releases/tags/{tag}", missing=True)
     if release is not None:
-        if release.get("draft") or release.get("prerelease"):
-            raise ValueError("an existing draft/prerelease occupies this tag; inspect it for recovery, never overwrite")
-        required = {policy["release_manifest"], "SHA256SUMS", *(item["archive"] for item in policy["platforms"].values())}
-        available = {asset["name"] for asset in release.get("assets", []) if asset.get("state") == "uploaded"}
-        if not required <= available:
-            raise ValueError("existing published release lacks required assets; never overwrite it, inspect recovery or bump the version")
+        complete(policy, release)
         existing = api(repository, f"git/ref/tags/{tag}")
         source = tag_source(root, tag, existing)
         contract.validate(root, source)
@@ -82,6 +100,50 @@ def plan(root=ROOT, requested=""):
         if contract.changed_inputs(root, source, "HEAD"):
             raise ValueError("existing tag has different release inputs; never move it, bump the pinned version")
     return {"release_tag": tag, "source_commit": source, "build": "true", "reason": "pinned release is missing"}
+
+
+def plan_pull_request(root=ROOT):
+    # A pull request gets the same build as main when the release it pins is missing, so a
+    # failing build is seen before the pin reaches main. It reads and selects; it never mutates.
+    if os.environ.get("GITHUB_EVENT_NAME") != "pull_request" or not os.environ.get("GITHUB_REF", "").startswith("refs/pull/"):
+        raise ValueError("pull-request planning is only allowed for pull_request events")
+    policy = contract.validate(root)
+    tag = policy["release_tag"]
+    if policy["repository"] != os.environ["GITHUB_REPOSITORY"]:
+        # A pull request inside a fork cannot release, so nothing is checked there.
+        return {"release_tag": tag, "source_commit": "", "build": "false", "reason": "pull request is not in the distribution repository"}
+    source = contract.git(root, "rev-parse", "HEAD^{commit}")
+    release = api(policy["repository"], f"releases/tags/{tag}", missing=True)
+    if release is not None:
+        complete(policy, release)
+        return {"release_tag": tag, "source_commit": source, "build": "false", "reason": "release already published"}
+    return {"release_tag": tag, "source_commit": source, "build": "true", "reason": "pinned release is missing on this pull request"}
+
+
+def status(root=ROOT):
+    """Read-only answer for whoever changes a pin: is its release complete, and how did the last release run on main end?"""
+    policy = contract.validate(root)
+    tag = policy["release_tag"]
+    result = {"release_tag": tag, "ok": False, "next": ""}
+    release = gh_api(policy["repository"], f"releases/tags/{tag}")
+    if release is None:
+        result["next"] = "the pinned release is not published: wait for the 'Release legacy native tools' run on main, or fix it"
+        return result
+    try:
+        complete(policy, release)
+    except ValueError as exc:
+        result["next"] = str(exc)
+        return result
+    runs = gh_api(policy["repository"], f"actions/workflows/{WORKFLOW}/runs?branch=main&per_page=1")
+    last = ((runs or {}).get("workflow_runs") or [{}])[0]
+    result["last_main_run"] = {key: last.get(key) for key in ("status", "conclusion", "html_url")}
+    if last.get("status") != "completed":
+        result["next"] = "no run of the release workflow on main was found" if not last else "the release run on main is still queued or running: run this again when it has finished"
+    elif last.get("conclusion") != "success":
+        result["next"] = "the release run on main failed: fix it before other work (docs/ci.md, Automatic native releases)"
+    else:
+        result.update(ok=True, next="published and complete; nothing to do")
+    return result
 
 
 def publish(root, assets, source):
@@ -113,7 +175,7 @@ def publish(root, assets, source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("plan", "publish"))
+    parser.add_argument("command", choices=("plan", "plan-pr", "status", "publish"))
     parser.add_argument("--requested-tag", default="")
     parser.add_argument("--assets", type=Path)
     parser.add_argument("--source")
@@ -123,9 +185,15 @@ def main():
             if not args.assets or not args.source:
                 raise ValueError("publish requires --assets and --source")
             result = publish(ROOT, args.assets, args.source)
+        elif args.command == "plan-pr":
+            result = plan_pull_request(ROOT)
+        elif args.command == "status":
+            result = status(ROOT)
         else:
             result = plan(requested=args.requested_tag)
         print(json.dumps(result, sort_keys=True))
+        if args.command == "status" and not result["ok"]:
+            parser.exit(1)
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 for key in ("release_tag", "source_commit", "build"):
