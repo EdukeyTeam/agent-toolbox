@@ -492,3 +492,25 @@ test('an unknown shop gives price and stock from its product data', async () => 
   assert.equal(parseProduct(page({ price: 5 })).active, null);
   assert.equal(parseProduct('<html></html>'), null);
 });
+
+test('judge names replaced scores and offers whose difference a new pass evened out', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'research-shops-')), dir = path.join(home, 'scopes'), input = path.join(home, 'in.json');
+  const env = { ...process.env, RESEARCH_SHOPS_HOME: home };
+  const judge = offers => { fs.writeFileSync(input, JSON.stringify({ offers })); const r = spawnSync(process.execPath, [shops, 'judge', 'scopes', input], { env, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout); };
+  const quality = (key, score) => ({ key, scores: { quality: { score, why: 'maker review', basis: 'https://forum.example/1' } } });
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'brief.json'), JSON.stringify({ currency: 'EUR', criteria: CRITERIA }));
+    const first = judge([1, 2, 3].map(n => ({ ...OFFER, key: `olx.pt:${n}`, scores: { ...OFFER.scores, quality: { score: [7, 6.5, 5][n - 1], why: 'specification', basis: 'listing' } } })));
+    assert.equal(first.replaced, undefined);
+    const second = judge([quality('olx.pt:1', 6), quality('olx.pt:2', 6), quality('olx.pt:3', 5)]);
+    assert.deepEqual(second.replaced, [{ key: 'olx.pt:1', criterion: 'quality', was: 7, now: 6 }, { key: 'olx.pt:2', criterion: 'quality', was: 6.5, now: 6 }]);
+    assert.deepEqual(second.evened, ['quality: olx.pt:1 7, olx.pt:2 6.5 -> all 6']);
+    assert.match(second.check, /specifications/);
+    // A pass that moves one offer onto another's score, sent or left alone, is a tie too.
+    const third = judge([quality('olx.pt:1', 5)]);
+    assert.deepEqual(third.evened, ['quality: olx.pt:1 6, olx.pt:3 5 -> all 5']);
+    assert.deepEqual(judge([quality('olx.pt:2', 5), quality('olx.pt:3', 5)]).evened, ['quality: olx.pt:1 5, olx.pt:2 6, olx.pt:3 5 -> all 5']);
+    assert.equal(judge([quality('olx.pt:1', 5)]).evened, undefined);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
