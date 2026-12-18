@@ -22,6 +22,7 @@ The script also keeps these out of the report and says so: an unknown maker or m
 Most wrong reports come from sentences that sound like facts and were never checked.
 
 - Claims about what an item can or cannot do, such as "does not fit", "phone only" or "no spare parts", need a source for that exact model. Parts that look limiting can often be replaced or unscrewed. Without a source, write it as a question under `unknowns` and use `assumption`.
+- Results from another agent are leads too: open every link before you pass it on, and see [delegating research](delegation.md) for how to brief them.
 - A search summary is a lead. Open the page it names with `details <url>`, which uses Chrome when a plain request is refused; when you cannot, say that the claim comes from a summary.
 - Look at each accessory at full size and read its marking before you count or name it.
 - Read what the user already has, such as earlier research, and check both it and your own claim when they disagree.
@@ -96,7 +97,13 @@ Write a JSON file and run `judge <topic> <file>`. It merges into `offers.json`, 
     },
     "pros": [], "cons": [], "unknowns": [],
     "comparison": "Against the one the user is considering.",
-    "message": { "language": "PT", "text": "Ready to paste." }
+    "included": ["what comes with it, as the listing or photos show"],
+    "addOns": [{ "item": "what the user must add for their goal", "price": 40, "why": "reason" }],
+    "messages": [
+      { "step": "availability", "language": "PT", "text": "Is it still available?" },
+      { "step": "questions", "language": "PT", "text": "What you could not see." },
+      { "step": "offer", "language": "PT", "text": "Only after the answers." }
+    ]
   }]
 }
 ```
@@ -107,6 +114,9 @@ Write a JSON file and run `judge <topic> <file>`. It merges into `offers.json`, 
 - A score is 0 to 10. Use `null` when you do not know. The script calculates the total and counts an unknown as 4, so never guess to fill a gap.
 - `basis` says how you know it: `photo`, `listing`, `offers` (the other offers in this research), `user`, the https address of a source you read, or `assumption`. The report marks an assumption as not confirmed.
 - Score `price` against the market only. The script then compares it with the other offers in the report, so a good deal that is also the most expensive choice gets a middle score.
+- `included` and `addOns` show the real cost: what the item does with only what is in the box, what the user must add for their goal, and the total. Price add-ons in the report currency; use `null` when the price is unknown.
+- `messages` go in steps: `availability` first, `questions` once it is confirmed, and `offer` only after the answers. Never negotiate before the seller confirms the item is still for sale. The older single `message` still works and is shown as questions.
+- Put the date the user needs the item by in `brief.json` as `neededBy`; the report shows it, and an offer that cannot arrive in time is a `reject`.
 - For an offer found by hand, give `listing` with `title`, `url`, `price`, `delivery` when it is extra, `currency`, `city`, `country`, `shipping`, `created` (YYYY-MM-DD) and `service`.
 
 ## Verify
@@ -130,3 +140,28 @@ Read the output, also when nothing changed, and compare your own sentences with 
 Open the HTML file once and check it before handing it over. Give the user both links. Never edit either file by hand: the next `report` overwrites them.
 
 The HTML file loads photos from `data/photos` beside it, so move or share the whole topic folder.
+
+## Gallery
+
+`gallery <topic> <manifest.json>` writes `gallery.html` beside the report: real examples of what each option gives, side by side at the same settings, such as photos through two telescopes at the same magnification or sample shots from two cameras at the same focal length. It downloads each picture once into `data/gallery/` and keeps pages that refuse the download as cards without a picture.
+
+```json
+{
+  "title": "What to expect: 60 mm refractor or 150 mm reflector",
+  "intro": ["Each row compares the same magnification.", "Photos belong to their authors; for private viewing only."],
+  "columns": ["60 mm refractor", "150 mm reflector"],
+  "empty": "No example at this setting",
+  "sections": [{
+    "title": "Jupiter", "note": "What the eye sees compared with the photos.",
+    "rows": [{ "label": "Medium, 50-100x",
+      "cells": [
+        [{ "image": "https://example.com/a.jpg", "caption": "Tasco 60/800", "setting": "80x", "kind": "Phone, single shot", "author": "name", "source": "https://example.com/post" }],
+        []
+      ] }]
+  }]
+}
+```
+
+- One row per setting. A comparison of different settings side by side misleads; leave a cell empty instead.
+- Label processed or stacked images: they look better than the eye or a single shot.
+- `image` is an https address or a file inside the topic folder. Look at every picture before it goes in.

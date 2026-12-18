@@ -514,3 +514,77 @@ test('judge names replaced scores and offers whose difference a new pass evened 
     assert.equal(judge([quality('olx.pt:1', 5)]).evened, undefined);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+test('details lists a page\'s links, absolute and once each, for agents without a search tool', async () => {
+  const { pageLinks, parsePage } = await load();
+  const html = '<a href="/topic/1#post-2">First <b>thread</b></a><a href="/topic/1">First thread</a><a href="mailto:x@y.z">mail</a><a href="javascript:void(0)">js</a><a href="https://other.example/p?q=1">Other</a>';
+  assert.deepEqual(pageLinks(html, 'https://forum.example/search?q=x'), [{ href: 'https://forum.example/topic/1', text: 'First thread' }, { href: 'https://other.example/p?q=1', text: 'Other' }]);
+  assert.equal(parsePage(html, 'https://forum.example/').links.length, 2);
+});
+
+test('the report shows what is in the box, what to add with the total, staged messages and the deadline', async () => {
+  const { toMarkdown, rank, problems } = await import(`file://${scripts}/report.mjs`);
+  const offer = { ...OFFER, converted: 100, included: ['Two eyepieces'], addOns: [{ item: 'Barlow lens', price: 40 }, { item: 'Phone adapter', price: null }],
+    messages: [{ step: 'availability', language: 'EN', text: 'Is it still available?' }, { step: 'offer', language: 'EN', text: 'Would you take 90?' }] };
+  const md = toMarkdown({ topic: 't', title: 't', generated: 'x', currency: 'EUR', neededBy: '2026-12-24', criteria: CRITERIA, offers: rank([offer], CRITERIA) });
+  assert.match(md, /Needed by 2026-12-24/);
+  assert.match(md, /In the box: Two eyepieces/);
+  assert.match(md, /To add: Barlow lens \(40 EUR\); Phone adapter \(price unknown\)\. Total with these: 140 EUR, not counting unknown prices\./);
+  assert.match(md, /Message 1, Is it still available\?[\s\S]*> Is it still available\?[\s\S]*Message 3, Price offer, only after the answers/);
+  assert.match(toMarkdown({ topic: 't', title: 't', generated: 'x', currency: 'EUR', criteria: CRITERIA, offers: rank([{ ...OFFER, message: { language: 'PT', text: 'Olá' } }], CRITERIA) }), /Message 2, Questions about it \(PT\)/);
+  const bad = problems({ ...OFFER, messages: [{ step: 'haggle', text: 'x' }], addOns: [{ item: '', price: 'cheap' }], included: 'box' }, CRITERIA, 1).join('\n');
+  for (const word of ['messages', 'addOns', 'included']) assert.match(bad, new RegExp(word));
+});
+
+test('checklist and gallery write their pages and never overwrite an edited checklist', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'research-shops-')), dir = path.join(home, 'scopes');
+  const env = { ...process.env, RESEARCH_SHOPS_HOME: home };
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const server = require('node:http').createServer((req, res) => {
+    if (req.url === '/a.png') return res.writeHead(200, { 'content-type': 'image/png' }).end(png);
+    // A big picture sent without a size, so only counting the bytes can stop it.
+    if (req.url === '/huge.png') { res.writeHead(200, { 'content-type': 'image/png' }); for (let i = 0; i < 17; i++) res.write(Buffer.alloc(1e6)); return res.end(); }
+    return res.writeHead(404).end();
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const node = (...args) => new Promise(resolve => { const c = require('node:child_process').spawn(process.execPath, [shops, ...args], { env }); let out = '', err = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { err += d; }); c.on('close', status => resolve({ status, out, err })); });
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'brief.json'), JSON.stringify({ currency: 'EUR', criteria: CRITERIA }));
+    const pln = { ...OFFER.listing, price: 400, currency: 'PLN' }, addOns = [{ item: 'Barlow', price: 40, why: 'for planets' }];
+    fs.writeFileSync(path.join(dir, 'offers.json'), JSON.stringify({ offers: { 'olx.pt:1': { ...OFFER, unknowns: ['Lens clean?'], included: ['Case'], addOns },
+      'olx.pl:2': { ...OFFER, listing: pln, addOns }, 'olx.pl:3': { ...OFFER, listing: { ...pln, currency: 'CZK' }, addOns: [...addOns, { item: 'Adapter', price: null }] } } }));
+    const first = JSON.parse((await node('checklist', 'scopes', 'olx.pt:1')).out);
+    const text = fs.readFileSync(first.file, 'utf8');
+    for (const part of ['# Before you buy: Scope', 'about 140 EUR', '- [ ] Lens clean?', '- [ ] Case', '- Barlow: about 40 EUR (for planets)']) assert.ok(text.includes(part), part);
+    fs.writeFileSync(first.file, 'edited');
+    assert.equal(JSON.parse((await node('checklist', 'scopes', 'olx.pt:1')).out).created, false);
+    assert.equal(fs.readFileSync(first.file, 'utf8'), 'edited');
+    assert.match((await node('checklist', 'scopes', 'olx.pt:9')).err, /not in offers\.json/);
+    // Add-ons are in the report currency, so the listing price is converted first, or the total stays unknown.
+    fs.writeFileSync(path.join(dir, 'brief.json'), JSON.stringify({ currency: 'EUR', rates: { PLN: 0.25 }, criteria: CRITERIA }));
+    assert.match(fs.readFileSync(JSON.parse((await node('checklist', 'scopes', 'olx.pl:2')).out).file, 'utf8'), /Total with the extras you need: about 140 EUR/);
+    assert.match(fs.readFileSync(JSON.parse((await node('checklist', 'scopes', 'olx.pl:3')).out).file, 'utf8'), /unknown: no rate from CZK to EUR/);
+    fs.mkdirSync(path.join(home, 'other', 'data', 'photos'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'other', 'data', 'photos', 'private.jpg'), png);
+    const manifest = path.join(home, 'gallery.json');
+    fs.writeFileSync(manifest, JSON.stringify({ title: 'Scopes <script>', columns: ['60 mm', '150 mm'], sections: [{ title: 'Moon', rows: [{ label: 'Low, 20-50x',
+      cells: [[{ image: `${base}/a.png`, caption: 'Tasco & co', setting: '40x', kind: 'Phone, single shot', source: 'javascript:alert(1)' }], [{ image: `${base}/gone.png`, caption: 'Heritage', source: 'https://example.com/p' }]] },
+      { label: 'Other', cells: [[{ image: '../other/data/photos/private.jpg', caption: 'Another research' }], [{ image: `${base}/huge.png`, caption: 'Too big' }]] }] }], file: 'offers.json' }));
+    const g = JSON.parse((await node('gallery', 'scopes', manifest)).out);
+    assert.deepEqual([g.pictures, g.failed.map(f => f.reason)], [1, ['http 404', 'outside the topic folder', 'too large']]);
+    assert.equal(path.basename(g.html), 'gallery.html');
+    assert.ok(fs.readFileSync(path.join(dir, 'offers.json'), 'utf8').startsWith('{'), 'a manifest cannot choose the output file');
+    const html = fs.readFileSync(g.html, 'utf8');
+    assert.ok(!html.includes('<script'), 'text is escaped and the page has no scripts');
+    assert.match(html, /<img src="data\/gallery\/[0-9a-f]{16}\.png"/);
+    assert.ok(!html.includes('javascript:'), 'only http links');
+    assert.match(html, /No picture[\s\S]*Heritage[\s\S]*href="https:\/\/example\.com\/p"/);
+  } finally { server.close(); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('every item-type file is linked from the interview guide', () => {
+  const refs = path.join(scripts, '..', 'references'), text = fs.readFileSync(path.join(refs, 'interview.md'), 'utf8');
+  for (const file of fs.readdirSync(path.join(refs, 'items'))) assert.ok(text.includes(`(items/${file})`), file);
+});
