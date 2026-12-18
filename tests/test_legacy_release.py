@@ -197,6 +197,95 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(result["build"], "true")
         self.assertTrue(all(not call.kwargs.get("data") for call in api.call_args_list))
 
+    def test_pull_request_builds_a_missing_release_and_only_reads(self):
+        with patch.dict(os.environ, {"GITHUB_REF": "refs/pull/7/merge", "GITHUB_EVENT_NAME": "pull_request"}), patch.object(release, "api", return_value=None) as api:
+            result = release.plan_pull_request(self.root)
+        self.assertEqual(result, {"release_tag": "legacy-tools-v0.3.0", "source_commit": self.base, "build": "true", "reason": "pinned release is missing on this pull request"})
+        api.assert_called_once_with("owner/repo", "releases/tags/legacy-tools-v0.3.0", missing=True)
+        self.assertFalse(api.call_args.kwargs.get("data"))
+
+    def test_pull_request_skips_a_published_release_and_never_plans_main(self):
+        with patch.dict(os.environ, {"GITHUB_REF": "refs/pull/7/merge", "GITHUB_EVENT_NAME": "pull_request"}), patch.object(release, "api", return_value=self.published_release()):
+            result = release.plan_pull_request(self.root)
+        self.assertEqual((result["build"], result["source_commit"]), ("false", self.base))
+        # The main planner still refuses a pull request, so nothing can publish from one.
+        with patch.dict(os.environ, {"GITHUB_REF": "refs/pull/7/merge", "GITHUB_EVENT_NAME": "pull_request"}), patch.object(release, "api") as api:
+            with self.assertRaisesRegex(ValueError, "only allowed"):
+                release.plan(self.root)
+            api.assert_not_called()
+        # The pull request planner is refused wherever main is planned.
+        for ref, event in (("refs/heads/main", "push"), ("refs/heads/main", "workflow_dispatch"), ("refs/heads/feature", "pull_request")):
+            with patch.dict(os.environ, {"GITHUB_REF": ref, "GITHUB_EVENT_NAME": event}), patch.object(release, "api") as api:
+                with self.assertRaisesRegex(ValueError, "only allowed for pull_request"):
+                    release.plan_pull_request(self.root)
+                api.assert_not_called()
+
+    def test_pull_request_refuses_an_incomplete_release_and_skips_a_fork(self):
+        env = {"GITHUB_REF": "refs/pull/7/merge", "GITHUB_EVENT_NAME": "pull_request"}
+        with patch.dict(os.environ, env), patch.object(release, "api", return_value={"assets": []}):
+            with self.assertRaisesRegex(ValueError, "lacks required assets"):
+                release.plan_pull_request(self.root)
+        with patch.dict(os.environ, {**env, "GITHUB_REPOSITORY": "someone/fork"}), patch.object(release, "api") as api:
+            result = release.plan_pull_request(self.root)
+        self.assertEqual(result["build"], "false")
+        api.assert_not_called()
+
+    def main_run(self, conclusion="success", status="completed", event="push", repo="owner/repo"):
+        return {"event": event, "status": status, "conclusion": conclusion, "html_url": "https://example.invalid/run",
+                "head_repository": {"full_name": repo}}
+
+    def test_status_is_ok_only_for_a_complete_release_and_a_successful_main_run(self):
+        runs = {"workflow_runs": [self.main_run()]}
+        with patch.object(release, "gh_api", side_effect=[runs, self.published_release()]) as api:
+            result = release.status(self.root)
+        self.assertEqual((result["ok"], result["last_main_run"]["conclusion"]), (True, "success"))
+        self.assertEqual([call.args for call in api.call_args_list], [
+            ("owner/repo", "actions/workflows/release-legacy-tools.yml/runs?branch=main&per_page=30"), ("owner/repo", "releases/tags/legacy-tools-v0.3.0")])
+        cases = [
+            ({"workflow_runs": [self.main_run("failure")]}, None, "not published; the release run on main failed"),
+            ({"workflow_runs": [self.main_run()]}, None, "not published; the last release run on main succeeded without it"),
+            ({"workflow_runs": [self.main_run(None, "in_progress")]}, self.published_release(), "still queued or running"),
+            ({"workflow_runs": [self.main_run("failure")]}, self.published_release(), "failed"),
+            ({"workflow_runs": []}, self.published_release(), "no release run on main"),
+            ({"workflow_runs": [self.main_run()]}, {**self.published_release(), "assets": []}, "lacks required assets"),
+            ({"workflow_runs": [self.main_run()]}, {**self.published_release(), "draft": True}, "draft"),
+        ]
+        for runs, release_json, expected in cases:
+            with self.subTest(expected=expected), patch.object(release, "gh_api", side_effect=[runs, release_json]):
+                result = release.status(self.root)
+            self.assertEqual(result["ok"], False)
+            self.assertIn(expected, result["next"])
+
+    def test_status_ignores_pull_request_runs_and_fork_runs_named_main(self):
+        # A green pull request from a fork's main must not hide a failed main run, and the reverse.
+        for first, real, ok in (("success", "failure", False), ("failure", "success", True)):
+            runs = {"workflow_runs": [self.main_run(first, event="pull_request", repo="someone/fork"),
+                                      self.main_run(first, event="push", repo="someone/fork"), self.main_run(real)]}
+            with self.subTest(first=first), patch.object(release, "gh_api", side_effect=[runs, self.published_release()]):
+                result = release.status(self.root)
+            self.assertEqual((result["ok"], result["last_main_run"]["conclusion"]), (ok, real))
+
+    def test_status_command_exits_with_its_answer_and_writes_no_workflow_output(self):
+        for ok, code in ((True, 0), (False, 1)):
+            with tempfile.NamedTemporaryFile("r", suffix=".out") as output, self.subTest(ok=ok), \
+                    patch.dict(os.environ, {"GITHUB_OUTPUT": output.name}), patch.object(release, "status", return_value={"ok": ok, "release_tag": "t"}), \
+                    patch("sys.argv", ["legacy-release.py", "status"]), patch("sys.stdout", io.StringIO()):
+                with self.assertRaises(SystemExit) as exit_:
+                    release.main()
+                self.assertEqual((exit_.exception.code, output.read()), (code, ""))
+
+    def test_status_reads_through_gh_and_treats_only_a_404_as_missing(self):
+        ok = subprocess.CompletedProcess(["gh"], 0, json.dumps({"a": 1}), "")
+        with patch.object(release.subprocess, "run", return_value=ok) as run:
+            self.assertEqual(release.gh_api("owner/repo", "releases/tags/x"), {"a": 1})
+            self.assertEqual(run.call_args.args[0], ["gh", "api", "repos/owner/repo/releases/tags/x"])
+        with patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess(["gh"], 1, "", "gh: Not Found (HTTP 404)")):
+            self.assertIsNone(release.gh_api("owner/repo", "releases/tags/x"))
+        for stderr in ("gh: HTTP 401: Bad credentials", "gh: dial tcp: connection refused"):
+            with patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess(["gh"], 1, "", stderr)):
+                with self.assertRaisesRegex(ValueError, "refusing to assume absence"):
+                    release.gh_api("owner/repo", "releases/tags/x")
+
     def published_release(self):
         names = [self.policy["release_manifest"], "SHA256SUMS", *(item["archive"] for item in self.policy["platforms"].values())]
         return {"draft": False, "prerelease": False, "assets": [{"name": name, "state": "uploaded"} for name in names]}

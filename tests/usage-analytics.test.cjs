@@ -13,7 +13,8 @@ test('offline dashboard inline JavaScript compiles, including Unicode escaping',
 });
 
 function dashboardSource() {
-  return fs.readFileSync(path.resolve(__dirname, '../skills/agent-usage-analytics/assets/dashboard.html'), 'utf8');
+  // A Windows checkout has CRLF line endings, and some anchors below contain "\n\n".
+  return fs.readFileSync(path.resolve(__dirname, '../skills/agent-usage-analytics/assets/dashboard.html'), 'utf8').replace(/\r\n/g, '\n');
 }
 
 // Loads the pure context-grid helpers from the dashboard without a DOM.

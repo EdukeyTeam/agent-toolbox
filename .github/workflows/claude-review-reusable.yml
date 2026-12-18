@@ -576,11 +576,14 @@ jobs:
           # default branch's regular files, or delete it where the default branch has none.
           # Root copies are restored by the action. Diffs compare commits, so Claude still
           # reviews the PR's versions with git show.
-          mapfile -d '' instruction_paths < <(find . \( -path ./.git -o -path ./.claude-review \) -prune \
+          # Bash 3.2 (macOS, where the test suite also runs this step) has no array-reading builtin.
+          # The "+..." form also keeps an empty list legal under set -u in bash 3.2.
+          instruction_paths=()
+          while IFS= read -r -d '' found; do instruction_paths+=("$found"); done < <(find . \( -path ./.git -o -path ./.claude-review \) -prune \
             -o -name .claude -type d -prune -print0 \
             -o \( -name CLAUDE.md -o -name CLAUDE.local.md -o -name AGENTS.md -o -name .mcp.json \) -print0)
           instructions=''
-          for path in "${instruction_paths[@]}"; do
+          for path in ${instruction_paths[@]+"${instruction_paths[@]}"}; do
             rel=${path#./}
             [[ "$rel" == */* ]] || continue
             rm -rf -- "$rel"

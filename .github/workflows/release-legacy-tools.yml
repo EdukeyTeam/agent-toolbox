@@ -20,9 +20,10 @@ permissions:
   contents: read
 
 concurrency:
-  # Do not let a queued newer main version displace an older version's build.
+  # On main, do not let a queued newer version displace an older version's build.
+  # On a pull request, a new push replaces the older build of the same request.
   group: legacy-tools-release-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   contract:
@@ -61,7 +62,9 @@ jobs:
 
   plan:
     needs: contract
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # A pull request whose pinned release is not published yet gets the same build as main,
+    # so a failing build is seen before the pin reaches main. Only main publishes.
+    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -82,7 +85,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_TAG: ${{ inputs.release_tag }}
-        run: python scripts/legacy-release.py plan --requested-tag "$REQUESTED_TAG"
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            python scripts/legacy-release.py plan-pr
+          else
+            python scripts/legacy-release.py plan --requested-tag "$REQUESTED_TAG"
+          fi
 
   build:
     needs: plan
@@ -105,6 +113,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          # The commit the plan job validated: on a pull request its merge commit (github.sha), pinned so
+          # that a move of main while the matrix waits for runners cannot change the tree.
           ref: ${{ needs.plan.outputs.source_commit }}
           persist-credentials: false
       - uses: actions/setup-node@v7
@@ -166,7 +176,10 @@ jobs:
         run: python scripts/create-legacy-release-manifest.py prepare --artifact-dir "${{ runner.temp }}/legacy-artifacts" --output-dir "${{ runner.temp }}/legacy-release" --source-commit "${{ steps.identity.outputs.source_commit }}" --ci-run-head-commit "${{ github.sha }}" --ci-run-id "${{ github.run_id }}"
       - name: Verify consumer install and receipt in an isolated user cache
         run: python skills/legacy-codebase-workflows/scripts/setup_native.py install --local-package "${{ runner.temp }}/legacy-release" --cache-dir "${{ runner.temp }}/legacy-consumer-cache" --expected-source "${{ steps.identity.outputs.source_commit }}"
+      # A pull request keeps no release artifacts: test-native.yml retains its own, and a CI index must
+      # name the pull request's head commit, not its merge commit.
       - name: Retain reviewable packages, manifests and checksums
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: legacy-tools-${{ matrix.os }}

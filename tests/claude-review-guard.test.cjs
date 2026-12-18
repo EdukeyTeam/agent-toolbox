@@ -58,7 +58,7 @@ const blocked = cmd => guardRefuses(cmd);
 const allowed = cmd => allowRe.some(re => re.test(cmd)) && !ruleDenied(cmd) && !guardRefuses(cmd);
 
 // ---- A throwaway repository to measure what git really does ----
-let root, repo, outside, order, patterns, written, marker, prog;
+let root, repo, outside, empty, order, patterns, written, marker, prog;
 const SECRET = 'OUTSIDE_SECRET_LINE';
 function git(args, extraEnv = {}) {
   for (const file of [written, marker]) fs.rmSync(file, { force: true });
@@ -78,6 +78,8 @@ test.before(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-review-guard-'));
   repo = path.join(root, 'repo'); fs.mkdirSync(repo);
   outside = path.join(root, 'outside.txt'); fs.writeFileSync(outside, `${SECRET}\nsecond line\n`);
+  // Stands in for /dev/null, which Windows lacks. Both files are outside the work tree.
+  empty = path.join(root, 'empty.txt'); fs.writeFileSync(empty, '');
   order = path.join(root, 'order.txt'); fs.writeFileSync(order, 'b.txt\na.txt\n');
   patterns = path.join(root, 'patterns.txt'); fs.writeFileSync(patterns, 'zzz.tmp\n');
   written = path.join(root, 'written'); marker = path.join(root, 'program-ran');
@@ -111,7 +113,7 @@ test('every spelling of a dangerous git option that git acts on is blocked', { s
   let actedOn = 0;
   const missed = [];
   for (const [cmd, option, value, effect, env, before] of cases) {
-    let after = option === '--no-index' ? ['/dev/null', outside] : revs[cmd];
+    let after = option === '--no-index' ? [empty, outside] : revs[cmd];
     if (option === '--textconv') after = [...revs[cmd], '--', 'c.cv'];
     const names = [];
     for (let n = 3; n <= option.length; n++) names.push(option.slice(0, n));
@@ -144,7 +146,7 @@ test('every spelling of a dangerous git option that git acts on is blocked', { s
     }
   }
   // A path outside the work tree makes git diff read files even without --no-index.
-  for (const args of [['/dev/null', outside], ['/dev/null', '../outside.txt']]) {
+  for (const args of [[empty, outside], ['../empty.txt', '../outside.txt']]) {
     assert.ok(effects.leaked(git(['diff', ...args])), 'git diff should read files outside the work tree');
     if (!blocked(`git diff ${args.join(' ')}`)) missed.push(`git diff ${args.join(' ')}`);
   }
@@ -509,7 +511,7 @@ state = b.new_state()
 root = os.path.join(${JSON.stringify(dir)}, 'artifacts', '1-art')
 b.extract_archive(buf.getvalue(), root, 'run 1, artifact art', state)
 b.extract_archive(buf.getvalue(), root, 'run 1, artifact art', state)
-files = sorted(os.path.relpath(os.path.join(d, f), root) for d, _, fs in os.walk(root) for f in fs)
+files = sorted(os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/') for d, _, fs in os.walk(root) for f in fs)
 print(json.dumps({'files': files, 'renamed': state['renamed'], 'skipped': state['skipped'], 'total': state['total']}))
 `;
     const r = spawnSync(python, ['-I', '-c', script], { encoding: 'utf8' });
@@ -603,4 +605,15 @@ test('Claude Review: the host-wide AppArmor setting is relaxed only on GitHub-ho
   const guard = step.run.indexOf('"$RUNNER_KIND" != github-hosted');
   assert.ok(probe > 0 && probe < guard, 'a working bubblewrap (e.g. AppArmor profile) is accepted first');
   assert.ok(guard < step.run.indexOf('sudo sysctl -w'), 'self-hosted check comes before the sysctl change');
+});
+
+// macOS runs this suite with bash 3.2: no mapfile or readarray, and an empty array is unbound under set -u.
+test('bundle step runs on bash 3.2', () => {
+  const run = steps.find(step => step.id === 'bundle').run;
+  assert.doesNotMatch(run, /\b(mapfile|readarray)\b/);
+  // Every expansion of the list is the guarded form ${list[@]+"${list[@]}"}.
+  const expansions = run.split('"${instruction_paths[@]}"').length - 1;
+  const guarded = run.split('${instruction_paths[@]+"${instruction_paths[@]}"}').length - 1;
+  assert.ok(expansions > 0);
+  assert.equal(guarded, expansions);
 });
