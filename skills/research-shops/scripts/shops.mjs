@@ -217,7 +217,7 @@ function judge(topic, input) {
   const criteria = brief?.criteria ?? [];
   if (criteria.some(c => c.id === 'location') && !placesOf(brief).length) throw new Error(`The criterion "location" needs "places" in ${CONFIG}. Ask the user which areas they prefer. Format: references/report.md.`);
   if (!criteria.length) throw new Error('brief.json has no "criteria". Agree them with the user first: id, label, weight, hint.');
-  const all = readJson(f.offers, { offers: {} }), errors = [];
+  const all = readJson(f.offers, { offers: {} }), errors = [], replaced = [];
   for (const o of input.offers ?? []) {
     const found = latestListing(f, o.key);
     const facts = found && { service: found.service, title: found.title, url: found.url, price: found.price, currency: found.currency, city: found.city, region: found.region, country: found.country, shipping: found.shipping, created: found.created, refreshed: found.refreshed, views: found.views ?? null, favourites: found.favourites ?? null, reserved: found.reserved, photos: found.photos.length };
@@ -231,6 +231,10 @@ function judge(topic, input) {
     const missing = problems(offer, criteria, localPhotos(f, o.key).length);
     if (offer.listing.currency && offer.listing.currency !== (brief.currency ?? 'EUR') && !brief.rates?.[offer.listing.currency]) missing.push(`brief.json rates.${offer.listing.currency}: look up today's rate to ${brief.currency ?? 'EUR'}`);
     if (missing.length) { errors.push(`${o.key}: ${missing.join('; ')}`); continue; }
+    for (const [id, s] of Object.entries(o.scores ?? {})) {
+      const was = before.scores?.[id]?.score;
+      if (typeof was === 'number' && s?.score !== was) replaced.push({ key: o.key, criterion: id, was, now: s?.score ?? null });
+    }
     all.offers[o.key] = offer;
     seen[o.key] = { verdict: offer.verdict, reason: offer.comment, price: offer.listing.price ?? null, date: new Date().toISOString().slice(0, 10) };
   }
@@ -239,10 +243,22 @@ function judge(topic, input) {
   for (const k of ['title', 'summary', 'coverage', 'needsUser']) if (input[k] !== undefined) all[k] = input[k];
   writeJson(f.offers, all);
   writeJson(f.seen, seen);
-  return all;
+  return { all, replaced, evened: evened(replaced) };
 }
 
 const withDelivery = (price, delivery) => (price === null ? null : Math.round((price + (delivery ?? 0)) * 100) / 100);
+
+// Offers whose scores in one criterion differed and that this pass set to the same value.
+// A source about a brand or series tends to give its members one score, which can erase what their specifications tell apart.
+export function evened(replaced) {
+  const groups = new Map();
+  for (const r of replaced) if (typeof r.now === 'number') {
+    const id = `${r.criterion}=${r.now}`;
+    groups.set(id, [...(groups.get(id) ?? []), r]);
+  }
+  return [...groups.values()].filter(g => new Set(g.map(r => r.was)).size > 1)
+    .map(g => `${g[0].criterion}: ${g.map(r => `${r.key} ${r.was}`).join(', ')} -> all ${g[0].now}`);
+}
 
 // Every judged offer stays in offers.json. Only the best of them get photos, a check of the live page and a place in the report.
 function ranking(topic, top) {
@@ -395,7 +411,11 @@ async function main() {
     if (o['exit-code']) process.exitCode = r.candidates.length ? 10 : r.needsUser.length || r.status.some(s => !['ok', 'not open yet'].includes(s.status) && !blocked(s.status)) ? 11 : 0;
     return undefined;
   }
-  if (cmd === 'judge') return print({ judged: Object.keys(judge(a, readInput(b)).offers).length });
+  if (cmd === 'judge') {
+    const r = judge(a, readInput(b));
+    return print({ judged: Object.keys(r.all.offers).length, ...(r.replaced.length ? { replaced: r.replaced } : {}),
+      ...(r.evened.length ? { evened: r.evened, check: 'These offers differed in a criterion and now share one score. Keep a difference that comes from their specifications, such as size, power or focal length; a review of the maker does not remove it.' } : {}) });
+  }
   if (cmd === 'verify') return print(await verify(a, { top: num(o.top), again: o.again }));
   if (cmd === 'report') return print(report(a, num(o.top)));
   if (cmd === 'seen') {
