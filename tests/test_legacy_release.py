@@ -230,26 +230,49 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(result["build"], "false")
         api.assert_not_called()
 
+    def main_run(self, conclusion="success", status="completed", event="push", repo="owner/repo"):
+        return {"event": event, "status": status, "conclusion": conclusion, "html_url": "https://example.invalid/run",
+                "head_repository": {"full_name": repo}}
+
     def test_status_is_ok_only_for_a_complete_release_and_a_successful_main_run(self):
-        run = {"status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/1"}
-        with patch.object(release, "gh_api", side_effect=[self.published_release(), {"workflow_runs": [run]}]) as api:
+        runs = {"workflow_runs": [self.main_run()]}
+        with patch.object(release, "gh_api", side_effect=[runs, self.published_release()]) as api:
             result = release.status(self.root)
-        self.assertEqual((result["ok"], result["last_main_run"]), (True, run))
+        self.assertEqual((result["ok"], result["last_main_run"]["conclusion"]), (True, "success"))
         self.assertEqual([call.args for call in api.call_args_list], [
-            ("owner/repo", "releases/tags/legacy-tools-v0.3.0"), ("owner/repo", "actions/workflows/release-legacy-tools.yml/runs?branch=main&per_page=1")])
+            ("owner/repo", "actions/workflows/release-legacy-tools.yml/runs?branch=main&per_page=30"), ("owner/repo", "releases/tags/legacy-tools-v0.3.0")])
         cases = [
-            (None, None, "not published"),
-            (self.published_release(), {"workflow_runs": [{"status": "in_progress", "conclusion": None}]}, "still queued or running"),
-            (self.published_release(), {"workflow_runs": [{"status": "completed", "conclusion": "failure"}]}, "failed"),
-            (self.published_release(), None, "no run"),
-            ({**self.published_release(), "assets": []}, None, "lacks required assets"),
-            ({**self.published_release(), "draft": True}, None, "draft"),
+            ({"workflow_runs": [self.main_run("failure")]}, None, "not published; the release run on main failed"),
+            ({"workflow_runs": [self.main_run()]}, None, "not published; the last release run on main succeeded without it"),
+            ({"workflow_runs": [self.main_run(None, "in_progress")]}, self.published_release(), "still queued or running"),
+            ({"workflow_runs": [self.main_run("failure")]}, self.published_release(), "failed"),
+            ({"workflow_runs": []}, self.published_release(), "no release run on main"),
+            ({"workflow_runs": [self.main_run()]}, {**self.published_release(), "assets": []}, "lacks required assets"),
+            ({"workflow_runs": [self.main_run()]}, {**self.published_release(), "draft": True}, "draft"),
         ]
-        for release_json, runs, expected in cases:
-            with self.subTest(expected=expected), patch.object(release, "gh_api", side_effect=[release_json, runs]):
+        for runs, release_json, expected in cases:
+            with self.subTest(expected=expected), patch.object(release, "gh_api", side_effect=[runs, release_json]):
                 result = release.status(self.root)
             self.assertEqual(result["ok"], False)
             self.assertIn(expected, result["next"])
+
+    def test_status_ignores_pull_request_runs_and_fork_runs_named_main(self):
+        # A green pull request from a fork's main must not hide a failed main run, and the reverse.
+        for first, real, ok in (("success", "failure", False), ("failure", "success", True)):
+            runs = {"workflow_runs": [self.main_run(first, event="pull_request", repo="someone/fork"),
+                                      self.main_run(first, event="push", repo="someone/fork"), self.main_run(real)]}
+            with self.subTest(first=first), patch.object(release, "gh_api", side_effect=[runs, self.published_release()]):
+                result = release.status(self.root)
+            self.assertEqual((result["ok"], result["last_main_run"]["conclusion"]), (ok, real))
+
+    def test_status_command_exits_with_its_answer_and_writes_no_workflow_output(self):
+        for ok, code in ((True, 0), (False, 1)):
+            with tempfile.NamedTemporaryFile("r", suffix=".out") as output, self.subTest(ok=ok), \
+                    patch.dict(os.environ, {"GITHUB_OUTPUT": output.name}), patch.object(release, "status", return_value={"ok": ok, "release_tag": "t"}), \
+                    patch("sys.argv", ["legacy-release.py", "status"]), patch("sys.stdout", io.StringIO()):
+                with self.assertRaises(SystemExit) as exit_:
+                    release.main()
+                self.assertEqual((exit_.exception.code, output.read()), (code, ""))
 
     def test_status_reads_through_gh_and_treats_only_a_404_as_missing(self):
         ok = subprocess.CompletedProcess(["gh"], 0, json.dumps({"a": 1}), "")

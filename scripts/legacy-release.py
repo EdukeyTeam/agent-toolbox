@@ -124,25 +124,30 @@ def status(root=ROOT):
     """Read-only answer for whoever changes a pin: is its release complete, and how did the last release run on main end?"""
     policy = contract.validate(root)
     tag = policy["release_tag"]
-    result = {"release_tag": tag, "ok": False, "next": ""}
+    result = {"release_tag": tag, "ok": False}
+    # Both answers are reported, so a missing release comes with the run that should have published it.
+    # The branch filter alone also matches pull requests from a branch called main, such as a fork's.
+    runs = gh_api(policy["repository"], f"actions/workflows/{WORKFLOW}/runs?branch=main&per_page=30") or {}
+    last = next((run for run in runs.get("workflow_runs") or [] if run.get("event") in ("push", "workflow_dispatch")
+                 and (run.get("head_repository") or {}).get("full_name") == policy["repository"]), None)
+    result["last_main_run"] = last and {key: last.get(key) for key in ("event", "status", "conclusion", "html_url")}
+    if last is None:
+        run_state = "no release run on main was found"
+    elif last.get("status") != "completed":
+        run_state = "the release run on main is still queued or running: run this again when it has finished"
+    elif last.get("conclusion") != "success":
+        run_state = "the release run on main failed: fix it before other work (docs/ci.md, Automatic native releases)"
+    else:
+        run_state = None
     release = gh_api(policy["repository"], f"releases/tags/{tag}")
-    if release is None:
-        result["next"] = "the pinned release is not published: wait for the 'Release legacy native tools' run on main, or fix it"
-        return result
     try:
+        if release is None:
+            raise ValueError("the pinned release is not published")
         complete(policy, release)
     except ValueError as exc:
-        result["next"] = str(exc)
+        result["next"] = f"{exc}; {run_state or 'the last release run on main succeeded without it, so look at its publish job'}"
         return result
-    runs = gh_api(policy["repository"], f"actions/workflows/{WORKFLOW}/runs?branch=main&per_page=1")
-    last = ((runs or {}).get("workflow_runs") or [{}])[0]
-    result["last_main_run"] = {key: last.get(key) for key in ("status", "conclusion", "html_url")}
-    if last.get("status") != "completed":
-        result["next"] = "no run of the release workflow on main was found" if not last else "the release run on main is still queued or running: run this again when it has finished"
-    elif last.get("conclusion") != "success":
-        result["next"] = "the release run on main failed: fix it before other work (docs/ci.md, Automatic native releases)"
-    else:
-        result.update(ok=True, next="published and complete; nothing to do")
+    result.update(ok=run_state is None, next=run_state or "published and complete; nothing to do")
     return result
 
 
@@ -192,8 +197,9 @@ def main():
         else:
             result = plan(requested=args.requested_tag)
         print(json.dumps(result, sort_keys=True))
-        if args.command == "status" and not result["ok"]:
-            parser.exit(1)
+        if args.command == "status":
+            # A report only: nothing for a workflow to read, so GITHUB_OUTPUT is not written.
+            parser.exit(0 if result["ok"] else 1)
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 for key in ("release_tag", "source_commit", "build"):

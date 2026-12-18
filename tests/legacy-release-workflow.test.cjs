@@ -60,7 +60,7 @@ test('a pull request whose pin is unpublished gets the release build, never publ
   for (const step of workflow.jobs.plan.steps) assert.equal(step.with?.ref, undefined);
   assert.equal(expression(workflow.jobs.build.if, 'pull_request', { needs: planned }), true);
   assert.equal(expression(workflow.jobs.build.if, 'pull_request', { needs: unplanned }), false);
-  assert.equal(expression(workflow.jobs.build.steps[0].with.ref, 'pull_request', { ref: 'refs/pull/7/merge', needs: planned }), 'refs/pull/7/merge');
+  assert.equal(expression(workflow.jobs.build.steps[0].with.ref, 'pull_request', { ref: 'refs/pull/7/merge', needs: planned }), 'abc');
   const upload = workflow.jobs.build.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
   assert.equal(expression(upload.if, 'pull_request'), false);
   assert.equal(expression(upload.if, 'push'), true);

@@ -113,9 +113,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          # A pull request is built at its merge ref, the tree the contract and plan jobs validated.
-          # (Not `&& ''`: an empty string is false in expressions and would fall through.)
-          ref: ${{ github.event_name == 'pull_request' && github.ref || needs.plan.outputs.source_commit }}
+          # The commit the plan job validated: on a pull request its merge commit (github.sha), pinned so
+          # that a move of main while the matrix waits for runners cannot change the tree.
+          ref: ${{ needs.plan.outputs.source_commit }}
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
