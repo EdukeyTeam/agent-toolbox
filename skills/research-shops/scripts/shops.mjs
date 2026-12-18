@@ -218,6 +218,7 @@ function judge(topic, input) {
   if (criteria.some(c => c.id === 'location') && !placesOf(brief).length) throw new Error(`The criterion "location" needs "places" in ${CONFIG}. Ask the user which areas they prefer. Format: references/report.md.`);
   if (!criteria.length) throw new Error('brief.json has no "criteria". Agree them with the user first: id, label, weight, hint.');
   const all = readJson(f.offers, { offers: {} }), errors = [], replaced = [];
+  const earlier = Object.fromEntries(Object.entries(all.offers).map(([key, o]) => [key, Object.fromEntries(Object.entries(o.scores ?? {}).map(([id, s]) => [id, s?.score]))]));
   for (const o of input.offers ?? []) {
     const found = latestListing(f, o.key);
     const facts = found && { service: found.service, title: found.title, url: found.url, price: found.price, currency: found.currency, city: found.city, region: found.region, country: found.country, shipping: found.shipping, created: found.created, refreshed: found.refreshed, views: found.views ?? null, favourites: found.favourites ?? null, reserved: found.reserved, photos: found.photos.length };
@@ -243,20 +244,24 @@ function judge(topic, input) {
   for (const k of ['title', 'summary', 'coverage', 'needsUser']) if (input[k] !== undefined) all[k] = input[k];
   writeJson(f.offers, all);
   writeJson(f.seen, seen);
-  return { all, replaced, evened: evened(replaced) };
+  // Every offer meant for the report counts, also one this pass left alone: it can now share a score with one that changed.
+  const rows = [...new Set(replaced.map(r => r.criterion))].flatMap(id => Object.entries(all.offers)
+    .filter(([, o]) => ['recommend', 'consider'].includes(o.verdict))
+    .map(([key, o]) => ({ key, criterion: id, was: earlier[key]?.[id], now: o.scores?.[id]?.score })));
+  return { all, replaced, evened: evened(rows) };
 }
 
 const withDelivery = (price, delivery) => (price === null ? null : Math.round((price + (delivery ?? 0)) * 100) / 100);
 
-// Offers whose scores in one criterion differed and that this pass set to the same value.
+// Offers whose scores in one criterion differed before this pass and are now equal, where the pass changed at least one.
 // A source about a brand or series tends to give its members one score, which can erase what their specifications tell apart.
-export function evened(replaced) {
+export function evened(rows) {
   const groups = new Map();
-  for (const r of replaced) if (typeof r.now === 'number') {
+  for (const r of rows) if (typeof r.was === 'number' && typeof r.now === 'number') {
     const id = `${r.criterion}=${r.now}`;
     groups.set(id, [...(groups.get(id) ?? []), r]);
   }
-  return [...groups.values()].filter(g => new Set(g.map(r => r.was)).size > 1)
+  return [...groups.values()].filter(g => new Set(g.map(r => r.was)).size > 1 && g.some(r => r.was !== r.now))
     .map(g => `${g[0].criterion}: ${g.map(r => `${r.key} ${r.was}`).join(', ')} -> all ${g[0].now}`);
 }
 

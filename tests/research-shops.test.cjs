@@ -507,5 +507,10 @@ test('judge names replaced scores and offers whose difference a new pass evened 
     assert.deepEqual(second.replaced, [{ key: 'olx.pt:1', criterion: 'quality', was: 7, now: 6 }, { key: 'olx.pt:2', criterion: 'quality', was: 6.5, now: 6 }]);
     assert.deepEqual(second.evened, ['quality: olx.pt:1 7, olx.pt:2 6.5 -> all 6']);
     assert.match(second.check, /specifications/);
+    // A pass that moves one offer onto another's score, sent or left alone, is a tie too.
+    const third = judge([quality('olx.pt:1', 5)]);
+    assert.deepEqual(third.evened, ['quality: olx.pt:1 6, olx.pt:3 5 -> all 5']);
+    assert.deepEqual(judge([quality('olx.pt:2', 5), quality('olx.pt:3', 5)]).evened, ['quality: olx.pt:1 5, olx.pt:2 6, olx.pt:3 5 -> all 5']);
+    assert.equal(judge([quality('olx.pt:1', 5)]).evened, undefined);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
