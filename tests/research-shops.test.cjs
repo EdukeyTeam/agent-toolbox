@@ -514,3 +514,27 @@ test('judge names replaced scores and offers whose difference a new pass evened 
     assert.equal(judge([quality('olx.pt:1', 5)]).evened, undefined);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+test('a playwright-cli that needs "cli" before each command is called that way', { skip: process.platform === 'win32' }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'research-shops-')), bin = path.join(root, 'bin'), log = path.join(root, 'log');
+  fs.mkdirSync(bin);
+  // Stands in for playwright-cli. Like Omarchy's wrapper it refuses a command without "cli" in front; "boom" always fails.
+  fs.writeFileSync(path.join(bin, 'playwright-cli'), `#!${process.execPath}
+const a = process.argv.slice(2); require('node:fs').appendFileSync(${JSON.stringify(log)}, a.join(' ') + '\\n');
+if (a[0] === 'cli') process.stdout.write('done ' + a.slice(1).join(' '));
+else { process.stderr.write(a[0] === 'boom' ? 'error: boom' : "error: unknown command '" + a[0] + "'"); process.exitCode = 1; }
+`, { mode: 0o755 });
+  const calls = (...args) => {
+    const code = `const { cli } = await import(${JSON.stringify(`file://${scripts}/browser.mjs`)}); console.log(JSON.stringify([${args.map(a => `cli(${JSON.stringify(a)})`).join(', ')}]));`;
+    return JSON.parse(spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: { ...process.env, RESEARCH_SHOPS_STATE: root, PATH: `${bin}${path.delimiter}${process.env.PATH}` } }).stdout);
+  };
+  try {
+    fs.rmSync(log, { force: true });
+    assert.deepEqual(calls(['list'], ['attach', '--cdp=x']), [{ ok: true, out: 'done list', err: '' }, { ok: true, out: 'done attach --cdp=x', err: '' }]);
+    assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), ['list', 'cli list', 'cli attach --cdp=x']);
+    // A failure for another reason is not read as the wrapper.
+    fs.rmSync(log, { force: true });
+    assert.deepEqual(calls(['boom']), [{ ok: false, out: '', err: 'error: boom' }]);
+    assert.equal(fs.readFileSync(log, 'utf8').trim(), 'boom');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
