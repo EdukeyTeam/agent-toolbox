@@ -8,6 +8,11 @@ export const VERDICTS = ['recommend', 'consider', 'reject', 'gone'];
 export const BASIS = ['photo', 'listing', 'offers', 'user', 'assumption'];
 export const photoFolder = key => key.replace(/[^\w.-]/g, '_');
 const shown = o => o.verdict === 'recommend' || o.verdict === 'consider';
+// First ask whether it is still for sale, then ask about it, and offer a price only after the answers.
+export const MESSAGE_STEPS = { availability: 'Is it still available?', questions: 'Questions about it', offer: 'Price offer, only after the answers' };
+export const sellerMessages = o => (Array.isArray(o.messages) ? o.messages : o.message?.text ? [{ step: 'questions', ...o.message }] : []).filter(m => m?.text);
+// Extras the user needs for their goals, priced in the report currency. The total says what the item really costs.
+export const addOnTotal = o => (o.addOns ?? []).reduce((sum, a) => sum + (typeof a.price === 'number' ? a.price : 0), 0);
 
 const EUROPE = 'AD AL AT BA BE BG CH CY CZ DE DK EE ES FI FR GB GR HR HU IE IS IT LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS SE SI SK SM UA'.split(' ');
 const plain = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/gi, 'l').toLowerCase().trim();
@@ -89,6 +94,9 @@ export function problems(offer, criteria, photoCount, final = false) {
   if (!text(offer.comment)) p.push('comment: say in your own words why');
   if (!offer.listing?.title || !/^https:\/\//.test(offer.listing?.url ?? '')) p.push('listing: title and https url are unknown, add them under "listing"');
   if (!shown(offer)) return p;
+  for (const m of offer.messages ?? []) if (!MESSAGE_STEPS[m?.step] || !text(m?.text)) p.push(`messages: each needs "step" (${Object.keys(MESSAGE_STEPS).join(', ')}) and "text"`);
+  if (offer.included !== undefined && !(Array.isArray(offer.included) && offer.included.every(text))) p.push('included: a list of what comes with the item, as text');
+  for (const a of offer.addOns ?? []) if (!text(a?.item) || !(a.price === null || typeof a.price === 'number')) p.push('addOns: each needs "item" and a "price" in the report currency, or null when unknown');
   if (offer.model !== null && !text(offer.model)) p.push('model: maker and model with how you know them, or null when you cannot identify it');
   if (final && !photoCount && offer.listing?.photos !== 0) p.push('photos: download and look at them first');
   for (const c of criteria) {
@@ -151,6 +159,7 @@ export function toMarkdown(r) {
   const list = (name, items) => (items?.length ? [`- ${name}: ${items.map(cell).join('; ')}`] : []);
   const out = [`# ${cell(r.title)}`, '', `**[Open the interactive report](report.html)** - photos, filters, sorting. Generated ${r.generated}; change \`offers.json\` with \`judge\`, not this file.`, ''];
   if (r.needsUser?.length) out.push('## Needs you', '', ...r.needsUser.map(n => `- ${cell(n)}`), '');
+  if (r.neededBy) out.push(`Needed by ${cell(r.neededBy)}: delivery time counts.`, '');
   if (r.summary) out.push(r.summary.trim(), '');
   out.push('## Ranking', '', '| Score | Offer | Price | Where | First published | Updated | Views |', '|---|---|---|---|---|---|---|');
   for (const o of best) out.push(`| ${o.total.score ?? '?'} | [${cell(o.listing.title)}](<${o.listing.url}>) | ${cell(price(o, r.currency))} | ${cell(where(o.listing))}${o.place ? ` (${cell(o.place.label)})` : ''}, ${ship(o.listing)} | ${o.listing.created?.slice(0, 10) ?? 'unknown'} | ${o.listing.refreshed?.slice(0, 10) ?? 'unknown'} | ${o.listing.views ?? 'unknown'} |`);
@@ -159,12 +168,41 @@ export function toMarkdown(r) {
     out.push('', `## ${o.total.score ?? '?'}/10 ${cell(o.listing.title)}`, '', `\`${o.key}\`, ${o.verdict}. ${cell(o.model)}. ${[dates(o.listing), interest(o.listing), o.listing.reserved && 'RESERVED', o.live?.status === 'ok' ? `live page checked ${o.live.at.slice(0, 10)}` : `live page NOT confirmed: ${o.live?.status}`].filter(Boolean).join(', ')}`, '', cell(o.comment), '');
     out.push(...r.criteria.map(c => `- ${cell(c.label)} ${o.scores[c.id].score ?? 'unknown'}: ${cell(o.scores[c.id].why)}${basis(o.scores[c.id])}`));
     out.push(...list('For', o.pros), ...list('Against', o.cons), ...list('Ask or check', o.unknowns), ...list('Compared', o.comparison ? [o.comparison] : []));
-    if (o.message?.text) out.push('', `Message (${cell(o.message.language)}):`, '', ...o.message.text.trim().split('\n').map(l => `> ${l}`));
+    out.push(...list('In the box', o.included));
+    if (o.addOns?.length) out.push(`- To add: ${o.addOns.map(a => `${cell(a.item)} (${typeof a.price === 'number' ? `${a.price} ${r.currency}` : 'price unknown'})`).join('; ')}. Total with these: ${typeof o.converted === 'number' ? `${Math.round(o.converted + addOnTotal(o))} ${r.currency}` : 'unknown'}${o.addOns.some(a => typeof a.price !== 'number') ? ', not counting unknown prices' : ''}.`);
+    for (const m of sellerMessages(o)) out.push('', `Message ${Object.keys(MESSAGE_STEPS).indexOf(m.step) + 1}, ${MESSAGE_STEPS[m.step] ?? m.step} (${cell(m.language)}):`, '', ...m.text.trim().split('\n').map(l => `> ${l}`));
   }
   if (r.leftOut?.length) out.push('', `${r.leftOut.length} more judged offers, with the reason each was left out, are in \`offers.json\` and at the end of the HTML report.`);
   out.push('', '## How it was scored', '', `Weights: ${r.criteria.map(c => `${cell(c.label)} ${c.weight}`).join(', ')}. An unknown criterion counts as 4, because it is a risk.`);
   if (r.coverage) out.push('', r.coverage.trim());
   return `${out.join('\n')}\n`;
+}
+
+const esc = v => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const safeUrl = u => (/^https?:\/\//.test(u ?? '') ? u : null);
+
+// A side-by-side page of example results, so the user sees what each option gives at the same settings.
+// `image(item)` returns the local path of the item's picture, or null when there is none.
+export function toGallery(m, image) {
+  const columns = m.columns ?? [];
+  const card = it => {
+    const src = image(it), link = safeUrl(it.source);
+    return `<article class="card">${src ? `<a href="${esc(src)}"><img src="${esc(src)}" alt="${esc(it.caption)}" loading="lazy"></a>` : '<p class="none">No picture</p>'}`
+      + `<p><strong>${esc(it.caption)}</strong></p>${it.setting ? `<p class="setting">${esc(it.setting)}</p>` : ''}${it.kind ? `<p><span class="badge">${esc(it.kind)}</span></p>` : ''}`
+      + `<p class="by">${esc([it.author, it.note].filter(Boolean).join(' · '))}${link ? ` · <a href="${esc(link)}" rel="noopener noreferrer">Source</a>` : ''}</p></article>`;
+  };
+  const row = r => `<div class="row"><h3>${esc(r.label)}</h3><div class="cols" style="--n:${Math.max(columns.length, 1)}">${columns.map((c, i) => `<div><h4>${esc(c)}</h4>${(r.cells?.[i] ?? []).length ? r.cells[i].map(card).join('') : `<p class="none">${esc(m.empty ?? 'No example found')}</p>`}</div>`).join('')}</div></div>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(m.title)}</title><style>
+body{font:16px/1.5 system-ui,sans-serif;margin:0 auto;max-width:1200px;padding:16px;background:#fff;color:#222}
+@media (prefers-color-scheme:dark){body{background:#15171c;color:#e6e6e6}.card{background:#1f232b!important;border-color:#333!important}a{color:#8ab4ff}}
+.cols{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:16px}@media (max-width:700px){.cols{grid-template-columns:minmax(0,1fr)}}
+.card{border:1px solid #ddd;border-radius:8px;padding:10px;margin-bottom:12px;background:#fafafa}.card img{width:100%;height:auto;border-radius:6px;display:block}
+.none{color:#888;font-style:italic}.badge{background:#3b6ea5;color:#fff;border-radius:4px;padding:1px 6px;font-size:.85em}.setting{font-weight:600}.by{font-size:.9em;color:#888}
+.intro p{max-width:75ch}section{border-top:1px solid #8884;margin-top:24px}</style></head><body>
+<h1>${esc(m.title)}</h1><div class="intro">${(m.intro ?? []).map(p => `<p>${esc(p)}</p>`).join('')}</div>
+${(m.sections ?? []).map(s => `<section><h2>${esc(s.title)}</h2>${s.note ? `<p>${esc(s.note)}</p>` : ''}${(s.rows ?? []).map(row).join('')}</section>`).join('\n')}
+</body></html>
+`;
 }
 
 export function toHtml(r) {

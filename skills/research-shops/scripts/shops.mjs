@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Search shops and classifieds, skip listings already judged, filter, fetch photos. See SKILL.md.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import { execFile } from 'node:child_process';
 import { parseArgs, promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { SERVICES, serviceForUrl, parsePage, parseProduct, allegroGallery, triage, isNew, seenEntry, matchesQuery } from './services.mjs';
-import { compare, defaultPlaces, inCurrency, leftOut, locationScore, photoFolder, placeOf, priceScore, problems, rank, reachable, toHtml, toMarkdown, unverified } from './report.mjs';
+import { addOnTotal, compare, defaultPlaces, inCurrency, leftOut, locationScore, photoFolder, placeOf, priceScore, problems, rank, reachable, toGallery, toHtml, toMarkdown, unverified } from './report.mjs';
 import { ACCOUNT_SESSION, ensureBrowser, loadInTab, openInUserChrome, run, shareUserTab, stateDir } from './browser.mjs';
 
 // Settings live outside the skill folder, because installing a new version replaces that folder.
@@ -307,7 +308,7 @@ function report(topic, top) {
   if (open.length) throw new Error(`Run verify first, then correct what changed:\n${open.join('\n')}`);
   const offers = best.map(o => ({ ...o, photos: localPhotos(f, o.key).map(n => ['data', 'photos', photoFolder(o.key), n].map(encodeURIComponent).join('/')) }));
   const others = rest.filter(o => !o.compares).map(o => ({ title: o.listing.title, url: o.listing.url, price: o.listing.price === null || o.listing.price === undefined ? 'no price' : `${o.listing.price} ${o.listing.currency ?? ''}`.trim(), why: o.why === 'rejected' ? o.comment : o.why }));
-  const r = { topic, title: all.title ?? topic, summary: all.summary, coverage: all.coverage, needsUser: all.needsUser, generated: new Date().toISOString().slice(0, 10), currency, criteria: brief.criteria, places: places.map(p => p.label), offers, leftOut: others };
+  const r = { topic, title: all.title ?? topic, summary: all.summary, coverage: all.coverage, needsUser: all.needsUser, neededBy: brief.neededBy, generated: new Date().toISOString().slice(0, 10), currency, criteria: brief.criteria, places: places.map(p => p.label), offers, leftOut: others };
   const md = path.join(f.dir, 'report.md'), html = path.join(f.dir, 'report.html');
   fs.writeFileSync(md, toMarkdown(r));
   fs.writeFileSync(html, toHtml(r));
@@ -347,6 +348,71 @@ async function reportPhotos(topic, top) {
   return { downloaded: saved, removed, look: best.map(o => path.join(f.photos, photoFolder(o.key))) };
 }
 
+// A checklist to take to the meeting, filled with what the research knows. It never overwrites one the user or agent edited.
+function checklist(topic, key) {
+  const f = files(topic), all = readJson(f.offers), o = all?.offers?.[key];
+  if (!o) throw new Error(`${key} is not in offers.json. Judge it first.`);
+  const out = path.join(f.dir, `checklist-${photoFolder(key)}.md`);
+  if (fs.existsSync(out)) return { file: out, created: false };
+  const brief = readJson(f.brief) ?? {}, l = o.listing, currency = brief.currency ?? l.currency ?? '', bullets = items => (items?.length ? items.map(i => `- [ ] ${i}`).join('\n') : '- (none known)');
+  const price = typeof l.price === 'number' ? `${l.price} ${l.currency ?? ''}`.trim() : 'unknown';
+  const fill = { title: l.title, url: l.url, price, place: [l.city, l.region, l.country].filter(Boolean).join(', ') || 'unknown',
+    seller: [l.seller?.name, l.seller?.rating && `rated ${l.seller.rating}`].filter(Boolean).join(', ') || 'see the listing',
+    // Add-ons are priced in the report currency, so the listing price is converted first; without a rate the total stays unknown.
+    total: (() => { if (!o.addOns?.length) return price; const base = inCurrency(l, currency, brief.rates); return typeof base === 'number' ? `about ${Math.round(base + addOnTotal(o))} ${currency}${o.addOns.some(a => typeof a.price !== 'number') ? ', not counting unknown prices' : ''}` : `unknown: no rate from ${l.currency} to ${currency}`; })(),
+    unknowns: bullets(o.unknowns), included: bullets(o.included), addOns: o.addOns?.length ? o.addOns.map(a => `- ${a.item}${typeof a.price === 'number' ? `: about ${a.price} ${currency}` : ''}${a.why ? ` (${a.why})` : ''}`).join('\n') : '- Nothing known yet.' };
+  const template = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'checklist.md'), 'utf8');
+  fs.writeFileSync(out, template.replace(/\{\{(\w+)\}\}/g, (_, k) => String(fill[k] ?? '')));
+  return { file: out, created: true };
+}
+
+// Downloads the manifest's pictures into data/gallery once and writes gallery.html beside the report.
+async function gallery(topic, manifest) {
+  const f = files(topic), dir = path.join(f.dir, 'data', 'gallery'), failed = [], local = new Map();
+  fs.mkdirSync(dir, { recursive: true });
+  const items = (manifest.sections ?? []).flatMap(s => (s.rows ?? []).flatMap(r => (r.cells ?? []).flat()));
+  for (const it of items) {
+    const url = it?.image;
+    if (!url || local.has(url)) continue;
+    if (!/^https?:\/\//.test(url)) {
+      // A local picture must stay inside the topic folder, also through links, so one research never shows another's photos.
+      let real = null;
+      try { real = fs.realpathSync(path.resolve(f.dir, url)); } catch {}
+      const inside = real && real.startsWith(fs.realpathSync(f.dir) + path.sep);
+      // Only raster pictures: an SVG opened full size is a document that can run scripts.
+      const raster = /\.(?:jpe?g|png|webp|gif|avif)$/i.test(real ?? '');
+      // Each path segment is encoded, so a name such as "Moon #1.png" is not read as a URL fragment.
+      local.set(url, inside && raster ? path.relative(f.dir, real).split(path.sep).map(encodeURIComponent).join('/') : null);
+      if (!inside || !raster) failed.push({ image: url, reason: !real ? 'no such file' : !inside ? 'outside the topic folder' : 'not a raster image' });
+      continue;
+    }
+    const name = crypto.createHash('sha256').update(url).digest('hex').slice(0, 16), done = fs.readdirSync(dir).find(n => n.startsWith(`${name}.`));
+    if (done) { local.set(url, `data/gallery/${done}`); continue; }
+    try {
+      const r = await fetch(url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(60000) });
+      const type = r.headers.get('content-type') ?? '', size = Number(r.headers.get('content-length') ?? 0);
+      if (!r.ok || !/^image\/(?:jpeg|png|webp|gif|avif)\b/.test(type) || size > 15e6) { failed.push({ image: url, reason: r.ok ? `not an image or too large (${type})` : `http ${r.status}` }); local.set(url, null); continue; }
+      // Count bytes as they arrive: a server need not announce the size.
+      const chunks = [];
+      let bytes = 0;
+      for await (const chunk of r.body) {
+        bytes += chunk.length;
+        if (bytes > 15e6) break;
+        chunks.push(chunk);
+      }
+      if (bytes > 15e6) { failed.push({ image: url, reason: 'too large' }); local.set(url, null); continue; }
+      const body = Buffer.concat(chunks);
+      const file = `${name}.${ext(type)}`;
+      fs.writeFileSync(path.join(dir, file), body);
+      local.set(url, `data/gallery/${file}`);
+      await sleep(1000);
+    } catch (e) { failed.push({ image: url, reason: e.message.slice(0, 120) }); local.set(url, null); }
+  }
+  const out = path.join(f.dir, 'gallery.html');
+  fs.writeFileSync(out, toGallery(manifest, it => local.get(it.image) ?? null));
+  return { html: out, pictures: [...local.values()].filter(Boolean).length, failed };
+}
+
 const BRIEF = {
   purpose: '', services: {}, require: [], reject: [], rejectTitle: [],
   currency: 'EUR', rates: {}, criteria: [{ id: 'price', label: 'Price', weight: 50, hint: 'against a fair price' }, { id: 'quality', label: 'Quality and reviews', weight: 50, hint: 'materials, reliability and results, from reviews and owners' }],
@@ -364,6 +430,8 @@ const USAGE = `node shops.mjs <command>
   run <topic>                       every search in the brief, new matches only [--service a,b --pages n --exit-code]
   details <url>                     full text and images of one listing, forum thread or shop page [--account]
   shortlist <topic>                 the best judged offers and why the others are left out [--top n]
+  checklist <topic> <key>           write checklist-<key>.md to take to the meeting
+  gallery <topic> <manifest.json>   side-by-side example results, writes gallery.html (format: references/report.md)
   photos <topic>                    photos for the shortlist only, deletes those of other offers [--top n]
   photos <topic> <key>              photos of one offer [--url u, repeatable]
   seen <topic> [<key> --verdict v --reason r --price n]   list or record judged listings
@@ -408,6 +476,8 @@ async function main() {
   if (cmd === 'search') return print(await searchService(o.service, { query: o.query, maxPrice: num(o['max-price']), pages: num(o.pages), used: o.used, account: o.account }));
   if (cmd === 'details') return print(await details(a, { account: o.account }));
   if (cmd === 'photos') return print(b ? await photos(a, b, o.url) : await reportPhotos(a, num(o.top)));
+  if (cmd === 'checklist') return print(checklist(a, b));
+  if (cmd === 'gallery') return print(await gallery(a, readInput(b)));
   if (cmd === 'shortlist') { const { best, rest } = ranking(a, num(o.top)); const row = x => ({ key: x.key, score: x.total.score, price: x.converted, title: x.listing.title }); return print({ best: best.map(row), leftOut: rest.map(x => ({ ...row(x), why: x.why })) }); }
   if (cmd === 'run') {
     const r = await runTopic(a, { services: list, pages: num(o.pages), account: o.account });
