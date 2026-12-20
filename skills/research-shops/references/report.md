@@ -45,7 +45,8 @@ Look it up for the shortlist, not for every offer:
 1. Find who really makes it and where it stands in that maker's range. A known brand can sell a cheap line made elsewhere, and an unknown brand can be a renamed good product.
 2. Read independent tests and owners' reports for the exact model, in specialist forums and in other languages too. Look for repeated defects, weak parts and what owners replaced. Shop ratings help only with many votes, and mostly tell whether beginners were satisfied. For an old or rare item use the same maker's sister models, and say so.
 3. Score all shortlisted items on one scale: 9 outstanding for its kind, 7 good, 5 ordinary but usable, 3 poor. Put two items side by side and ask whether you would defend the same score for both, in this criterion and in the ones about performance. An old quality item and a new budget one with equal specifications rarely deserve it.
-4. `basis` must be the address of a page you opened. Found nothing? Score `null` and write what you tried.
+4. Reviews add to what the specifications say; they never replace it. A review of a brand or a series is not about the exact model, and one score taken from it erases real differences. Two telescopes of one maker with different focal lengths, or two bikes of one series with different groupsets, keep a difference in the criteria those specifications affect. When you change scores from a review, start from the earlier score and its reason, and write in `why` what the review changed and what the specification still says. `judge` lists each replaced score under `replaced`, and under `evened` the offers that differed in a criterion and now share one score: read both and justify or correct them.
+5. `basis` must be the address of a page you opened. Found nothing? Score `null` and write what you tried.
 
 ## Criteria
 
@@ -102,7 +103,7 @@ Write a JSON file and run `judge <topic> <file>`. It merges into `offers.json`, 
 
 - Verdicts: `recommend`, `consider`, `reject`, `gone`. Only the first two need `model` and scores, and only the shortlist needs photos.
 - `model` is the maker and model and how you know it, or `null` when you could not identify it.
-- To add something later, send the key with only the new fields. Scores you leave out stay as they were.
+- To add something later, send the key with only the new fields. Scores you leave out stay as they were. A score you send replaces the earlier one, with its reason: keep what the earlier reason knew.
 - A score is 0 to 10. Use `null` when you do not know. The script calculates the total and counts an unknown as 4, so never guess to fill a gap.
 - `basis` says how you know it: `photo`, `listing`, `offers` (the other offers in this research), `user`, the https address of a source you read, or `assumption`. The report marks an assumption as not confirmed.
 - Score `price` against the market only. The script then compares it with the other offers in the report, so a good deal that is also the most expensive choice gets a middle score.
