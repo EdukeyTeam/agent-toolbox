@@ -23,9 +23,19 @@ export function findChrome() {
   return found;
 }
 
+let wrapped;
 export function cli(args, { timeout = 120000, env } = {}) {
-  const r = spawnSync('playwright-cli', win ? args.map(a => `"${a}"`) : args, { encoding: 'utf8', timeout, maxBuffer: 64 * 1024 * 1024, shell: win, cwd: workDir(), env: { ...process.env, ...env } });
-  if (r.error?.code === 'ENOENT') throw new Error('playwright-cli is not installed. See references/browser-access.md.');
+  const call = a => {
+    const r = spawnSync('playwright-cli', win ? a.map(x => `"${x}"`) : a, { encoding: 'utf8', timeout, maxBuffer: 64 * 1024 * 1024, shell: win, cwd: workDir(), env: { ...process.env, ...env } });
+    if (r.error?.code === 'ENOENT') throw new Error('playwright-cli is not installed. See references/browser-access.md.');
+    return r;
+  };
+  // Some systems, such as Omarchy, wrap playwright-cli around the `playwright` package, whose commands need `cli` in front.
+  let r = call(wrapped ? ['cli', ...args] : args);
+  if (wrapped === undefined) {
+    wrapped = args[0] !== 'cli' && r.status !== 0 && /unknown command/.test(r.stderr ?? '');
+    if (wrapped) r = call(['cli', ...args]);
+  }
   return { ok: r.status === 0, out: r.stdout ?? '', err: r.stderr ?? '' };
 }
 const workDir = () => { const d = path.join(stateDir, 'work'); fs.mkdirSync(d, { recursive: true, mode: 0o700 }); return d; };
