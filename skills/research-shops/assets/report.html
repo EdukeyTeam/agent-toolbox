@@ -176,7 +176,8 @@ function draw() {
     if (kind === 'level' && !(o.place?.level <= Number(value))) return false;
     if (kind === 'country' && o.listing.country !== value) return false;
     if ($('ships').checked && o.listing.shipping !== true) return false;
-    if (max < Infinity && !((o.converted ?? Infinity) <= max)) return false;
+    // The budget counts the add-ons the offer needs; add-ons with unknown prices are left out, as the card says.
+    if (max < Infinity && !((o.converted ?? Infinity) + (o.addOns ?? []).reduce((s, a) => s + (typeof a.price === 'number' ? a.price : 0), 0) <= max)) return false;
     if (mine && (saved.choices[o.key] ?? 'none') !== mine) return false;
     return !q || JSON.stringify([o.listing.title, o.listing.city, o.comment, o.pros, o.cons]).toLowerCase().includes(q);
   });

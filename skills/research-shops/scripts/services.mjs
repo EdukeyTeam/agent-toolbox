@@ -176,7 +176,7 @@ export function parsePage(html, url, maxText = 6000) {
 // The page's links with their text, so an agent without a search tool can follow a forum thread, a results page or a gallery.
 export function pageLinks(html, url, max = 300) {
   const seen = new Map();
-  for (const [, href, inner] of html.matchAll(/<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+  for (const [, href, inner] of html.matchAll(/<a\b[^>]*?\shref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
     let to;
     try { to = new URL(decode(href), url); } catch { continue; }
     if (!/^https?:$/.test(to.protocol)) continue;

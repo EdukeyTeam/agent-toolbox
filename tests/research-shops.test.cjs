@@ -520,6 +520,8 @@ test('details lists a page\'s links, absolute and once each, for agents without 
   const html = '<a href="/topic/1#post-2">First <b>thread</b></a><a href="/topic/1">First thread</a><a href="mailto:x@y.z">mail</a><a href="javascript:void(0)">js</a><a href="https://other.example/p?q=1">Other</a>';
   assert.deepEqual(pageLinks(html, 'https://forum.example/search?q=x'), [{ href: 'https://forum.example/topic/1', text: 'First thread' }, { href: 'https://other.example/p?q=1', text: 'Other' }]);
   assert.equal(parsePage(html, 'https://forum.example/').links.length, 2);
+  // A data-href before the real href is not the link.
+  assert.deepEqual(pageLinks('<a data-href="/wrong" href="/thread/7">Thread</a>', 'https://forum.example/'), [{ href: 'https://forum.example/thread/7', text: 'Thread' }]);
 });
 
 test('the report shows what is in the box, what to add with the total, staged messages and the deadline', async () => {
@@ -566,20 +568,24 @@ test('checklist and gallery write their pages and never overwrite an edited chec
     fs.writeFileSync(path.join(dir, 'brief.json'), JSON.stringify({ currency: 'EUR', rates: { PLN: 0.25 }, criteria: CRITERIA }));
     assert.match(fs.readFileSync(JSON.parse((await node('checklist', 'scopes', 'olx.pl:2')).out).file, 'utf8'), /Total with the extras you need: about 140 EUR/);
     assert.match(fs.readFileSync(JSON.parse((await node('checklist', 'scopes', 'olx.pl:3')).out).file, 'utf8'), /unknown: no rate from CZK to EUR/);
+    fs.mkdirSync(path.join(dir, 'data', 'mine'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'data', 'mine', 'Moon #1.png'), png);
+    fs.writeFileSync(path.join(dir, 'data', 'mine', 'map.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
     fs.mkdirSync(path.join(home, 'other', 'data', 'photos'), { recursive: true });
     fs.writeFileSync(path.join(home, 'other', 'data', 'photos', 'private.jpg'), png);
     const manifest = path.join(home, 'gallery.json');
     fs.writeFileSync(manifest, JSON.stringify({ title: 'Scopes <script>', columns: ['60 mm', '150 mm'], sections: [{ title: 'Moon', rows: [{ label: 'Low, 20-50x',
       cells: [[{ image: `${base}/a.png`, caption: 'Tasco & co', setting: '40x', kind: 'Phone, single shot', source: 'javascript:alert(1)' }], [{ image: `${base}/gone.png`, caption: 'Heritage', source: 'https://example.com/p' }]] },
-      { label: 'Other', cells: [[{ image: '../other/data/photos/private.jpg', caption: 'Another research' }], [{ image: `${base}/huge.png`, caption: 'Too big' }]] }] }], file: 'offers.json' }));
+      { label: 'Other', cells: [[{ image: '../other/data/photos/private.jpg', caption: 'Another research' }, { image: 'data/mine/Moon #1.png', caption: 'Mine' }, { image: 'data/mine/map.svg', caption: 'Vector' }], [{ image: `${base}/huge.png`, caption: 'Too big' }]] }] }], file: 'offers.json' }));
     const g = JSON.parse((await node('gallery', 'scopes', manifest)).out);
-    assert.deepEqual([g.pictures, g.failed.map(f => f.reason)], [1, ['http 404', 'outside the topic folder', 'too large']]);
+    assert.deepEqual([g.pictures, g.failed.map(f => f.reason)], [2, ['http 404', 'outside the topic folder', 'not a raster image', 'too large']]);
     assert.equal(path.basename(g.html), 'gallery.html');
     assert.ok(fs.readFileSync(path.join(dir, 'offers.json'), 'utf8').startsWith('{'), 'a manifest cannot choose the output file');
     const html = fs.readFileSync(g.html, 'utf8');
     assert.ok(!html.includes('<script'), 'text is escaped and the page has no scripts');
     assert.match(html, /<img src="data\/gallery\/[0-9a-f]{16}\.png"/);
     assert.ok(!html.includes('javascript:'), 'only http links');
+    assert.ok(html.includes('src="data/mine/Moon%20%231.png"') && !html.includes('map.svg'), 'local names are encoded and SVGs are left out');
     assert.match(html, /No picture[\s\S]*Heritage[\s\S]*href="https:\/\/example\.com\/p"/);
   } finally { server.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });

@@ -379,8 +379,11 @@ async function gallery(topic, manifest) {
       let real = null;
       try { real = fs.realpathSync(path.resolve(f.dir, url)); } catch {}
       const inside = real && real.startsWith(fs.realpathSync(f.dir) + path.sep);
-      local.set(url, inside ? path.relative(f.dir, real).split(path.sep).join('/') : null);
-      if (!inside) failed.push({ image: url, reason: real ? 'outside the topic folder' : 'no such file' });
+      // Only raster pictures: an SVG opened full size is a document that can run scripts.
+      const raster = /\.(?:jpe?g|png|webp|gif|avif)$/i.test(real ?? '');
+      // Each path segment is encoded, so a name such as "Moon #1.png" is not read as a URL fragment.
+      local.set(url, inside && raster ? path.relative(f.dir, real).split(path.sep).map(encodeURIComponent).join('/') : null);
+      if (!inside || !raster) failed.push({ image: url, reason: !real ? 'no such file' : !inside ? 'outside the topic folder' : 'not a raster image' });
       continue;
     }
     const name = crypto.createHash('sha256').update(url).digest('hex').slice(0, 16), done = fs.readdirSync(dir).find(n => n.startsWith(`${name}.`));
@@ -388,7 +391,7 @@ async function gallery(topic, manifest) {
     try {
       const r = await fetch(url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(60000) });
       const type = r.headers.get('content-type') ?? '', size = Number(r.headers.get('content-length') ?? 0);
-      if (!r.ok || !/^image\//.test(type) || size > 15e6) { failed.push({ image: url, reason: r.ok ? `not an image or too large (${type})` : `http ${r.status}` }); local.set(url, null); continue; }
+      if (!r.ok || !/^image\/(?:jpeg|png|webp|gif|avif)\b/.test(type) || size > 15e6) { failed.push({ image: url, reason: r.ok ? `not an image or too large (${type})` : `http ${r.status}` }); local.set(url, null); continue; }
       // Count bytes as they arrive: a server need not announce the size.
       const chunks = [];
       let bytes = 0;
