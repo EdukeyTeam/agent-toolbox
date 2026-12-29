@@ -19,7 +19,7 @@ import os
 import re
 import sys
 
-from common import (BINS, INBOX, REVIEW, Library, active_moves, add_lib, bin_of, brackets, die, folder_of, in_album, read_csv, read_jsonl, run_moves,
+from common import (BINS, INBOX, REVIEW, Library, active_moves, add_lib, bin_of, brackets, check_moves, die, folder_of, in_album, read_csv, read_jsonl, run_moves,
                     stem, undo_moves, with_companions)
 
 BAD = re.compile(r'[<>:"\\|?*\x00-\x1f]')
@@ -157,7 +157,8 @@ def accept(lib, a):
         die('nothing to accept')
     print(f'{len(records) - len(skipped)} new versions enter the album')
     show(moves)
-    if a.apply:
+    if a.apply:                                              # the log only holds approvals of moves that passed every check
+        check_moves(lib, moves, index, where)
         lib.approve(f'accept {a.version} ({len(records) - len(skipped)} files)', a.owner_said)
     run_moves(lib, moves, 'accept', a.apply, index)
 

@@ -23,7 +23,7 @@ $PY "$S/video.py" measure --lib "$LIB" --clip C0001.MP4 --versions a.mp4 b.mp4  
 $PY "$S/video.py" compare --lib "$LIB" --clip C0001.MP4 --versions a.mp4 b.mp4 --out grid.mp4
 ```
 
-The number only sorts the versions. The owner watches the comparison and decides, because a steadier clip can still wobble at the edges or feel wrong. Use `--long-edge 1920` for a quick trial and render the chosen version at full size under a new version name.
+The number only sorts the versions. Look at frames from the start, middle, end and any jump first: a steadier version that cuts off a head or a person loses to the original. The owner watches the comparison and decides, because a steadier clip can still wobble at the edges or feel wrong. Use `--long-edge 1920` for a quick trial and render the chosen version at full size under a new version name.
 
 ## Lost focus
 

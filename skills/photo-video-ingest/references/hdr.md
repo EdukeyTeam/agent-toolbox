@@ -43,6 +43,6 @@ Without an edit the set keeps its three frames, and culling later treats it as o
 
 ## Time and memory
 
-About 40 s and up to 3 GB of memory per 24-megapixel set. `--jobs 2` is safe with 8 GB free. A stopped batch continues when you run the same command again.
+About 40 s and up to 3 GB of memory per 24-megapixel set. `--jobs 2` is safe with 8 GB free. A stopped batch continues when you run the same command again; a photo that was not finished is made again.
 
 If culling will remove many sets anyway and time matters, run step 6 first and `hdr.py render --all` afterwards: only sets that are still in the albums are rendered.

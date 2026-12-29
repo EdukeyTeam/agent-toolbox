@@ -129,7 +129,9 @@ def lock_brackets(rows):
             continue
         gap = (r['time'] - prev['time']).total_seconds() if cur and r['time'] and prev['time'] else 0
         if r['bracket_source'] == 'camera':
-            new = r['seq'] == 1 or not cur or gap > 90 or r['seq'] != prev['seq'] + 1
+            # a lost frame leaves a gap in the sequence, but the file number shows that the rest still belongs together
+            same = r['seq'] > prev['seq'] and number(r['name']) - r['seq'] == number(prev['name']) - prev['seq'] if cur else False
+            new = r['seq'] == 1 or not cur or gap > 90 or not (same or r['seq'] == prev['seq'] + 1)
         else:
             new = not cur or gap > 5 or prev['bracket_source'] != 'exif' or any(abs((r.get('bias') or 0) - (q.get('bias') or 0)) < .05 for q in cur)
         if new:
@@ -149,8 +151,9 @@ def lock_brackets(rows):
         for i, r in enumerate(ranked):
             r['bracket'] = name
             r['role'] = 'base' if i == len(s) // 2 else 'dark' if i == 0 else 'bright' if i == len(s) - 1 else 'extra'
-        if len(s) < 3 or s[0]['seq'] != 1:
-            incomplete.append(f"{name} ({len(s)} frames)")
+        lost = sorted(set(range(1, s[-1]['seq'])) - {r['seq'] for r in s})
+        if len(s) < 3 or lost:
+            incomplete.append(f"{name} ({len(s)} frames{', missing: frame ' + ', '.join(map(str, lost)) if lost else ''})")
     return sets, incomplete
 
 

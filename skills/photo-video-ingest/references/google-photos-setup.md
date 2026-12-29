@@ -10,7 +10,7 @@ Tell the owner this, before they start:
 
 > Never paste the client secret, the login token, or the output of `rclone config` into this chat. `rclone config` prints both in its last summary ("Configuration complete"). When you finish, write only "done".
 
-The script below hides them. Prefer it to plain `rclone config`.
+The script below hides them, also from the process list. Prefer it to plain `rclone config`. Only an encrypted rclone config needs plain `rclone config`; the script stops and says so.
 
 ## Who does what
 

@@ -59,6 +59,8 @@ def write_jpeg(path, img, src, software):
     Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)).save(part, 'JPEG', quality=95, subsampling=0, exif=piexif.dump(d), **kw)
     st = os.stat(src)
     os.utime(part, (st.st_atime, st.st_mtime))
+    with open(part, 'rb+') as f:                             # on disk before it gets its name, so a crash leaves no half photo behind a record
+        os.fsync(f.fileno())
     os.rename(part, path)
 
 

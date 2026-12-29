@@ -213,6 +213,54 @@ describe('photo-video-ingest file safety', () => {
     for (const [p, h] of Object.entries(first)) assert.equal(tree(a.lib)[p], h);
   });
 
+  test('copy never writes to the card, also when the library is the card itself or a link to it', () => {
+    const card = path.join(work, 'same/card'), link = path.join(work, 'same/link');
+    py(`small(sys.argv[1] + '/DSC00001.JPG', 200, datetime.datetime(2026, 5, 1))`, [card]);
+    fs.symlinkSync(card, link, 'junction');
+    for (const lib of [card, card + path.sep, link, path.join(card, 'new/lib'), path.join(link, 'lib')]) {
+      assert.match(run('copy_card.py', ['--lib', lib, '--card', card, '--prefix', 'B_', '--apply'], 2), /must not be on the card/, lib);
+    }
+    assert.deepEqual(fs.readdirSync(card), ['DSC00001.JPG']);
+    run('copy_card.py', ['--lib', `${card}-library`, '--card', card, '--apply']);     // a neighbour with a similar name is fine
+  });
+
+  test('verify fails on a copy that failed, and lists files of later batches separately', () => {
+    const card = path.join(work, 'failed/card'), lib = path.join(work, 'failed/lib'), args = ['--lib', lib, '--card', card, '--apply'];
+    const verify = status => run('copy_card.py', ['--lib', lib, '--verify'], status);
+    py(`
+for i in range(1, 5): small(sys.argv[1] + f'/DSC{i:05d}.JPG', i * 30, datetime.datetime(2026, 5, 1 + i // 4, 10, 0, i))
+`, [card]);
+    const blocked = path.join(lib, '_inbox/DSC00002.JPG'), size = i => fs.statSync(path.join(card, `DSC0000${i}.JPG`)).size;
+    fs.mkdirSync(blocked, { recursive: true });                // a folder in the way makes exactly this copy fail
+    assert.match(run('copy_card.py', [...args, '--batch-gib', String((size(1) + size(2) + 10) / 2 ** 30)], 1), /Failed: 1\. Waiting for a later run: 2\./);
+    const first = verify(1);
+    assert.match(first, /NOT COPIED DSC00002\.JPG: target exists/);
+    assert.match(first, /2 files wait for a later batch.*DSC00003\.JPG.*DSC00004\.JPG.*Do not clear the card/);
+    fs.rmdirSync(blocked);
+    assert.match(run('copy_card.py', [...args, '--batch-gib', String((size(2) + 10) / 2 ** 30)], 1), /Failed: 0\. Waiting for a later run: 2\./);
+    const second = verify(0);                                  // a good batch passes, but never as the whole card
+    assert.doesNotMatch(second, /NOT COPIED/);
+    assert.match(second, /2 files wait for a later batch.*Do not clear the card/);
+    run('copy_card.py', [...args, '--to-date', '2026-05-01']);
+    assert.match(verify(0), /1 files wait.*DSC00004\.JPG/, 'a run with a smaller scope does not forget the rest');
+    run('copy_card.py', args);
+    assert.doesNotMatch(verify(0), /wait|NOT COPIED|clear/);
+  });
+
+  test('with RAW + JPEG a photo counts as deleted only when no file with its number is left', () => {
+    const card = path.join(work, 'raw/card'), lib = path.join(work, 'raw/lib'), mine = path.join(work, 'raw/mine');
+    for (const d of [card, mine]) fs.mkdirSync(d, { recursive: true });
+    const put = (dir, ...names) => { for (const n of names) fs.writeFileSync(path.join(dir, n), n); };
+    for (const i of [1, 2, 3, 4, 5]) put(card, `DSC0000${i}.JPG`, `DSC0000${i}.ARW`);
+    put(card, 'C0002.MP4', 'C0002M01.XML', 'C0003.MP4', 'C0003M01.XML');
+    put(mine, 'DSC00001.JPG', 'DSC00002.JPG', 'DSC00004.ARW', 'DSC00005.JPG', 'DSC00003.xmp', 'C0001M01.XML', 'C0009M01.XML');
+    const args = ['--lib', lib, '--card', card, '--existing', mine];
+    assert.match(run('copy_card.py', args), /OWNER DELETED BEFORE\? 2 files .*\['DSC00003\.ARW', 'DSC00003\.JPG'\]/);
+    run('copy_card.py', [...args, '--owner-deleted', 'skip', '--apply']);
+    assert.deepEqual(fs.readdirSync(path.join(lib, '_inbox')).sort(),
+      ['C0002.MP4', 'C0002M01.XML', 'C0003.MP4', 'C0003M01.XML', 'DSC00001.ARW', 'DSC00002.ARW', 'DSC00004.JPG', 'DSC00005.ARW']);
+  });
+
   test('copy works in batches and asks about photos the owner deleted before', () => {
     const card = path.join(work, 'batch/card'), lib = path.join(work, 'batch/lib'), mine = path.join(work, 'batch/mine');
     py(`
@@ -250,6 +298,46 @@ small(c + 'IMG00040.JPG', 77, t + datetime.timedelta(hours=3), sony=False)
     assert.deepEqual(by[''], ['IMG00040.JPG:']);
     assert.match(out, /INCOMPLETE.*B00006/);
     assert.match(out, /CHECK: brackets were found with the general EXIF rule/);
+  });
+
+  test('a bracket that lost a middle frame stays one unit, and the summary names the missing frame', () => {
+    const card = path.join(work, 'gap/card'), lib = path.join(work, 'gap/lib');
+    py(`
+t = datetime.datetime(2026, 3, 1, 10); c = sys.argv[1] + '/'
+bias = (0, 0, -.7, .7, -1.4, 1.4)
+# 1 _ 3, then a set of five without its third frame, then 1 2 _ and _ 2 3 of two different sets
+for n, s in ((1, 1), (3, 3), (4, 1), (5, 2), (7, 4), (8, 5), (11, 1), (12, 2), (15, 2), (16, 3)):
+    small(c + f'DSC{n:05d}.JPG', n * 13, t + datetime.timedelta(seconds=n), seq=s, release=5, bias=bias[s])
+`, [card]);
+    run('copy_card.py', ['--lib', lib, '--card', card, '--apply']);
+    const out = run('index.py', ['--lib', lib]), by = {};
+    for (const r of rows(path.join(lib, '_ingest/index.csv'))) (by[r.bracket] ??= []).push(Number(r.name.slice(3, 8)));
+    assert.deepEqual(by, { B00001: [1, 3], B00004: [4, 5, 7, 8], B00011: [11, 12], B00014: [15, 16] });
+    assert.match(out, /B00001 \(2 frames, missing: frame 2\)/);
+    assert.match(out, /B00004 \(4 frames, missing: frame 3\)/);
+    assert.match(run('moves.py', ['stage', '--lib', lib, '--names', 'DSC00003', '--bin', '3'], 0), /nothing to move/);
+    const plan = path.join(lib, '_ingest/folders.csv');
+    write(plan, rows(plan).map(r => ({ ...r, folder: '2026-03-01 Town' })));
+    run('moves.py', ['organise', '--lib', lib, '--apply']);
+    run('moves.py', ['stage', '--lib', lib, '--names', 'DSC00003', '--bin', '3', '--apply']);
+    for (const i of [1, 3]) assert.match(at(lib, `DSC0000${i}.JPG`), /^_review\/3 /);
+  });
+
+  test('accept logs the approval only when the moves passed their checks', () => {
+    const l = tinyLibrary('approval'), folder = '2026-03-01 Town - walk', out = `_preview/v1/${folder}/DSC00001_level.jpg`, log = l.meta('approvals.jsonl');
+    fs.mkdirSync(path.dirname(path.join(l.lib, out)), { recursive: true });
+    fs.writeFileSync(path.join(l.lib, out), 'new version');
+    fs.writeFileSync(l.meta('derived.jsonl'), `${JSON.stringify({ kind: 'level', version: 'v1', set: 'DSC00001', out, replaces: ['DSC00001.JPG'] })}\n`);
+    const args = ['accept', '--lib', l.lib, '--version', 'v1', '--owner-said', 'yes, good', '--apply'], target = path.join(l.lib, folder, 'DSC00001_level.jpg');
+    fs.mkdirSync(target);
+    assert.match(run('moves.py', args, 2), /already exists/);
+    assert.ok(!fs.existsSync(log), 'a refused accept is no approval');
+    fs.rmdirSync(target);
+    run('moves.py', [...args.slice(0, 5), '--apply'], 2);
+    assert.ok(at(l.lib, 'DSC00001.JPG').startsWith(folder), 'without the owner\'s words nothing moves');
+    run('moves.py', args);
+    assert.equal(lines(log).length, 1);
+    assert.equal(JSON.parse(lines(log)[0]).owner_said, 'yes, good');
   });
 
   test('organise is a dry run first, needs a name for every session and keeps days apart', () => {
@@ -334,26 +422,33 @@ small(c + 'IMG00040.JPG', 77, t + datetime.timedelta(hours=3), sony=False)
 
 describe('photo-video-ingest upload', { skip: windows && 'needs bash and Unix stand-ins for rclone and gcloud' }, () => {
   const SECRET = 'fake-client-secret', TOKEN = 'fake-login-token', setup = path.join(scripts, 'setup_google_photos.sh');
-  let bin, calls;
+  let bin, calls, conf;
   // stand-ins that leak as much as they can: rclone prints the secret and the token wherever the real one might
   before(() => {
-    bin = path.join(work, 'upload/bin'); calls = path.join(work, 'upload/calls.txt');
+    bin = path.join(work, 'upload/bin'); calls = path.join(work, 'upload/calls.txt'); conf = path.join(work, 'upload/rclone.conf');
     fs.mkdirSync(bin, { recursive: true });
     const tool = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/usr/bin/env bash\necho "${name} $*" >> "$CALLS"\n${body}\n`, { mode: 0o755 });
     tool('rclone', `case "$1" in
   version) echo "rclone v\${VERSION:-1.70.0}"; echo "- os/version: test" ;;
-  listremotes) [ -f "$CALLS.remote" ] && echo gphotos: ; echo other: ;;
+  listremotes) sed -n 's/^\\[\\(.*\\)\\]$/\\1:/p' "$RCLONE_CONFIG" 2>/dev/null; seq -f 'more%g:' 20000 ;;     # long, so that a reader which stops early shows
   lsd) echo "token ${TOKEN}"; echo "token ${TOKEN}" >&2; exit "\${LSD:-0}" ;;
-  config) echo "client_secret = ${SECRET}"; echo "token = ${TOKEN}"; [ "\${LOGIN:-0}" = 0 ] && touch "$CALLS.remote"; exit "\${LOGIN:-0}" ;;
+  config) env | grep -q "${SECRET}" && echo "secret in the environment" >> "$CALLS"
+    case "$2" in
+      file) echo "Configuration file is stored at:"; echo "$RCLONE_CONFIG" ;;
+      delete) sed "/^\\[$3\\]/,\\$d" "$RCLONE_CONFIG" > "$RCLONE_CONFIG.new"; mv "$RCLONE_CONFIG.new" "$RCLONE_CONFIG" ;;
+      *) echo "client_secret = ${SECRET}"; echo "token = ${TOKEN}"; exit "\${LOGIN:-0}" ;;
+    esac ;;
   lsf) echo "Town/DSC00001.JPG" ;;
   copy) while [ $# -gt 0 ]; do [ "$1" = --log-file ] && echo "copied" > "$2"; shift; done; exit "\${COPY:-0}" ;;
 esac`);
     tool('gcloud', 'case "$*" in "config get-value account") echo owner@example.com ;; esac');
   });
-  function shell(args, { input = '', remote = false, ...extra } = {}) {
+  const OTHER = '[other]\ntype = drive\nclient_secret = not-yours\n\n', OURS = `[gphotos]\ntype = google photos\nclient_id = my-client-id\nclient_secret = leaked\ntoken = {"access_token":"${TOKEN}"}\n`;
+  const config = () => fs.readFileSync(conf, 'utf8'), mode = () => fs.statSync(conf).mode & 0o777;
+  function shell(args, { input = '', remote = false, text = OTHER + (remote ? OURS : ''), ...extra } = {}) {
     fs.rmSync(calls, { force: true });
-    if (remote) fs.writeFileSync(`${calls}.remote`, ''); else fs.rmSync(`${calls}.remote`, { force: true });
-    const r = spawnSync('bash', args, { encoding: 'utf8', input, timeout: 60000, env: { ...env, SETUP_TEST: '', ...extra, CALLS: calls, PATH: `${bin}${path.delimiter}${env.PATH}` } });
+    fs.writeFileSync(conf, text, { mode: 0o600 });
+    const r = spawnSync('bash', args, { encoding: 'utf8', input, timeout: 60000, env: { ...env, SETUP_TEST: '', ...extra, CALLS: calls, RCLONE_CONFIG: conf, PATH: `${bin}${path.delimiter}${env.PATH}` } });
     assert.ifError(r.error);
     const out = r.stdout + r.stderr;
     for (const s of [SECRET, TOKEN]) assert.ok(!out.includes(s), `a secret was printed: ${out}`);
@@ -376,16 +471,21 @@ esac`);
     const twice = shell([setup], { input: answers, remote: true, SETUP_TEST: '1' });
     assert.equal(twice.status, 1);
     assert.match(twice.out, /already exists/);
-    assert.doesNotMatch(twice.calls, /rclone config|gcloud/);
+    assert.doesNotMatch(twice.calls, /rclone config (?!file)|gcloud/);
     const done = shell([setup], { input: answers, SETUP_TEST: '1' });
     assert.equal(done.status, 0, done.out);
     assert.match(done.out, /OK: Google Photos answers/);
     assert.match(done.calls, /gcloud services enable photoslibrary/);
-    assert.match(done.calls, new RegExp(`rclone config create gphotos google photos client_id=my-client-id client_secret=${SECRET} --no-output`));
+    assert.match(done.calls, /rclone config update gphotos config_refresh_token=true --no-output/);
+    assert.equal(config(), `${OTHER}\n[gphotos]\ntype = google photos\nclient_id = my-client-id\nclient_secret = ${SECRET}\n`);
+    assert.equal(mode(), 0o600);
     const failed = shell([setup, '--project', 'mine'], { input: answers.slice(2), SETUP_TEST: '1', LOGIN: '1' });
     assert.equal(failed.status, 1);
     assert.match(failed.out, /could not log in/);
     assert.doesNotMatch(failed.calls, /projects create/);
+    assert.doesNotMatch(config(), /gphotos/, 'a failed login leaves no remote behind');
+    // regression: the secret was an argument of rclone, which every user of the computer can read
+    for (const r of [done, failed]) assert.ok(!r.calls.includes(SECRET) && !/in the environment/.test(r.calls), r.calls);
   });
 
   test('setup replaces a leaked secret only on an existing remote, and --check tells good from bad', () => {
@@ -395,6 +495,18 @@ esac`);
     const r = shell([setup, '--replace-secret'], { input, remote: true, SETUP_TEST: '1' });
     assert.equal(r.status, 0, r.out);
     assert.match(r.calls, /config update gphotos .*config_refresh_token=true/);
+    assert.ok(!r.calls.includes(SECRET) && !/in the environment/.test(r.calls), r.calls);
+    assert.equal(config(), OTHER + OURS.replace('client_secret = leaked\n', '').replace('[gphotos]\n', `[gphotos]\nclient_secret = ${SECRET}\n`));
+    assert.equal(mode(), 0o600);
+    assert.deepEqual(fs.readdirSync(path.dirname(conf)).filter(f => f.startsWith('rclone.conf')), ['rclone.conf'], 'no copy with the secret stays behind');
+    const text = '# Encrypted rclone configuration File\n\nRCLONE_ENCRYPT_V0:\nAAAA\n';
+    for (const args of [[setup], [setup, '--replace-secret']]) {
+      const locked = shell(args, { input, text, SETUP_TEST: '1' });
+      assert.equal(locked.status, 1);
+      assert.match(locked.out, /config is encrypted/);
+      assert.doesNotMatch(locked.calls, /config (update|create)|gcloud/);
+      assert.equal(config(), text);
+    }
     assert.equal(shell([setup, '--check'], { remote: true }).status, 0);
     assert.equal(shell([setup, '--check']).status, 1);
     const bad = shell([setup, '--check'], { remote: true, LSD: '1' });
@@ -408,7 +520,9 @@ esac`);
     assert.equal(commands.length, 4, printed);                 // the test, two albums, the listing
     assert.match(printed, /never pipe/);
     for (const c of commands) assert.doesNotMatch(c, /\|/);
-    assert.match(commands[0], /--include \/DSC00001.JPG --include \/DSC00002.JPG --include \/DSC00003.JPG/);
+    const sample = c => lines(c.match(/--files-from-raw '([^']+)'/)[1]);
+    assert.deepEqual(sample(commands[0]), ['DSC00001.JPG', 'DSC00002.JPG', 'DSC00003.JPG']);
+    assert.deepEqual(sample(commands[1]).length, 9);
     for (const c of commands.slice(0, 3)) {
       const log = c.match(/--log-file '([^']+)'/)[1];
       const good = shell(['-c', c]);
@@ -439,6 +553,25 @@ esac`);
       fs.writeFileSync(meta('upload/' + list.replace(/txt$/, 'log')), names.map(n => `2026/03/01 10:00:00 INFO  : ${n}: Copied (new)\n`).join(''));
     }
     check(0);
+  });
+});
+
+describe('photo-video-ingest upload test', () => {
+  // regression: an album of clips without a chosen file gave a command without a filter, which uploads the whole album
+  test('every command of the test names its files, also when the first album holds only clips', () => {
+    const { lib, meta } = tinyLibrary('upload-clips');
+    const put = (folder, ...names) => { fs.mkdirSync(path.join(lib, folder), { recursive: true }); for (const n of names) fs.writeFileSync(path.join(lib, folder, n), n); };
+    const chosen = () => {
+      const printed = run('upload_plan.py', ['plan', '--lib', lib, '--remote', 'gphotos:']);
+      const part = printed.slice(printed.indexOf('TEST FIRST'), printed.indexOf('AFTER THE OWNER')).split('\n').filter(x => x.trim().startsWith('rclone '));
+      return part.flatMap(c => { const m = c.match(/--files-from-raw '([^']+)'/); assert.ok(m, `no file list: ${c}`); return lines(m[1]); });
+    };
+    put('2026-02-01 Clips', ...[2, 3, 4, 5, 6, 7].map(i => `C000${i}.MP4`));
+    put('2026-01-01 One clip', 'C0001.MP4');
+    assert.deepEqual(chosen().sort(), ['C0001.MP4', 'DSC00001.JPG', 'DSC00002.JPG']);
+    assert.equal(lines(meta('upload/2026-02-01 Clips.txt')).length, 6);
+    for (const p of Object.keys(tree(lib)).filter(p => p.endsWith('.JPG'))) fs.rmSync(path.join(lib, p));
+    assert.deepEqual(chosen(), ['C0001.MP4']);
   });
 });
 
@@ -517,7 +650,16 @@ for i, (ev, x) in enumerate(((0, b), (-.7, other), (.7, a)), 1):
     assert.equal(r['DSC00010.JPG'].action, 'leave', JSON.stringify(r['DSC00010.JPG']));
     assert.ok(!r['DSC00006.JPG'], 'bracket frames wait for their HDR');
     write(file, all.map(x => ({ ...x, decision: x.name === 'DSC00009.JPG' ? x.decision || x.angle : 'none', by: 'model' })));
-    run('horizon.py', ['render', '--lib', l.lib, '--version', 'level-v1']);
+    const render = status => run('horizon.py', ['render', '--lib', l.lib, '--version', 'level-v1'], status);
+    const stopped = path.join(l.lib, '_preview/level-v1/2026-03-01 Test/DSC00009_level.jpg');
+    fs.mkdirSync(path.dirname(stopped), { recursive: true });
+    fs.writeFileSync(stopped, 'half a photo');                 // regression: a run that was stopped before the record blocked the next one
+    assert.match(render(0), /DSC00009_level\.jpg was left by a stopped run/);
+    const [rec] = lines(l.meta('derived.jsonl')).map(x => JSON.parse(x));
+    const hash = () => crypto.createHash('sha256').update(fs.readFileSync(stopped)).digest('hex');
+    assert.equal(rec.sha256, hash());
+    assert.match(render(2), /1 photos of level-v1 are finished already[^]*nothing to level/);
+    assert.equal(rec.sha256, hash(), 'a finished photo is never made again');
     const left = py(`
 sys.path.insert(0, sys.argv[2]); import horizon
 print(horizon.analyse(cv2.imread(sys.argv[1]))[0]['angle'])
@@ -528,10 +670,18 @@ print(horizon.analyse(cv2.imread(sys.argv[1]))[0]['angle'])
   test('HDR needs the owner before a batch, keeps the brightness right, refuses a set that is not one scene', () => {
     assert.match(run('hdr.py', ['render', '--lib', l.lib, '--all', '--version', 'hdr-v1'], 2), /render one set first/);
     run('hdr.py', ['render', '--lib', l.lib, '--all', '--version', 'hdr-v1', '--owner-said', 'yes'], 2);
+    const stopped = path.join(l.lib, '_preview/hdr-v1/2026-03-01 Test/DSC00006_HDR.jpg');
+    fs.mkdirSync(path.dirname(stopped), { recursive: true });
+    fs.writeFileSync(stopped, 'half a photo');                 // regression: a run that was stopped before the record blocked the next one
     const out = run('hdr.py', ['render', '--lib', l.lib, '--sets', 'DSC00007', 'B00011', '--version', 'hdr-v1', '--jobs', '2']);
+    assert.match(out, /DSC00006_HDR\.jpg was left by a stopped run/);
     assert.match(out, /B00011: NO HDR - the scene moved too much/);
     const [rec, ...more] = lines(l.meta('derived.jsonl')).map(x => JSON.parse(x)).filter(x => x.kind === 'hdr');
     assert.equal(more.length, 0);
+    const hash = () => crypto.createHash('sha256').update(fs.readFileSync(stopped)).digest('hex');
+    assert.equal(rec.sha256, hash());
+    assert.match(run('hdr.py', ['render', '--lib', l.lib, '--sets', 'B00006', '--version', 'hdr-v1'], 2), /finished already/);
+    assert.equal(rec.sha256, hash(), 'a finished photo is never made again');
     assert.ok(Math.abs(rec.report.plain_merge_ev) < .1, `plain merge off by ${rec.report.plain_merge_ev} EV`);
     assert.ok(rec.report.black[1] < .02, 'no black silhouettes');
     // regression: frames scaled to 0-1 before the merge gave a nearly black picture that auto-levels hid
@@ -589,6 +739,24 @@ except hdr.Refused as e:
     assert.equal(at(l.lib, 'DSC00011_edit.jpg'), '2026-03-01 Test/DSC00011_edit.jpg');
     for (const i of [11, 12, 13]) assert.match(at(l.lib, `DSC000${i}.JPG`), /^_review\/4 /);
     assert.match(run('moves.py', ['status', '--lib', l.lib]), /0 missing/);
+  });
+
+  test('a new photo is on disk before it gets its final name, and an existing one is never replaced', () => {
+    py(`
+sys.path.insert(0, sys.argv[1]); import imaging
+src, dst = sys.argv[2] + '/src.jpg', sys.argv[2] + '/new/out.jpg'
+small(src, 90, datetime.datetime(2026, 5, 1))
+im, steps, sync, rename = cv2.imread(src), [], os.fsync, os.rename
+os.fsync = lambda f: (steps.append(('sync', os.fstat(f).st_size)), sync(f))
+os.rename = lambda a, b: (steps.append(('rename', os.path.getsize(a))), rename(a, b))
+imaging.write_jpeg(dst, im, src, 'test')
+assert steps == [('sync', os.path.getsize(dst)), ('rename', os.path.getsize(dst))], steps
+try:
+    imaging.write_jpeg(dst, im, src, 'test')
+except SystemExit:
+    sys.exit(0)
+sys.exit('overwritten')
+`, [scripts, path.join(work, 'write')]);
   });
 
   // regression: sunlit skin came out orange and pink, and nobody saw it on the thumbnails

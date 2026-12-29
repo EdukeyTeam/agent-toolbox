@@ -234,6 +234,15 @@ def with_companions(names, where):
     return set(names) | {c for n in names for c in owner.get(stem(n), []) if n in where}
 
 
+def drop_unrecorded(lib, outs):
+    """Remove new versions without a record in derived.jsonl: a stopped run left them, and the same command makes them again."""
+    known = {r['out'] for r in read_jsonl(lib.meta('derived.jsonl'))}
+    for out in outs:
+        if out not in known and os.path.isfile(lib.abs(out)):
+            os.remove(lib.abs(out))
+            print(f'{out} was left by a stopped run and is made again')
+
+
 # ---------------------------------------------------------------- moving files
 def active_moves(lib):
     """Logged moves that were not undone, oldest first."""

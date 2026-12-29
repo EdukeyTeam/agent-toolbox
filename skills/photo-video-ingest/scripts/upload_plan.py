@@ -99,7 +99,8 @@ def plan(lib, a):
         with open(path, 'w', encoding='utf-8') as f:
             f.write('\n'.join(names) + '\n')
         commands.append((title, len(names), command(lib, title, 'copy', lib.abs(folder), target(folder), '--transfers', '2', '--files-from-raw', path)))
-    first = next((f for f in albums if f not in loose), next(iter(albums)))
+    photos = [f for f, ns in albums.items() if any(ext(n) in JPEG for n in ns)] or list(albums)
+    first = next((f for f in photos if f not in loose), photos[0])
     clip = next(((f, n) for f, ns in albums.items() for n in ns if ext(n) in VIDEO), None)
     names = albums[first]
     test = [n for n in names if ext(n) in JPEG][:3 if clip is None else 2]
@@ -108,9 +109,13 @@ def plan(lib, a):
     if clip:
         picked[clip[0]] = picked.get(clip[0], []) + [clip[1]]
     for folder, some in picked.items():
+        if not some:
+            continue
         title = folder.split('/')[-1]
-        only = [x for n in some for x in ('--include', '/' + n)]
-        print('  ' + command(lib, f'test {title}', 'copy', lib.abs(folder), target(folder), '--transfers', '2', *only))
+        path = lib.meta('upload', f'_test {title}.txt')      # no album name starts with _, so this never replaces an album list
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(some) + '\n')
+        print('  ' + command(lib, f'test {title}', 'copy', lib.abs(folder), target(folder), '--transfers', '2', '--files-from-raw', path))
     print('\nAFTER THE OWNER SAW THE TEST:')
     for title, n, c in commands:
         print(f'  # {n} files\n  {c}')

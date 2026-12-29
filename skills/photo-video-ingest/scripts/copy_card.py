@@ -5,17 +5,20 @@
   copy_card.py --lib LIB --card CARD --apply    copy (run again to resume, or to take the next batch)
   copy_card.py --lib LIB --verify               read every copied file from disk again and compare hashes
 
-Files are copied once: anything in the manifest is skipped, also after it was organised into folders. Exit code 0 only
-when nothing is missing, unreadable or left over.
+Files are copied once: anything in the manifest is skipped, also after it was organised into folders. --apply ends with 0
+only when nothing is missing, unreadable or left over. --verify ends with 0 when no copy failed, changed or got lost; files
+that wait for a later batch are listed, and until there are none the card holds the only copy of them.
 """
 import argparse
 import datetime
 import hashlib
+import json
 import os
+import re
 import shutil
 import sys
 
-from common import INBOX, MEDIA, VIDEO, Library, add_lib, append_jsonl, die, ext, number, now, sha256, stem
+from common import INBOX, MEDIA, SIDECAR, VIDEO, Library, add_lib, append_jsonl, die, ext, now, read_jsonl, sha256, stem
 
 SKIP_DIRS = {'THMBNL', 'SUB', 'GENERAL'}        # Sony puts video thumbnails (.JPG) and proxies here
 GIB = 2 ** 30
@@ -58,8 +61,14 @@ def trash_names():
     return found
 
 
+def counters(names):
+    """photo name -> (text before the number, number). DSC00012.JPG and DSC00012.ARW are one photo; clips and sidecars do not count."""
+    found = {n: re.match(r'(.*?)(\d+)\D*$', stem(n)) for n in names if ext(n) not in VIDEO | SIDECAR}
+    return {n: (m[1].upper(), int(m[2])) for n, m in found.items() if m}
+
+
 def owner_deleted(files, existing):
-    """Card files the owner probably removed earlier: in the Trash, or missing between two files that are still in `existing`."""
+    """Card files the owner probably removed earlier: in the Trash, or a number that is missing between two numbers still in `existing`."""
     trash = trash_names()
     gone = {n: 'in the Trash' for n in files if n.upper() in trash}
     have = set()
@@ -67,12 +76,12 @@ def owner_deleted(files, existing):
         if not os.path.isdir(d):
             die(f'--existing folder not found: {d}')
         have |= {n for _, _, names in os.walk(d) for n in names}
-    series = sorted((n for n in files if ext(n) not in VIDEO), key=number)
-    kept = [i for i, n in enumerate(series) if n in have]
-    if kept:
-        for i, n in enumerate(series):
-            if n not in have and kept[0] < i < kept[-1]:
-                gone.setdefault(n, 'missing in the middle of a series the owner already has')
+    card, mine, kept = counters(files), set(counters(have).values()), {}
+    for head, i in mine & set(card.values()):
+        kept.setdefault(head, []).append(i)
+    for n, (head, i) in card.items():
+        if (head, i) not in mine and head in kept and min(kept[head]) < i < max(kept[head]):
+            gone.setdefault(n, 'missing in the middle of a series the owner already has')
     return gone, {n for n in files if n in have}
 
 
@@ -106,6 +115,17 @@ def copy_one(src, dst, name, size, mtime):
     return rec
 
 
+def unfinished(lib):
+    """({name: error} of failed copies, names that wait for a later batch): planned by an --apply run and still without a good copy."""
+    done, path = lib.manifest(), lib.meta('planned.json')
+    failed = {r['name']: r['error'] for r in read_jsonl(lib.meta('manifest.jsonl')) if r['name'] not in done}
+    if not os.path.exists(path):
+        return failed, set()
+    with open(path, encoding='utf-8') as f:
+        planned = set(json.load(f)) - set(done)              # a name the owner left out later is not in the plan any more
+    return {n: e for n, e in failed.items() if n in planned}, planned - set(failed)
+
+
 def verify(lib):
     done, where, gone = lib.manifest(), lib.locate(), lib.deleted()
     bad, missing = [], []
@@ -118,7 +138,14 @@ def verify(lib):
         if i % 100 == 0:
             print(f'{i}/{len(done)} checked', flush=True)
     print(f'{len(done)} files in the manifest: {len(done) - len(bad) - len(missing)} fine, {len(bad)} changed {bad[:5]}, {len(missing)} missing {missing[:5]}')
-    sys.exit(1 if bad or missing or not done else 0)
+    failed, waiting = unfinished(lib)
+    for n, e in sorted(failed.items()):
+        print(f'NOT COPIED {n}: {e}')
+    if failed:
+        print(f'{len(failed)} copies failed. Run --apply again; if a file stays unreadable, tell the owner.')
+    if waiting:
+        print(f'{len(waiting)} files wait for a later batch and exist only on the card: {sorted(waiting)[:5]}. Do not clear the card.')
+    sys.exit(1 if bad or missing or failed or not done else 0)
 
 
 def main():
@@ -140,7 +167,7 @@ def main():
         return verify(Library(a.lib))
     if not a.card or not os.path.isdir(a.card):
         die(f'card folder not found: {a.card}')
-    if os.path.realpath(a.lib).startswith(os.path.realpath(a.card) + os.sep):
+    if os.path.join(os.path.realpath(os.path.expanduser(a.lib)), '').startswith(os.path.join(os.path.realpath(a.card), '')):
         die('the library must not be on the card')
     exts = {'.' + e.strip(' .').lower() for e in a.ext.split(',')} if a.ext else MEDIA
     files, late = scan(a.card, exts, a.from_date, a.to_date)
@@ -190,6 +217,11 @@ def main():
         print('\nDRY RUN: nothing copied. Add --apply to copy.')
         return
     os.makedirs(lib.abs(INBOX), exist_ok=True)
+    failed, waiting = unfinished(lib)                        # the plan is on disk before the first copy, so a stopped run is noticed too
+    plan = (set(failed) | waiting) - {a.prefix + n for n in files} | {t[0] for t in todo}
+    with open(lib.meta('planned.json.tmp'), 'w', encoding='utf-8') as f:
+        json.dump(sorted(plan), f)
+    os.replace(lib.meta('planned.json.tmp'), lib.meta('planned.json'))
     copied = failed = used = 0
     for i, (name, p, size, mtime) in enumerate(todo, 1):
         if a.batch_gib and used and used + size > a.batch_gib * GIB:
@@ -208,7 +240,9 @@ def main():
         if i % 50 == 0:
             print(f'{i}/{len(todo)} files, {used / GIB:.1f} GiB', flush=True)
     left = len(todo) - copied
-    print(f'\nCOPIED and verified {copied} files. Failed: {failed}. Still to copy: {left}.')
+    print(f'\nCOPIED and verified {copied} files. Failed: {failed}. Waiting for a later run: {left - failed}.')
+    if left:
+        print('Do not clear the card: it holds the only copy of these files.')
     sys.exit(1 if left or lost else 0)
 
 

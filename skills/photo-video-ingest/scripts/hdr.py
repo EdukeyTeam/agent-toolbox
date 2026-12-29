@@ -24,7 +24,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import cv2
 import numpy as np
 
-from common import PREVIEW, Library, add_lib, append_jsonl, brackets, die, folder_of, in_album, now, read_jsonl, sha256, stem
+from common import PREVIEW, Library, add_lib, append_jsonl, brackets, die, drop_unrecorded, folder_of, in_album, now, read_jsonl, sha256, stem
 from imaging import check_model, compare_sheet, detect_faces, load, save_sheets, write_jpeg
 
 # hi: sky level, span: tonal range kept, subj/face: target levels (EV around mid grey), s: S-curve, vib: vibrance
@@ -616,6 +616,7 @@ def main():
                    bias=number_or_none(index[n]['bias']), bv=number_or_none(index[n]['bv'])) for n in s]
         out = f"{PREVIEW}/{a.version}/{folder_of(where[s[0]])}/{stem(s[0])}_{'HDR' if kind == 'hdr' else 'edit'}.jpg".replace('//', '/')
         jobs.append((b, kind, [path(n) for n in s], ex, a.strength, lib.abs(out), sheets))
+        drop_unrecorded(lib, [out])
     good, refused = 0, []
     with ProcessPoolExecutor(max(1, a.jobs)) as pool:
         for (name, report, why), j in zip(pool.map(job, jobs), jobs):

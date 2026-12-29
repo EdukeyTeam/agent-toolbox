@@ -20,7 +20,7 @@ os.environ.setdefault('OPENCV_LOG_LEVEL', 'ERROR')           # hides a harmless 
 import cv2
 import numpy as np
 
-from common import JPEG, PREVIEW, Library, add_lib, append_jsonl, die, ext, folder_of, in_album, now, read_csv, read_jsonl, sha256, stem, write_csv
+from common import JPEG, PREVIEW, Library, add_lib, append_jsonl, die, drop_unrecorded, ext, folder_of, in_album, now, read_csv, read_jsonl, sha256, stem, write_csv
 from imaging import check_model, detect_faces, fit, label, load, save_sheets, write_jpeg
 
 AUTO = .85          # corrections below this confidence become questions: 0.7 looked fine while tuning and failed on unseen photos
@@ -455,8 +455,11 @@ def render(lib, a):
             jobs.append((lib.abs(todo[r['name']]), lib.abs(out), angle, r['name']))
     if large:
         print(f'NOT DONE, more than 5 degrees may be deliberate; ask the owner and write owner in the column by: {large}')
+    if ready:
+        print(f'{len(ready)} photos of {a.version} are finished already and are skipped; they are not on the new sheets')
     if not jobs:
         die('nothing to level')
+    drop_unrecorded(lib, [os.path.relpath(j[1], lib.root).replace(os.sep, '/') for j in jobs])
     tiles, cut = [], []
     with ProcessPoolExecutor(max(1, a.workers)) as pool:
         for (name, tile, info), j in zip(pool.map(level, jobs), jobs):

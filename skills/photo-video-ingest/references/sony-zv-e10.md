@@ -14,7 +14,7 @@ Checked on ZV-E10 files. Other recent Sony cameras use the same tags, but look a
 - Sequence 1 is the base exposure, 2 the darker one, 3 the brighter one. A new set starts at 1, even when two sets follow each other within a second. Time gaps alone join or split sets wrongly.
 - The menu step says 0.3 EV or 0.7 EV; that is small, and it is still enough for a clearly better photo.
 - The exposure bias in EXIF is exact, while the shutter time is rounded. In dim light the camera changes ISO instead of the shutter time within a set. The scripts handle both.
-- A set that lost a frame is reported as incomplete. It stays together, but it gets no HDR.
+- A set that lost a frame, also the middle one, stays together and is reported as incomplete with the missing frame. A set of three then gets no HDR.
 
 ## Times, lenses and clips
 

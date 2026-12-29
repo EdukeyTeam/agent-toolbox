@@ -38,7 +38,7 @@ $PY "$S/copy_card.py" --lib "$LIB" --card "$CARD"            # plan: size, free 
 $PY "$S/copy_card.py" --lib "$LIB" --card "$CARD" --apply    # copy; run again to resume. On a short disk add --batch-gib 20
 $PY "$S/copy_card.py" --lib "$LIB" --verify
 ```
-**Gate:** `--verify` exits with 0. If the plan listed files the owner seems to have deleted before, you asked and added `--owner-deleted skip` or `--owner-deleted copy`. With batches, take each batch through steps 3 and 4 and then copy the next one.
+**Gate:** `--verify` exits with 0; a failed copy counts as an error. If the plan listed files the owner seems to have deleted before, you asked and added `--owner-deleted skip` or `--owner-deleted copy`. With batches, take each batch through steps 3 and 4, then copy the next one, until `--verify` lists no waiting files. A verified batch says nothing about the rest of the card.
 
 ### 3. Index and lock brackets
 ```bash
@@ -119,6 +119,6 @@ $PY "$S/upload_plan.py" check --lib "$LIB" --uploaded "$LIB/_ingest/uploaded.txt
 $PY "$S/delete_approved.py" list --lib "$LIB" --bins 1 2 4
 $PY "$S/delete_approved.py" run --lib "$LIB" --copy-at "$CARD" --uploaded "$LIB/_ingest/uploaded.txt"
 ```
-The second command is a dry run and prints a plan hash. Only after the owner looked through these folders and said yes, run it again with `--apply --plan HASH --owner-said "..."`. Never delete anything another way, and never clear the card: tell the owner when it is safe, and let them do it.
+The second command is a dry run and prints a plan hash. Only after the owner looked through these folders and said yes, run it again with `--apply --plan HASH --owner-said "..."`. Never delete anything another way, and never clear the card. The owner does that, and only after `copy_card.py --verify` exits with 0 and lists no waiting files; tell them when that is so.
 
 **Gate:** `status` reports 0 missing. Finish with a short report: counts per album, what waits in review, what is still open.
