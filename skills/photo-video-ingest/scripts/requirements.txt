@@ -1,0 +1,5 @@
+# Python 3.12. The HDR results the owner approved were made with exactly these OpenCV, NumPy and piexif versions.
+numpy==1.26.4
+opencv-python-headless==4.10.0.84
+piexif==1.1.3
+pillow==11.0.0
