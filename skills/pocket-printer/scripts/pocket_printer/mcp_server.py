@@ -74,7 +74,7 @@ def print_image(
     """Print a local picture, scaled to the paper width, or an HTML or SVG file laid out 384 px wide.
 
     line-art: ready drawings, diagrams, text. photo or contrast: grey made of dots.
-    ink: redraws a photo as bold strokes. sketch: outlines only, to colour in.
+    ink: redraws a photo as bold strokes. sketch: quick outlines of a photo, with gaps.
     """
     with _readable_errors():
         return _print(render.picture(path, style), density)
