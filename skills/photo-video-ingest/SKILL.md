@@ -1,13 +1,13 @@
 ---
 name: photo-video-ingest
-description: Use when photos and videos from a camera memory card must be copied, sorted into albums, culled, improved and uploaded, or when one of these steps is needed for an existing photo folder - merging exposure brackets into natural HDR photos, removing blurred and near-duplicate photos, straightening horizons, stabilising clips with Gyroflow, or uploading albums to Google Photos with rclone. Works with JPEG files from any camera and knows the Sony ZV-E10 in detail.
+description: Use when photos and videos from a camera memory card must be copied, sorted into albums, culled, improved and uploaded, or when one of these steps is needed for an existing photo folder - merging exposure brackets into natural HDR photos, removing blurred and near-duplicate photos, straightening horizons, stabilising clips with Gyroflow, uploading albums to Google Photos with rclone, or archiving finished albums on a hard disk and then freeing the computer and the card. Works with JPEG files from any camera and knows the Sony ZV-E10 in detail.
 ---
 
 # Photo and video ingest
 Turn a full memory card into finished albums: the best photo of every scene, natural HDR, level horizons, steady clips. The scripts carry the judgment. Follow the steps in order, and do not pass a gate before it is met. `<skill-dir>` is the folder containing this file. `LIB` is the library folder that the skill creates. The owner is the person whose photos these are.
 
 ## Rules for every step
-1. **The card is the master.** Never write to it, never delete from it, never format it.
+1. **The card is the master** until step 12 has archived everything. Before that, never write to it or delete from it. Never format it.
 2. **Move files only with the scripts.** Never use `mv`, `cp` or `rm` in the library. Every move is logged; `moves.py undo` takes it back. Commands that move or delete are a dry run until you add `--apply`: read the dry run first.
 3. **Never answer for the owner.** `--owner-said` takes their own words about results they have seen. If you cannot ask now, stop at the gate, finish what does not depend on it, and report what is waiting.
 4. **Look at the photos before you trust a number.** Open the sheets the scripts write. Judge sharpness at full size, everything else at normal viewing size.
@@ -22,7 +22,7 @@ Needs Python 3.10 to 3.12 and `uv`. Video also needs `ffmpeg`, and Gyroflow for 
 ```bash
 uv venv --python 3.12 ~/.cache/photo-video-ingest/venv
 uv pip install --python ~/.cache/photo-video-ingest/venv/bin/python -r "<skill-dir>/scripts/requirements.txt"
-S="<skill-dir>/scripts"; PY=~/.cache/photo-video-ingest/venv/bin/python; LIB="/path/to/library"; CARD="/path/to/card"
+S="<skill-dir>/scripts"; PY=~/.cache/photo-video-ingest/venv/bin/python; LIB="/path/to/library"; CARD="/path/to/card"; ARCHIVE="/path/to/archive/2026"
 ```
 In the library, `_ingest` holds logs, tables and sheets, `_inbox` new files, `_review` photos that left the albums, `_preview` new versions. All other folders are albums.
 
@@ -114,11 +114,25 @@ $PY "$S/upload_plan.py" check --lib "$LIB" --uploaded "$LIB/_ingest/uploaded.txt
 
 **Gate:** every command ended with `rclone exit code: 0`, the owner saw the 3 test files online before the rest goes up, and `check` exits with 0.
 
-### 11. Delete what the owner approved
+### 11. Archive on another disk
+Finished photos live in the cloud and on an archive disk, never on the working computer. **Remind the owner of this step yourself** and ask them to connect the disk; the job is not done before step 12. Follow the folder naming the archive already uses.
+```bash
+$PY "$S/archive.py" copy --lib "$LIB" --to "$ARCHIVE" --clip-originals         # dry run, then again with --apply
+$PY "$S/archive.py" clear-card --lib "$LIB" --to "$ARCHIVE" --card "$CARD"     # dry run: lists what exists only on the card
+$PY "$S/archive.py" copy --lib "$LIB" --to "$ARCHIVE" --card "$CARD" --day 2026-05-01 --folder "2026-05-01 Workshop"
+```
+A card often holds older events that nobody mentioned. Name them to the owner, look at some frames for the folder name, and archive them with the last command.
+
+**Gate:** every `copy --apply` ended with 0 failed.
+
+### 12. Free the computer and the card
+Ask once, with numbers: what goes, what stays, and where the copies are. Then each command is a dry run that prints a plan hash; run it again with `--apply --plan HASH --owner-said "..."`.
 ```bash
 $PY "$S/delete_approved.py" list --lib "$LIB" --bins 1 2 4
 $PY "$S/delete_approved.py" run --lib "$LIB" --copy-at "$CARD" --uploaded "$LIB/_ingest/uploaded.txt"
+$PY "$S/archive.py" clean --lib "$LIB" --to "$ARCHIVE"
+$PY "$S/archive.py" clear-card --lib "$LIB" --to "$ARCHIVE" --card "$CARD"
 ```
-The second command is a dry run and prints a plan hash. Only after the owner looked through these folders and said yes, run it again with `--apply --plan HASH --owner-said "..."`. Never delete anything another way, and never clear the card. The owner does that, and only after `copy_card.py --verify` exits with 0 and lists no waiting files; tell them when that is so.
+Keep this order: the card proves the copies of rejected photos, so it goes last. Never delete anything another way. If the owner says no to the card, leave it. Remove your own test renders and copies on other machines too.
 
-**Gate:** `status` reports 0 missing. Finish with a short report: counts per album, what waits in review, what is still open.
+**Gate:** all four commands ended with 0. Finish with a short report: counts per album, where the archive is, free space on the computer, the archive disk and the card, and the advice to format the card in the camera.

@@ -37,3 +37,5 @@ Each of these cost real time once. They explain the rules in SKILL.md.
 - **Never pipe an upload, and warn before a secret can leak.** A broken pipe left an empty album and no error; a pasted `rclone config` summary contained the secret and the token.
 - **Run one heavy job at a time.** HDR, video and culling together filled the memory and made everything slower.
 - **Turn a new lesson into a script check** or one line here, not into a longer SKILL.md.
+- **Look at the whole card before you clear it.** The first card also held 103 clips of an event three months older, with no other copy. The owner had said "clear the card" and did not remember them.
+- **The end of the job is free space.** Without an archive step the working disk stayed 96 % full with files that were already in the cloud.

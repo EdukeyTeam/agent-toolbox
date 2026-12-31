@@ -19,4 +19,4 @@ The connection is set up once per computer: [one-time setup](google-photos-setup
 - The listing shows names, not sizes or hashes. `upload_plan.py check` therefore proves that every file is there, not that every byte is right.
 - Google merges identical files and keeps the first name, so one of two identical photos can be reported as missing.
 
-Google Photos is not a backup. Keep the originals on another disk before the card is cleared.
+Google Photos is not a backup. `archive.py` puts the albums on another disk before the computer and the card are cleared.

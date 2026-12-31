@@ -29,6 +29,10 @@ The number only sorts the versions. Look at frames from the start, middle, end a
 
 `video.py focus` lists times where the picture gets soft. It is only a proposal: fast pans look the same to it. If the owner wants a clip cut, keep every sharp part, not only the longest.
 
+## Dark figures against a bright sky
+
+A shadow curve can rescue such a clip: `curves=all='0/0 0.08/0.17 0.25/0.40 0.6/0.68 1/1'` in ffmpeg. Check that sky and skin stay natural, and offer it as a second version. In your own shell loops set `LC_ALL=C`: with a decimal comma, times from `awk` or `bc` break ffmpeg.
+
 ## After accept
 
 The stabilised clip takes the place of the original, which goes to `_review/4`. Look at the date of the first uploaded clip online; if it is wrong, tell the owner before you upload the rest.
