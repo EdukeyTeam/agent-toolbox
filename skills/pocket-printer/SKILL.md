@@ -82,7 +82,7 @@ Prints fade with heat, light and alcohol, so suggest a photo of anything worth k
 
 ## If it does not connect
 
-1. It switches itself off when idle, and you cannot wake it. Ask the user to switch it on. `pocket-printer auto-off 240` makes it wait 4 hours; [setup](references/setup.md#auto-off) has the limits.
+1. It switches itself off when idle, and you cannot wake it. Ask the user to switch it on. If this happens often, suggest USB power and `pocket-printer auto-off 0`; see [auto-off](references/setup.md#auto-off).
 2. It accepts one device at a time. Ask the user to turn Bluetooth off on phones that use it.
 3. Run `pocket-printer discover` to find it again after a reset or for a new unit.
 

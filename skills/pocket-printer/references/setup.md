@@ -1,6 +1,6 @@
 # Set up the pocket printer
 
-Tested with the Lidl Tronic 5890 (IAN 508705_2507, model A2Y, firmware V1.06LY) on Ubuntu 26.04 (BlueZ 5.85). Other models sold under the same name may use another protocol.
+Tested with the Lidl Tronic 5890 (IAN 508705_2507, model A2Y, firmware V1.06LY) on Ubuntu 26.04 (BlueZ 5.85) and Arch Linux (BlueZ 5.88). Other models sold under the same name may use another protocol.
 
 ## Install on Linux
 
@@ -39,7 +39,7 @@ Tools: `printer_status`, `print_text`, `print_todo`, `print_image`, `print_qr`. 
 
 `pocket-printer auto-off MINUTES` changes the idle time and shows what the printer stored. The factory value is 20 minutes and the official app offers at most 60. 255 is the largest value it can store.
 
-The printer also stores 0. Whether that means "never" is still being tested, so use 240 until then.
+**To keep it available all the time,** leave it on USB power and run `pocket-printer auto-off 0`. With that it was still on after 45 idle minutes. 0 on battery power is not tested, so use up to 255 there.
 
 ## Why not Bluetooth LE
 
