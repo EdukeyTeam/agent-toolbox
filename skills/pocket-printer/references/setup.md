@@ -19,7 +19,7 @@ pocket-printer status
 The tool needs Linux with Bluetooth. Termux on Android cannot open Bluetooth sockets, and a cloud machine is out of range. From there, print through a Linux computer near the printer:
 
 ```bash
-ssh COMPUTER '~/.local/bin/pocket-printer text - --size 32' < note.txt
+ssh COMPUTER '~/.local/bin/pocket-printer text - --size 36' < note.txt
 ssh COMPUTER 'f=$(mktemp --suffix=.png) && cat > "$f" && ~/.local/bin/pocket-printer image "$f"; rm -f "$f"' < card.png
 ```
 
@@ -33,13 +33,15 @@ The command is enough for agents with a shell. For other MCP clients:
 claude mcp add --scope user pocket-printer -- pocket-printer-mcp
 ```
 
-Tools: `printer_status`, `print_text`, `print_todo`, `print_image`, `print_qr`. Set the client's tool timeout to at least 150 seconds, so it does not give up on a job that still prints.
+Tools: `printer_status`, `set_roll_metres`, `print_text`, `print_todo`, `print_image`, `print_qr`. Set the client's tool timeout to at least 150 seconds, so it does not give up on a job that still prints.
 
 ## Auto-off
 
 `pocket-printer auto-off MINUTES` changes the idle time and shows what the printer stored. The factory value is 20 minutes and the official app offers at most 60. 255 is the largest value it can store.
 
-**To keep it available all the time,** leave it on USB power and run `pocket-printer auto-off 0`. With that it was still on after 45 idle minutes, and the setting survives switching the printer off and on. 0 on battery power is not tested, so use up to 255 there. The label allows at most 5 W (5 V, 1 A), so a year on USB power uses at most 44 kWh; standby should need far less, but was not measured.
+**To keep it available all the time,** run `pocket-printer auto-off 0`; the setting survives switching the printer off and on. On battery it was still on after 48 idle minutes.
+
+**Charging:** the manual says not to use the printer while it charges, so do not leave it on the cable for agents to print. Charging takes about 2.5 hours. Switched on with a few short prints, it lost about 6% in 1 hour 45 minutes, so expect roughly a day per charge.
 
 ## Why not Bluetooth LE
 
@@ -50,13 +52,12 @@ The printer has a BLE address and a classic Bluetooth address. Its BLE advert do
 - Every query reply ends with `AA 0D 0A`. A print job also replies `OK`; a paper feed does not.
 - A closed link lingers for about 2 seconds and resets a connection that reuses it. The tool waits for it to close.
 - That `OK` only means the job was received; it comes even without paper. The paper query answers `00` when ready, `01` while printing and `04` without paper, so the tool checks before each job and then waits until printing ends.
-- Light: green when ready, red without paper, blue while it connects or receives data.
-- Not known: what it reports with the lid open.
+- Its only sensor sits beside the print head and looks for paper, not for the lid. An open lid lifts the paper away, so it counts as no paper.
+- A job sent without paper is lost: it does not print when a roll is put in.
+- Light: green when on or fully charged, blue while connected, blinking red when the battery is low, steady red without paper, with the lid open, while charging or when too hot.
 
 `pocket-printer test-strip` prints lines, text sizes, greys and a QR code, to compare densities on a new unit or paper.
 
 The commands come from the protocol notes in [dimer47/PocketPrinter5890](https://github.com/dimer47/PocketPrinter5890). No code was copied.
 
-## Paper
-
-57 mm thermal rolls, as used in card terminals. For children, look for paper that is phenol-free: "BPA-free" paper may contain BPS.
+Which paper fits and where to buy it: [paper](paper.md).

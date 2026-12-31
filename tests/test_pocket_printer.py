@@ -7,7 +7,12 @@ import threading
 import pytest
 from mcp import Client
 from PIL import Image
-from pocket_printer import cli, mcp_server, protocol, render, transport
+from pocket_printer import cli, mcp_server, protocol, render, roll, transport
+
+
+@pytest.fixture(autouse=True)
+def own_state(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
 
 
 def test_job_has_activation_bands_and_stop():
@@ -132,7 +137,7 @@ def test_mcp_tools_reach_the_printer(monkeypatch):
             return names, await client.call_tool("print_todo", {"title": "Dziś", "items": ["żółw", "maçã"]})
 
     names, result = asyncio.run(run())
-    assert names == {"printer_status", "print_text", "print_todo", "print_image", "print_qr"}
+    assert names == {"printer_status", "set_roll_metres", "print_text", "print_todo", "print_image", "print_qr"}
     assert not result.is_error and received.endswith(protocol.STOP)
 
 
@@ -356,6 +361,7 @@ def test_status_reads_every_field_and_rejects_silence():
         "firmware": "V1",
         "battery_percent": 90,
         "paper": "ok",
+        "paper_left_metres": None,
         "auto_off_minutes": 20,
     }
     replies["paper"] = b"\4"
@@ -422,9 +428,61 @@ def test_feed_that_loses_the_link_does_not_claim_nothing_happened():
         transport.Printer(ours).feed(80)
 
 
+def test_feed_counts_paper_even_if_the_link_is_lost():
+    roll.set_left(1)
+    printer, _ = fake_printer(protocol.SERVICE_FRAME)
+    printer.feed(80)
+    assert roll.left() == pytest.approx(0.99)
+
+    ours, theirs = socket.socketpair()
+    size = len(b"".join(protocol.feed_job(80)))
+    threading.Thread(target=lambda: (theirs.recv(size, socket.MSG_WAITALL), theirs.close()), daemon=True).start()
+    with pytest.raises(transport.PrinterError):
+        transport.Printer(ours).feed(80)
+    assert roll.left() == pytest.approx(0.98)
+
+
 @pytest.mark.parametrize("command", [["feed", "300"], ["auto-off", "300"]])
 def test_bad_values_fail_before_connecting(monkeypatch, command):
     monkeypatch.setattr("sys.argv", ["pocket-printer", *command])
     monkeypatch.setattr(transport, "connect", lambda *_: pytest.fail("connected"))
     with pytest.raises(SystemExit, match="255.*Nothing was printed"):
         cli.main()
+
+
+def test_paper_is_counted_and_a_low_roll_gives_a_reminder(monkeypatch, capsys):
+    from contextlib import contextmanager
+
+    printer, _ = fake_printer(b"OK\xaa\r\n")
+    monkeypatch.setattr(transport, "connect", contextmanager(lambda *_: iter([printer])))
+    printer.print_raster(bytes(48 * 80))
+    assert roll.left() is None and roll.reminder() == ""
+
+    monkeypatch.setattr("sys.argv", ["pocket-printer", "roll", "1.55"])
+    cli.main()
+    printer.print_raster(bytes(48 * 80))  # 1 cm and 1 cm of tear-off
+    assert roll.left() == pytest.approx(1.53) and roll.reminder() == ""
+
+    monkeypatch.setattr("sys.argv", ["pocket-printer", "text", "a\nb\nc\nd\ne\nf"])
+    cli.main()
+    assert "Only about 1.5 m of paper is left" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("metres", [-1, 101, float("nan")])
+def test_impossible_roll_lengths_are_refused(metres):
+    with pytest.raises(ValueError, match="0-100"):
+        roll.set_left(metres)
+
+
+@pytest.mark.parametrize("content", ["150", "inf", "nan", "-2", "many"])
+def test_a_broken_roll_file_does_not_fail_a_print(content):
+    roll.state_file().parent.mkdir(parents=True)
+    roll.state_file().write_text(content)
+    printer, _ = fake_printer(b"OK\xaa\r\n")
+    printer.print_raster(bytes(48 * 80))
+    assert roll.left() is None
+
+
+def test_mcp_can_start_the_paper_countdown():
+    assert "9 m" in mcp_server.set_roll_metres(9)
+    assert roll.left() == 9

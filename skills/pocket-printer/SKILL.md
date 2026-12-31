@@ -1,6 +1,6 @@
 ---
 name: pocket-printer
-description: Print small paper tickets on a Lidl Tronic 5890 "Mini Pocket Printer" (57 mm thermal paper, no ink). Use when the user asks to print or "put on paper" a to-do or shopping list, checklist, note, label, sticker, QR code, flashcard, drawing, coloring page or photo and does not name another printer; mentions the small, pocket, thermal or Lidl printer, including its battery, paper, auto-off, setup, MCP server or a failed connection; wants a photo or idea turned into a picture for it; or has a finished result they must carry away from the screen, such as a list for a shop. Not for A4 or color printing, PDF export, or other label and receipt printers (Zebra, Brother, Dymo, Phomemo).
+description: Print small paper tickets on a Lidl Tronic 5890 "Mini Pocket Printer" (57 mm thermal paper, no ink). Use when the user asks to print or "put on paper" a to-do or shopping list, checklist, note, label, sticker, QR code, flashcard, drawing, coloring page or photo and does not name another printer; mentions the small, pocket, thermal or Lidl printer, including its battery, auto-off, paper refills, sticky rolls and where to buy them, setup, MCP server or a failed connection; wants a photo or idea turned into a picture for it; or has a finished result they must carry away from the screen, such as a list for a shop. Not for A4 or color printing, PDF export, or other label and receipt printers (Zebra, Brother, Dymo, Phomemo).
 ---
 
 # Pocket printer
@@ -18,7 +18,7 @@ Prints 48 mm (384 dots) wide at 203 dpi, black only, through the `pocket-printer
 
 ```bash
 pocket-printer status
-pocket-printer text "Milk, bread" --size 32 --bold
+pocket-printer text "Milk, bread" --size 36 --bold
 pocket-printer todo "Call the bank" "Send the invoice" --title "Today"
 pocket-printer qr "https://example.com" --caption "Course materials"
 pocket-printer image drawing.png --style line-art
@@ -34,8 +34,10 @@ pocket-printer image card.html
 |---|---|---|
 | `Printed N cm` | The printer had paper and finished the job | Report it. You cannot see the paper, so do not claim it looks good |
 | `Nothing was printed` | Safe to repeat | Fix the cause, then try once more |
-| `no paper` | The light on the printer is red | Ask the user to put a roll in, then print once more |
+| `no paper` | The light on the printer is red | Ask the user to put a roll in, [restart the paper count](#paper), then print once more. If they have none, give the link from [paper](references/paper.md) |
 | `may be on paper` | Unknown | Do not repeat. Ask the user to look |
+
+**Battery:** when `status` shows under 25%, ask the user to charge the printer. Its manual forbids use while charging, so print only after they unplug it.
 
 **Density:** keep `medium`, the best on paper. `dark` thickens lines and closes narrow gaps, so use it only for sparse, bold drawings. QR codes do not scan when dark, and the tool refuses them.
 
@@ -75,15 +77,19 @@ pocket-printer image card.html
 
 ## Text and codes
 
-- Sizes: 26 is the default, 32 or more for lists read at a distance, 40 or more for children, 20 as the smallest.
+- Sizes: keep the default 24, which saves paper. 36-40 looks sharper, so use it for titles, children and lists read at a distance. 20 is the smallest.
 - Polish and Portuguese letters print well. So do simple symbols (★ ✔ → € °). Most emoji (✅ 🎉 👍 🛒) print as empty boxes, so check them with `--preview`.
 - QR codes: keep links under 84 characters for the largest dots, and remove tracking parameters. The tool refuses codes that would be too dense to scan.
+
+## Paper
+
+When a print message says the roll is low, or the user asks about paper, stickers, refills or health, read [paper](references/paper.md): which rolls fit, links with prices and reviews, and safer choices for children. After a new roll, run `pocket-printer roll METRES` (MCP: `set_roll_metres`).
 
 Prints fade with heat, light and alcohol, so suggest a photo of anything worth keeping.
 
 ## If it does not connect
 
-1. It switches itself off when idle, and you cannot wake it. Ask the user to switch it on. If this happens often, suggest USB power and `pocket-printer auto-off 0`; see [auto-off](references/setup.md#auto-off).
+1. It switches itself off when idle, and you cannot wake it. Ask the user to switch it on. If this happens often, suggest `pocket-printer auto-off 0` and regular charging; see [auto-off](references/setup.md#auto-off).
 2. It accepts one device at a time. Ask the user to turn Bluetooth off on phones that use it.
 3. Run `pocket-printer discover` to find it again after a reset or for a new unit.
 

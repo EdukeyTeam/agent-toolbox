@@ -72,7 +72,7 @@ def stack(images: list[Image.Image], gap: int = 8) -> Image.Image:
     return page
 
 
-def text(content: str, size: int = 26, bold: bool = False, align: str = "left", indent: int = 0) -> Image.Image:
+def text(content: str, size: int = 24, bold: bool = False, align: str = "left", indent: int = 0) -> Image.Image:
     if not content.strip():
         raise ValueError("There is no text to print")
     if not 12 <= size <= 120:
@@ -94,7 +94,7 @@ def text(content: str, size: int = 26, bold: bool = False, align: str = "left", 
     return page
 
 
-def checklist(title: str, items: list[str], size: int = 26) -> Image.Image:
+def checklist(title: str, items: list[str], size: int = 24) -> Image.Image:
     items = [item for item in items if item.strip()]
     if not items:
         raise ValueError("The list is empty")
