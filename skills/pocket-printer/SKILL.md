@@ -83,7 +83,7 @@ pocket-printer image card.html
 
 ## Paper
 
-When a print message says the roll is low, or the user asks about paper, stickers, refills or health, read [paper](references/paper.md): which rolls fit, links with prices and reviews, and safer choices for children. After a new roll, run `pocket-printer roll METRES` (MCP: `set_roll_metres`).
+When a print message says the roll is low, or the user asks about paper, stickers, colours, refills or health, read [paper](references/paper.md): which rolls fit, links with prices and reviews, and safer choices for children. After a new roll, run `pocket-printer roll METRES` (MCP: `set_roll_metres`).
 
 Prints fade with heat, light and alcohol, so suggest a photo of anything worth keeping.
 
