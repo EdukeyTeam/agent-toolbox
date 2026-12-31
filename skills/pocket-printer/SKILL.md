@@ -34,8 +34,10 @@ pocket-printer image card.html
 |---|---|---|
 | `Printed N cm` | The printer had paper and finished the job | Report it. You cannot see the paper, so do not claim it looks good |
 | `Nothing was printed` | Safe to repeat | Fix the cause, then try once more |
-| `no paper` | The light on the printer is red | Ask the user to put a roll in, then print once more. If they have none, give the link from [paper](references/paper.md) |
+| `no paper` | The light on the printer is red | Ask the user to put a roll in, [restart the paper count](#paper), then print once more. If they have none, give the link from [paper](references/paper.md) |
 | `may be on paper` | Unknown | Do not repeat. Ask the user to look |
+
+**Battery:** when `status` shows under 25%, ask the user to charge the printer. Its manual forbids use while charging, so print only after they unplug it.
 
 **Density:** keep `medium`, the best on paper. `dark` thickens lines and closes narrow gaps, so use it only for sparse, bold drawings. QR codes do not scan when dark, and the tool refuses them.
 

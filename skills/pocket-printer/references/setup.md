@@ -41,7 +41,7 @@ Tools: `printer_status`, `set_roll_metres`, `print_text`, `print_todo`, `print_i
 
 **To keep it available all the time,** run `pocket-printer auto-off 0`; the setting survives switching the printer off and on. On battery it was still on after 48 idle minutes.
 
-**Charging:** the manual says not to use the printer while it charges, so do not leave it on the cable for agents to print. Charging takes about 2.5 hours. Switched on with a few short prints, it lost about 6% in 1 hour 45 minutes, so expect roughly a day per charge. When `status` shows under 25%, ask the user to charge it, and do not print until they unplug it.
+**Charging:** the manual says not to use the printer while it charges, so do not leave it on the cable for agents to print. Charging takes about 2.5 hours. Switched on with a few short prints, it lost about 6% in 1 hour 45 minutes, so expect roughly a day per charge.
 
 ## Why not Bluetooth LE
 

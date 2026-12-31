@@ -428,6 +428,20 @@ def test_feed_that_loses_the_link_does_not_claim_nothing_happened():
         transport.Printer(ours).feed(80)
 
 
+def test_feed_counts_paper_even_if_the_link_is_lost():
+    roll.set_left(1)
+    printer, _ = fake_printer(protocol.SERVICE_FRAME)
+    printer.feed(80)
+    assert roll.left() == pytest.approx(0.99)
+
+    ours, theirs = socket.socketpair()
+    size = len(b"".join(protocol.feed_job(80)))
+    threading.Thread(target=lambda: (theirs.recv(size, socket.MSG_WAITALL), theirs.close()), daemon=True).start()
+    with pytest.raises(transport.PrinterError):
+        transport.Printer(ours).feed(80)
+    assert roll.left() == pytest.approx(0.98)
+
+
 @pytest.mark.parametrize("command", [["feed", "300"], ["auto-off", "300"]])
 def test_bad_values_fail_before_connecting(monkeypatch, command):
     monkeypatch.setattr("sys.argv", ["pocket-printer", *command])
