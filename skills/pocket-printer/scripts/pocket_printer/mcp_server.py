@@ -8,7 +8,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image
 
-from . import render, transport
+from . import render, roll, transport
 
 mcp = MCPServer(
     "pocket-printer",
@@ -35,7 +35,7 @@ def _readable_errors() -> Iterator[None]:
 def _print(page: Image.Image, density: Density) -> str:
     with transport.connect(WAIT) as printer:
         printer.print_raster(render.to_raster(page), density)
-    return f"Printed {page.height / 80:.1f} cm"
+    return f"Printed {page.height / 80:.1f} cm{roll.reminder()}"
 
 
 @mcp.tool()
@@ -48,7 +48,7 @@ def printer_status() -> dict:
 @mcp.tool()
 def print_text(
     text: str,
-    size: int = 26,
+    size: int = 24,
     bold: bool = False,
     align: Literal["left", "center", "right"] = "left",
     density: Density = "medium",

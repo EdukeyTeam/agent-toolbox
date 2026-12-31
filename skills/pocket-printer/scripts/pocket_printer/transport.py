@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import protocol
+from . import protocol, roll
 
 NAME = "Mini Pocket Printer"
 CHANNEL = 1
@@ -115,6 +115,7 @@ class Printer:
             "firmware": raw["firmware"].decode("ascii", "replace"),
             "battery_percent": raw["battery"][1] if len(raw["battery"]) == 2 else None,
             "paper": paper or f"unknown ({raw['paper'].hex()})",
+            "paper_left_metres": roll.left(),
             "auto_off_minutes": int.from_bytes(raw["auto_off"], "big"),
         }
 
@@ -125,6 +126,7 @@ class Printer:
         if (self.ask("paper") or b"\0")[-1] & protocol.NO_PAPER:
             raise PrinterError(f"The printer has no paper. {NOT_PRINTED} Ask someone to put a roll in.")
         self._run(job, timeout)
+        roll.use(len(raster) // protocol.WIDTH_BYTES + protocol.TEAR_OFF_DOTS)
         self._wait_until_printed(timeout)
 
     def _wait_until_printed(self, timeout: float) -> None:
@@ -150,6 +152,7 @@ class Printer:
         job = protocol.feed_job(dots)
         try:
             self.send(job)
+            roll.use(dots)
             self.read(1)
         except (OSError, PrinterError) as error:
             raise PrinterError("Lost the connection to the printer. The paper may have moved.") from error

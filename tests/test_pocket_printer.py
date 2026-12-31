@@ -7,7 +7,12 @@ import threading
 import pytest
 from mcp import Client
 from PIL import Image
-from pocket_printer import cli, mcp_server, protocol, render, transport
+from pocket_printer import cli, mcp_server, protocol, render, roll, transport
+
+
+@pytest.fixture(autouse=True)
+def own_state(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
 
 
 def test_job_has_activation_bands_and_stop():
@@ -356,6 +361,7 @@ def test_status_reads_every_field_and_rejects_silence():
         "firmware": "V1",
         "battery_percent": 90,
         "paper": "ok",
+        "paper_left_metres": None,
         "auto_off_minutes": 20,
     }
     replies["paper"] = b"\4"
@@ -428,3 +434,27 @@ def test_bad_values_fail_before_connecting(monkeypatch, command):
     monkeypatch.setattr(transport, "connect", lambda *_: pytest.fail("connected"))
     with pytest.raises(SystemExit, match="255.*Nothing was printed"):
         cli.main()
+
+
+def test_paper_is_counted_and_a_low_roll_gives_a_reminder(monkeypatch, capsys):
+    from contextlib import contextmanager
+
+    printer, _ = fake_printer(b"OK\xaa\r\n")
+    monkeypatch.setattr(transport, "connect", contextmanager(lambda *_: iter([printer])))
+    printer.print_raster(bytes(48 * 80))
+    assert roll.left() is None and roll.reminder() == ""
+
+    monkeypatch.setattr("sys.argv", ["pocket-printer", "roll", "1.55"])
+    cli.main()
+    printer.print_raster(bytes(48 * 80))  # 1 cm and 1 cm of tear-off
+    assert roll.left() == pytest.approx(1.53) and roll.reminder() == ""
+
+    monkeypatch.setattr("sys.argv", ["pocket-printer", "text", "a\nb\nc\nd\ne\nf"])
+    cli.main()
+    assert "Only about 1.5 m of paper is left" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("metres", [-1, 101, float("nan")])
+def test_impossible_roll_lengths_are_refused(metres):
+    with pytest.raises(ValueError, match="0-100"):
+        roll.set_left(metres)

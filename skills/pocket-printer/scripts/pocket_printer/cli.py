@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 
-from . import protocol, render, transport
+from . import protocol, render, roll, transport
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -18,13 +18,17 @@ def build_parser() -> argparse.ArgumentParser:
         "minutes", type=int
     )
 
+    commands.add_parser(
+        "roll", help="set the metres of paper on the roll, to get a reminder before it ends"
+    ).add_argument("metres", type=float)
+
     output = argparse.ArgumentParser(add_help=False)
     output.add_argument("--preview", metavar="PNG", help="save the ticket as a picture instead of printing")
     output.add_argument("--density", choices=("light", "medium", "dark"), default="medium")
 
     text = commands.add_parser("text", parents=[output], help="print text ('-' reads stdin)")
     text.add_argument("content")
-    text.add_argument("--size", type=int, default=26)
+    text.add_argument("--size", type=int, default=24)
     text.add_argument("--bold", action="store_true")
     text.add_argument("--align", choices=("left", "center", "right"), default="left")
 
@@ -65,6 +69,9 @@ def run(args: argparse.Namespace) -> str:
             protocol.auto_off_job(args.minutes)
             with transport.connect() as printer:
                 return f"The printer now reports auto-off after {printer.set_auto_off(args.minutes)} minutes"
+        case "roll":
+            roll.set_left(args.metres)
+            return f"Counting down from {args.metres:g} m of paper on this computer"
         case "text":
             content = sys.stdin.read() if args.content == "-" else args.content
             page = render.text(content, args.size, args.bold, args.align)
@@ -83,7 +90,7 @@ def run(args: argparse.Namespace) -> str:
         return f"Saved {args.preview} ({page.height / 80:.1f} cm of paper)"
     with transport.connect() as printer:
         printer.print_raster(render.to_raster(page), args.density)
-    return f"Printed {page.height / 80:.1f} cm"
+    return f"Printed {page.height / 80:.1f} cm{roll.reminder()}"
 
 
 def main() -> None:
