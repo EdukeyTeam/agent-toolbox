@@ -256,6 +256,12 @@ def test_html_and_svg_become_pages_cut_to_their_content(tmp_path):
     )
     assert render.picture(html).size == (384, 100)
     assert render.picture(svg).size == (384, 200)
+    html.write_text(
+        '<!doctype html><body style="margin:0"><img src="box.svg" style="display:block;width:192px">'
+        '<svg width="96" height="50" style="display:block"><defs><path id="a" d="M0 0H96V50H0Z"/></defs>'
+        '<use href="#a"/></svg>'
+    )
+    assert render.picture(html).size == (384, 150)  # files beside the page and inline symbols both load
     html.write_text("<body>")
     with pytest.raises(ValueError, match="nothing dark enough"):
         render.picture(html)

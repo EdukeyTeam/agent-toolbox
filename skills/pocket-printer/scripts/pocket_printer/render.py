@@ -186,12 +186,15 @@ def web_page(path: Path) -> Image.Image:
         raise ValueError(f"No such file: {path}")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         page, shot = Path(folder) / "page.html", Path(folder) / "page.png"
-        source, style = path.resolve().as_uri(), "display:block;border:0;width:100%"
+        source = path.resolve().as_uri()
+        # No frame: Chrome may take the screenshot before a sandboxed frame is drawn
+        head = f"""<!doctype html><meta charset="utf-8"><base href="{source}">
+            <meta http-equiv="Content-Security-Policy" content="script-src 'none'">"""
         if path.suffix.lower() == ".svg":
-            content = f'<img src="{source}" style="{style}">'
-        else:  # the empty sandbox attribute blocks scripts
-            content = f'<iframe sandbox src="{source}" style="{style};height:{2 * MAX_HEIGHT}px"></iframe>'
-        page.write_text(f'<!doctype html><body style="margin:0">{content}')
+            content = f'<body style="margin:0"><img src="{source}" style="display:block;width:100%">'.encode()
+        else:
+            content = path.read_bytes()
+        page.write_bytes(head.encode() + content)
         command = [browser, "--headless=new", f"--user-data-dir={folder}/profile", "--hide-scrollbars"]
         # Send every web request to a closed port: a ticket must not leak what is written on it
         command += ["--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>"]
