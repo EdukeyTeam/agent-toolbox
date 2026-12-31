@@ -520,6 +520,8 @@ describe('photo-video-ingest archive of clips', () => {
     const twin = path.join(l.card, 'DCIM/100MSDCF/DSC00001.JPG'), bytes = fs.readFileSync(twin), late = new Date(2025, 8, 20, 0, 0, 5), day = new Date(2025, 8, 19, 23, 59);
     bytes[bytes.length - 3] ^= 1; fs.writeFileSync(twin, bytes); fs.utimesSync(twin, day, day);
     for (const [n, when] of [['C0002.MP4', day], ['C0002M01.XML', late]]) { fs.writeFileSync(path.join(clip, n), n); fs.utimesSync(path.join(clip, n), when, when); }
+    const trash = path.join(l.card, '.Trash-1000'); fs.mkdirSync(trash); fs.writeFileSync(path.join(trash, 'C0002.MP4'), 'deleted earlier');
+    assert.match(run('archive.py', ['clear-card', '--lib', l.lib, '--to', to, '--card', l.card], 2), /2025-09-19: 3 files/);
     copy(['--card', l.card, '--day', '2025-09-19', '--folder', 'Old', '--apply']);
     assert.deepEqual(fs.readdirSync(path.join(to, 'Old')).sort(), ['C0002.MP4', 'C0002M01.XML', 'DSC00001.JPG']);
 

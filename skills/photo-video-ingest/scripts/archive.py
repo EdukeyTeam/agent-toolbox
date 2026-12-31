@@ -17,10 +17,11 @@ import argparse
 import datetime
 import hashlib
 import os
+import re
 import shutil
 import sys
 
-from common import INBOX, MEDIA, META, PREVIEW, VIDEO, Library, add_lib, append_jsonl, bin_of, die, ext, folder_of, in_album, now, sha256, with_companions
+from common import INBOX, MEDIA, META, PREVIEW, SIDECAR, VIDEO, Library, add_lib, append_jsonl, bin_of, die, ext, folder_of, in_album, now, sha256, stem, with_companions
 from copy_card import copy_one, scan
 
 ORIGINALS = '_camera originals of the stabilised clips'
@@ -177,7 +178,8 @@ def clean(lib, a):
     remove(sorted(files), lib.meta('cleaned.jsonl'))
     shutil.rmtree(lib.meta('sheets'), ignore_errors=True)
     for d, _, _ in sorted(os.walk(lib.root), key=lambda x: -len(x[0])):
-        if d != lib.root and not inside(d, lib.meta()) and not os.listdir(d):
+        parts = os.path.relpath(d, lib.root).split(os.sep)
+        if parts[0] != META and not any(x.startswith('.') for x in parts) and not os.listdir(d):
             os.rmdir(d)
     save_state(lib, a)
     print(f'CLEANED. Logs stay in {lib.meta()} and in the archive; the card step still needs them')
@@ -196,6 +198,7 @@ def clear_card(lib, a):
         die(f'--discard names files that are not on the card: {sorted(unknown)[:5]}')
     there = archived(a.to, {os.path.getsize(p) for p in card})
     rejected, imported = ({r['sha256'] for r in rows.values()} for rows in (lib.deleted(), lib.manifest()))
+    clips = {stem(p): p for p in card if ext(p) in VIDEO}
     files, days, review = [], {}, 0
     for p in card:
         before, digest = seen(p), sha256(p)
@@ -208,7 +211,8 @@ def clear_card(lib, a):
         elif digest in imported:
             review += 1
         else:
-            days.setdefault(datetime.date.fromtimestamp(os.path.getmtime(p)).isoformat(), []).append(os.path.basename(p))
+            clip = re.sub(r'M\d\d$', '', stem(p)) if ext(p) in SIDECAR else ''     # listed on the day of its clip, as copy does
+            days.setdefault(datetime.date.fromtimestamp(os.path.getmtime(clips.get(clip, p))).isoformat(), []).append(os.path.basename(p))
     if review:
         print(f'{review} files were imported but are neither archived nor deleted with approval; copy and delete_approved.py settle them')
     for day, names in sorted(days.items()):
