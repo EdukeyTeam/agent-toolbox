@@ -19,7 +19,8 @@ Practical skills for AI agents, created by [Edukey](https://edukey.ai) and share
 | [web-performance-audit](skills/web-performance-audit/SKILL.md) | Measure a live page with Chrome DevTools CLI/MCP and Lighthouse (field vs lab vitals, LCP subparts, third parties, INP, memory) and save a Markdown and an interactive HTML report with prioritized fixes in `docs/`. |
 | [course-coach](skills/course-coach/SKILL.md) | A patient AI coach for course participants: explains concepts, finds course materials, helps choose skills, hooks and other agent features, builds a personalized post-course plan with guided setup, and generates branded flashcards, quizzes and cheat sheets. |
 | [research-shops](skills/research-shops/SKILL.md) | Research new and second-hand products across shops, classifieds and forums, starting with an interview about what you need and with the offers near you: skip offers already judged, inspect full-size photos, compare with your requirements, prepare seller messages and a checklist for seeing an item, and optionally watch for new offers. Includes notes for Portugal and Poland, and steps to add other countries. |
-| [photo-video-ingest](skills/photo-video-ingest/SKILL.md) | Turn a camera memory card into finished albums: hash-checked copy, folders by place and day, natural HDR from exposure brackets (or a labelled single-frame edit when people moved), strict culling with undo, level horizons, stabilised clips and upload to Google Photos. The owner approves every result; nothing is deleted before the end. Tested on Linux with a Sony ZV-E10. |
+| [photo-video-ingest](skills/photo-video-ingest/SKILL.md) | Turn a camera memory card into finished albums: hash-checked copy, folders by place and day, natural HDR from exposure brackets (or a labelled single-frame edit when people moved), strict culling with undo, level horizons, stabilised clips and upload to Google Photos. The owner approves every result. The last steps archive everything on another disk and only then free the computer and the card. Tested on Linux with a Sony ZV-E10. |
+| [pocket-printer](skills/pocket-printer/SKILL.md) | Print lists, labels, QR codes, drawings and photos on the Lidl Tronic 5890 pocket thermal printer from Linux: when an agent may print, how to prepare pictures for black dots only, and a command line tool with an MCP server. |
 
 ## Install a skill
 
@@ -29,7 +30,7 @@ The recommended installer is the [skills CLI](https://skills.sh/). You need Node
 npx --yes skills@latest add EdukeyTeam/agent-toolbox --skill create-design-system
 ```
 
-Replace `create-design-system` with `write-agents-md`, `write-prd`, `write-adr`, `respond-to-code-review`, `qa-demo-video`, `legacy-codebase-workflows`, `cloudflare-safe`, `agent-usage-analytics`, `web-performance-audit`, `research-shops`, `course-coach`, `photo-video-ingest`, or `atlassian-onprem-safe` to install another skill. The installer asks which agent to target when needed. To make a skill available in every project for your user account, add `-g`:
+Replace `create-design-system` with `write-agents-md`, `write-prd`, `write-adr`, `respond-to-code-review`, `qa-demo-video`, `legacy-codebase-workflows`, `cloudflare-safe`, `agent-usage-analytics`, `web-performance-audit`, `research-shops`, `course-coach`, `photo-video-ingest`, `pocket-printer`, or `atlassian-onprem-safe` to install another skill. The installer asks which agent to target when needed. To make a skill available in every project for your user account, add `-g`:
 
 ```bash
 npx --yes skills@latest add EdukeyTeam/agent-toolbox --skill create-design-system -g
