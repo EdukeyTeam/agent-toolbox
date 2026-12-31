@@ -8,6 +8,7 @@ from pathlib import Path
 
 DOTS_PER_METRE = 8000
 LOW_METRES = 1.5
+MAX_METRES = 100
 
 
 def state_file() -> Path:
@@ -18,14 +19,15 @@ def state_file() -> Path:
 def left() -> float | None:
     """Metres left, or None if nobody has set the roll length."""
     try:
-        return float(state_file().read_text())
+        metres = float(state_file().read_text())
     except (OSError, ValueError):
         return None
+    return metres if 0 <= metres <= MAX_METRES else None
 
 
 def set_left(metres: float) -> None:
-    if not 0 <= metres <= 100:
-        raise ValueError("The roll length must be 0-100 metres")
+    if not 0 <= metres <= MAX_METRES:
+        raise ValueError(f"The roll length must be 0-{MAX_METRES} metres")
     path = state_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"{metres:.3f}\n")

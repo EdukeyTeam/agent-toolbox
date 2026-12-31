@@ -46,6 +46,14 @@ def printer_status() -> dict:
 
 
 @mcp.tool()
+def set_roll_metres(metres: float) -> str:
+    """Record the length of a new paper roll, so that prints give a reminder before it ends. Uses no paper."""
+    with _readable_errors():
+        roll.set_left(metres)
+        return f"Counting down from {metres:g} m of paper on this computer"
+
+
+@mcp.tool()
 def print_text(
     text: str,
     size: int = 24,

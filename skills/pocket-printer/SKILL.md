@@ -18,7 +18,7 @@ Prints 48 mm (384 dots) wide at 203 dpi, black only, through the `pocket-printer
 
 ```bash
 pocket-printer status
-pocket-printer text "Milk, bread" --size 32 --bold
+pocket-printer text "Milk, bread" --size 36 --bold
 pocket-printer todo "Call the bank" "Send the invoice" --title "Today"
 pocket-printer qr "https://example.com" --caption "Course materials"
 pocket-printer image drawing.png --style line-art
@@ -81,7 +81,7 @@ pocket-printer image card.html
 
 ## Paper
 
-When a print message says the roll is low, or the user asks about paper, stickers, refills or health, read [paper](references/paper.md): which rolls fit, links with prices and reviews, and safer choices for children. After a new roll, run `pocket-printer roll METRES`.
+When a print message says the roll is low, or the user asks about paper, stickers, refills or health, read [paper](references/paper.md): which rolls fit, links with prices and reviews, and safer choices for children. After a new roll, run `pocket-printer roll METRES` (MCP: `set_roll_metres`).
 
 Prints fade with heat, light and alcohol, so suggest a photo of anything worth keeping.
 

@@ -137,7 +137,7 @@ def test_mcp_tools_reach_the_printer(monkeypatch):
             return names, await client.call_tool("print_todo", {"title": "Dziś", "items": ["żółw", "maçã"]})
 
     names, result = asyncio.run(run())
-    assert names == {"printer_status", "print_text", "print_todo", "print_image", "print_qr"}
+    assert names == {"printer_status", "set_roll_metres", "print_text", "print_todo", "print_image", "print_qr"}
     assert not result.is_error and received.endswith(protocol.STOP)
 
 
@@ -458,3 +458,17 @@ def test_paper_is_counted_and_a_low_roll_gives_a_reminder(monkeypatch, capsys):
 def test_impossible_roll_lengths_are_refused(metres):
     with pytest.raises(ValueError, match="0-100"):
         roll.set_left(metres)
+
+
+@pytest.mark.parametrize("content", ["150", "inf", "nan", "-2", "many"])
+def test_a_broken_roll_file_does_not_fail_a_print(content):
+    roll.state_file().parent.mkdir(parents=True)
+    roll.state_file().write_text(content)
+    printer, _ = fake_printer(b"OK\xaa\r\n")
+    printer.print_raster(bytes(48 * 80))
+    assert roll.left() is None
+
+
+def test_mcp_can_start_the_paper_countdown():
+    assert "9 m" in mcp_server.set_roll_metres(9)
+    assert roll.left() == 9

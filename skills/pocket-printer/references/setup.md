@@ -19,7 +19,7 @@ pocket-printer status
 The tool needs Linux with Bluetooth. Termux on Android cannot open Bluetooth sockets, and a cloud machine is out of range. From there, print through a Linux computer near the printer:
 
 ```bash
-ssh COMPUTER '~/.local/bin/pocket-printer text - --size 32' < note.txt
+ssh COMPUTER '~/.local/bin/pocket-printer text - --size 36' < note.txt
 ssh COMPUTER 'f=$(mktemp --suffix=.png) && cat > "$f" && ~/.local/bin/pocket-printer image "$f"; rm -f "$f"' < card.png
 ```
 
@@ -33,7 +33,7 @@ The command is enough for agents with a shell. For other MCP clients:
 claude mcp add --scope user pocket-printer -- pocket-printer-mcp
 ```
 
-Tools: `printer_status`, `print_text`, `print_todo`, `print_image`, `print_qr`. Set the client's tool timeout to at least 150 seconds, so it does not give up on a job that still prints.
+Tools: `printer_status`, `set_roll_metres`, `print_text`, `print_todo`, `print_image`, `print_qr`. Set the client's tool timeout to at least 150 seconds, so it does not give up on a job that still prints.
 
 ## Auto-off
 
