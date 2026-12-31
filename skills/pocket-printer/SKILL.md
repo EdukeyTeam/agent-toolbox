@@ -32,7 +32,7 @@ pocket-printer image card.html
 
 | Result | Meaning | Do |
 |---|---|---|
-| `Printed N cm` | The printer confirmed the job | Report it. You cannot see the paper, so do not claim it looks good |
+| `Printed N cm` | The printer had paper and finished the job | Report it. You cannot see the paper, so do not claim it looks good |
 | `Nothing was printed` | Safe to repeat | Fix the cause, then try once more |
 | `no paper` | The light on the printer is red | Ask the user to put a roll in, then print once more |
 | `may be on paper` | Unknown | Do not repeat. Ask the user to look |

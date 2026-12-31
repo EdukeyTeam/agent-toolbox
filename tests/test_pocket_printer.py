@@ -81,24 +81,34 @@ def test_print_waits_for_ok():
 
 
 def test_nothing_is_sent_without_paper():
-    printer, received = fake_printer(b"OK\xaa\r\n", protocol.NO_PAPER)
+    printer, received = fake_printer(b"OK\xaa\r\n", b"\4")
     with pytest.raises(transport.PrinterError, match="no paper. Nothing was printed"):
         printer.print_raster(bytes(48))
     assert b"\x1dv0" not in received
 
 
-@pytest.mark.parametrize("reply", [b"OK\xaa\r\n", b"OK"])
-def test_paper_that_runs_out_is_reported(reply):
-    printer, _ = fake_printer(reply, b"\0", protocol.NO_PAPER)
+def test_print_waits_until_the_paper_stops():
+    printer, received = fake_printer(b"OK\xaa\r\n", b"\0", b"\1", b"\1", b"\0")
+    printer.print_raster(bytes(48))
+    assert received.count(protocol.QUERIES["paper"]) == 4
+
+
+@pytest.mark.parametrize("late", [b"\1", protocol.SERVICE_FRAME + b"\1", b""])
+@pytest.mark.parametrize("out", [b"\4", b"\5"])
+def test_paper_that_runs_out_is_reported(late, out):
+    printer, _ = fake_printer(b"OK", b"\0", late, out)
     with pytest.raises(transport.PrinterError, match="run out of paper.*may be on paper"):
         printer.print_raster(bytes(48))
 
 
-@pytest.mark.parametrize("late", [protocol.SERVICE_FRAME + protocol.NO_PAPER, b""])
-def test_late_end_of_ok_does_not_hide_missing_paper(late):
-    printer, _ = fake_printer(b"OK", b"\0", late, protocol.NO_PAPER)
-    with pytest.raises(transport.PrinterError, match="run out of paper"):
-        printer.print_raster(bytes(48))
+def test_unknown_end_of_a_job_warns_about_paper():
+    printer, _ = fake_printer(b"", *[b"\1"] * 50)
+    with pytest.raises(transport.PrinterError, match="did not report the end.*may be on paper"):
+        printer._wait_until_printed(0.3)
+    ours, theirs = socket.socketpair()
+    theirs.close()
+    with pytest.raises(transport.PrinterError, match="Lost the connection.*may be on paper"):
+        transport.Printer(ours)._wait_until_printed(1)
 
 
 def test_print_without_ok_is_an_error():
@@ -345,7 +355,7 @@ def test_status_reads_every_field_and_rejects_silence():
         "paper": "ok",
         "auto_off_minutes": 20,
     }
-    replies["paper"] = protocol.NO_PAPER
+    replies["paper"] = b"\4"
     assert printer.status()["paper"] == "out"
     replies["battery"] = b""
     with pytest.raises(transport.PrinterError, match="battery.*Nothing was printed"):

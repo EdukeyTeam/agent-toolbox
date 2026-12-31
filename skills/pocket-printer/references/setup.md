@@ -33,7 +33,7 @@ The command is enough for agents with a shell. For other MCP clients:
 claude mcp add --scope user pocket-printer -- pocket-printer-mcp
 ```
 
-Tools: `printer_status`, `print_text`, `print_todo`, `print_image`, `print_qr`. Set the client's tool timeout to at least 120 seconds, so it does not give up on a job that still prints.
+Tools: `printer_status`, `print_text`, `print_todo`, `print_image`, `print_qr`. Set the client's tool timeout to at least 150 seconds, so it does not give up on a job that still prints.
 
 ## Auto-off
 
@@ -49,7 +49,7 @@ The printer has a BLE address and a classic Bluetooth address. Its BLE advert do
 
 - Every query reply ends with `AA 0D 0A`. A print job also replies `OK`; a paper feed does not.
 - A closed link lingers for about 2 seconds and resets a connection that reuses it. The tool waits for it to close.
-- Without paper the paper query answers `04` instead of `00`, but a print job still gets its `OK`. So the tool checks the paper before and after every job.
+- That `OK` only means the job was received; it comes even without paper. The paper query answers `00` when ready, `01` while printing and `04` without paper, so the tool checks before each job and then waits until printing ends.
 - Light: green when ready, red without paper, blue while it connects or receives data.
 - Not known: what it reports with the lid open.
 

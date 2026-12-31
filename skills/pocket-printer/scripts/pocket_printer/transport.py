@@ -109,7 +109,7 @@ class Printer:
             raw[name] = self.ask(name)
             if not raw[name]:  # a late reply would be read as the next answer
                 raise PrinterError(f"The printer did not answer the {name} query. {NOT_PRINTED}")
-        paper = {b"\0": "ok", protocol.NO_PAPER: "out"}.get(raw["paper"])
+        paper = "out" if raw["paper"][-1] & protocol.NO_PAPER else "ok" if raw["paper"] in (b"\0", b"\1") else None
         return {
             "model": raw["model"].decode("ascii", "replace"),
             "firmware": raw["firmware"].decode("ascii", "replace"),
@@ -119,18 +119,29 @@ class Printer:
         }
 
     def print_raster(self, raster: bytes, density: str = "medium") -> None:
-        """Print, checking the paper before and after: without paper the printer still answers OK."""
+        """Print and wait for the end. The printer's OK only means that it received the job, even without paper."""
         job = protocol.raster_job(raster, density)
-        if self.ask("paper") == protocol.NO_PAPER:
+        timeout = 10 + len(raster) / protocol.WIDTH_BYTES / 100
+        if (self.ask("paper") or b"\0")[-1] & protocol.NO_PAPER:
             raise PrinterError(f"The printer has no paper. {NOT_PRINTED} Ask someone to put a roll in.")
-        self._run(job, 10 + len(raster) / protocol.WIDTH_BYTES / 100)
-        try:
-            # The end of the OK frame may arrive late: alone (an empty reply, so ask again) or before the answer
-            paper = self.ask("paper") or self.ask("paper")
-        except (OSError, PrinterError):
-            return  # the job was confirmed before the link closed
-        if paper.endswith(protocol.NO_PAPER):
-            raise PrinterError(f"The printer has run out of paper. {MAYBE_PRINTED}")
+        self._run(job, timeout)
+        self._wait_until_printed(timeout)
+
+    def _wait_until_printed(self, timeout: float) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                reply = self.ask("paper")
+            except (OSError, PrinterError) as error:
+                raise PrinterError(f"Lost the connection while printing. {MAYBE_PRINTED}") from error
+            # The end of the OK frame may arrive late: alone (an empty reply) or in front of the answer
+            state = reply[-1] if reply else protocol.PRINTING
+            if state & protocol.NO_PAPER:
+                raise PrinterError(f"The printer has run out of paper. {MAYBE_PRINTED}")
+            if not state & protocol.PRINTING:
+                return
+            time.sleep(0.1)
+        raise PrinterError(f"The printer did not report the end of the job. {MAYBE_PRINTED}")
 
     def feed(self, dots: int) -> None:
         """Advance the paper. The printer sends no OK for this, so it cannot be confirmed."""
