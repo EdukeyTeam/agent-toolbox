@@ -1,0 +1,33 @@
+name: Test pocket printer
+
+on:
+  pull_request:
+    paths: &paths
+      - 'skills/pocket-printer/scripts/**'
+      - 'tests/test_pocket_printer.py'
+      - '.github/workflows/test-pocket-printer.yml'
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    # Linux only: the tool needs BlueZ. The tests use a fake printer.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # The system Python, because the one from setup-python has no Bluetooth sockets.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-dejavu-core python3-venv
+      - run: /usr/bin/python3 -m venv "$RUNNER_TEMP/venv"
+      - run: '"$RUNNER_TEMP/venv/bin/pip" install ./skills/pocket-printer/scripts pytest==9.0.2'
+      - run: '"$RUNNER_TEMP/venv/bin/python" -m pytest -rs tests/test_pocket_printer.py'
