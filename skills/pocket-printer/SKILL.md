@@ -66,7 +66,7 @@ pocket-printer image card.html
 - Avoid large black areas: they heat the head and drain the battery. The tool refuses pictures that are over 60% black.
 - Add text with HTML or `text`, never inside a generated picture.
 
-**HTML:** set `body { margin: 0; width: 384px; background: #fff; color: #000 }`, use a bold or regular sans-serif font of at least 20 px and borders of at least 3 px. Use no greys, shadows or gradients. Scripts and web addresses do not load, so use local files. The page is cut below its last black dot, up to 50 cm.
+**HTML:** set `body { margin: 0; width: 384px; background: #fff; color: #000 }`, use a bold or regular sans-serif font of at least 20 px and borders of at least 3 px. Use no greys, shadows or gradients. Scripts, frames and web addresses do not load; local pictures do. The page is cut below its last black dot, up to 50 cm.
 
 **Prompt for an image model**
 

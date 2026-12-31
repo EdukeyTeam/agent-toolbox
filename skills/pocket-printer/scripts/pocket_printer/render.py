@@ -189,7 +189,7 @@ def web_page(path: Path) -> Image.Image:
         source = path.resolve().as_uri()
         # No frame: Chrome may take the screenshot before a sandboxed frame is drawn
         head = f"""<!doctype html><meta charset="utf-8"><base href="{source}">
-            <meta http-equiv="Content-Security-Policy" content="script-src 'none'">"""
+            <meta http-equiv="Content-Security-Policy" content="script-src 'none'; frame-src 'none'; object-src 'none'">"""
         if path.suffix.lower() == ".svg":
             content = f'<body style="margin:0"><img src="{source}" style="display:block;width:100%">'.encode()
         else:

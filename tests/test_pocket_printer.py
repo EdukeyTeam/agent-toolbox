@@ -356,9 +356,14 @@ def test_web_pages_cannot_run_scripts_or_reach_a_server(tmp_path):
     page = tmp_path / "card.html"
     page.write_text(
         f'<body style="margin:0"><div style="height:80px;border:4px solid;box-sizing:border-box">'
-        f'<img src="{address}"></div><script>document.body.innerHTML = "<hr><hr><hr>"</script>'
+        f'<img src="{address}"></div><iframe src="inner.html"></iframe><object data="inner.html"></object><script>document.body.innerHTML = "<hr><hr><hr>"</script>'
     )
-    assert render.picture(page).size == (384, 80)
+    # a framed file has its own policy, so frames must not load at all
+    (tmp_path / "inner.html").write_text(
+        '<script>document.body.innerHTML = "<h1>ran</h1>"</script><body bgcolor="black">'
+    )
+    printed = render.black_and_white(render.picture(page)).convert("L")
+    assert printed.histogram()[0] / (384 * printed.height) < 0.1
     assert not hits
 
 
