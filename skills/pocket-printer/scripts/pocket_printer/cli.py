@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 
-from . import render, transport
+from . import protocol, render, transport
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -57,10 +57,12 @@ def run(args: argparse.Namespace) -> str:
             with transport.connect() as printer:
                 return json.dumps(printer.status(), indent=2)
         case "feed":
+            protocol.feed(args.dots)  # check the value before connecting
             with transport.connect() as printer:
                 printer.feed(args.dots)
             return "Sent (the printer does not confirm a feed)"
         case "auto-off":
+            protocol.auto_off_job(args.minutes)
             with transport.connect() as printer:
                 return f"The printer now reports auto-off after {printer.set_auto_off(args.minutes)} minutes"
         case "text":

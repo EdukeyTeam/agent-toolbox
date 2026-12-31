@@ -20,7 +20,7 @@ The tool needs Linux with Bluetooth. Termux on Android cannot open Bluetooth soc
 
 ```bash
 ssh COMPUTER '~/.local/bin/pocket-printer text - --size 32' < note.txt
-scp card.png COMPUTER:/tmp/card.png && ssh COMPUTER '~/.local/bin/pocket-printer image /tmp/card.png'
+ssh COMPUTER 'f=$(mktemp --suffix=.png) && cat > "$f" && ~/.local/bin/pocket-printer image "$f"; rm -f "$f"' < card.png
 ```
 
 Send text through standard input, because `ssh` splits quoted arguments again.

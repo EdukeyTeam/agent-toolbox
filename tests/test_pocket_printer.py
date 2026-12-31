@@ -339,3 +339,39 @@ def test_preview_reads_stdin_and_reports_the_length(monkeypatch, tmp_path, capsy
 def test_empty_qr_code_is_refused():
     with pytest.raises(ValueError, match="no content"):
         render.qr(" ")
+
+
+@pytest.mark.skipif(not any(map(shutil.which, render.BROWSERS)), reason="needs Chrome or Chromium")
+def test_web_pages_cannot_run_scripts_or_reach_a_server(tmp_path):
+    hits = []
+    server = socket.create_server(("127.0.0.1", 0))
+    threading.Thread(target=lambda: hits.append(server.accept()), daemon=True).start()
+    address = f"http://127.0.0.1:{server.getsockname()[1]}/"
+    page = tmp_path / "card.html"
+    page.write_text(
+        f'<body style="margin:0"><div style="height:80px;border:4px solid;box-sizing:border-box">'
+        f'<img src="{address}"></div><script>document.body.innerHTML = "<hr><hr><hr>"</script>'
+    )
+    assert render.picture(page).size == (384, 80)
+    assert not hits
+
+
+def test_half_a_reply_is_not_a_value():
+    ours, theirs = socket.socketpair()
+    theirs.sendall(b"\0")
+    assert transport.Printer(ours).read(0.2) == b""
+
+
+def test_feed_that_loses_the_link_does_not_claim_nothing_happened():
+    ours, theirs = socket.socketpair()
+    threading.Thread(target=lambda: (theirs.recv(4), theirs.close()), daemon=True).start()
+    with pytest.raises(transport.PrinterError, match="may have moved"):
+        transport.Printer(ours).feed(80)
+
+
+@pytest.mark.parametrize("command", [["feed", "300"], ["auto-off", "300"]])
+def test_bad_values_fail_before_connecting(monkeypatch, command):
+    monkeypatch.setattr("sys.argv", ["pocket-printer", *command])
+    monkeypatch.setattr(transport, "connect", lambda *_: pytest.fail("connected"))
+    with pytest.raises(SystemExit, match="255.*Nothing was printed"):
+        cli.main()

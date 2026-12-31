@@ -185,12 +185,16 @@ def web_page(path: Path) -> Image.Image:
     if not path.is_file():
         raise ValueError(f"No such file: {path}")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        page, shot = path.resolve(), Path(folder) / "page.png"
+        page, shot = Path(folder) / "page.html", Path(folder) / "page.png"
+        source, style = path.resolve().as_uri(), "display:block;border:0;width:100%"
         if path.suffix.lower() == ".svg":
-            wrapper = Path(folder) / "page.html"
-            wrapper.write_text(f'<body style="margin:0"><img src="{page.as_uri()}" style="display:block;width:100%">')
-            page = wrapper
+            content = f'<img src="{source}" style="{style}">'
+        else:  # the empty sandbox attribute blocks scripts
+            content = f'<iframe sandbox src="{source}" style="{style};height:{2 * MAX_HEIGHT}px"></iframe>'
+        page.write_text(f'<!doctype html><body style="margin:0">{content}')
         command = [browser, "--headless=new", f"--user-data-dir={folder}/profile", "--hide-scrollbars"]
+        # Send every web request to a closed port: a ticket must not leak what is written on it
+        command += ["--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>"]
         command += ["--force-device-scale-factor=1", f"--window-size={WIDTH},{2 * MAX_HEIGHT}"]
         try:
             subprocess.run([*command, f"--screenshot={shot}", page.as_uri()], capture_output=True, timeout=60)

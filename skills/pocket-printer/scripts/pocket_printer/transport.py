@@ -95,6 +95,8 @@ class Printer:
             if not chunk:
                 raise PrinterError(f"The printer closed the connection. {NOT_PRINTED}")
             reply += chunk
+        if not reply.endswith(protocol.SERVICE_FRAME):
+            return b""  # half a reply would be read as a wrong value
         return protocol.strip_service_frame(reply)
 
     def ask(self, name: str) -> bytes:
@@ -122,8 +124,12 @@ class Printer:
 
     def feed(self, dots: int) -> None:
         """Advance the paper. The printer sends no OK for this, so it cannot be confirmed."""
-        self.send(protocol.feed_job(dots))
-        self.read(1)
+        job = protocol.feed_job(dots)
+        try:
+            self.send(job)
+            self.read(1)
+        except (OSError, PrinterError) as error:
+            raise PrinterError("Lost the connection to the printer. The paper may have moved.") from error
 
     def set_auto_off(self, minutes: int) -> int:
         """Change the idle time before the printer switches off; return what it stored."""
