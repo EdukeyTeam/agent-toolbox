@@ -22,6 +22,7 @@ QUERIES = {
     "paper": bytes.fromhex("10ff40"),
     "auto_off": bytes.fromhex("10ff13"),
 }
+PRINTING, NO_PAPER = 1, 4  # bits in the reply to the paper query; 0 means ready
 DENSITY = {"light": 0, "medium": 1, "dark": 2}
 
 

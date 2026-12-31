@@ -54,15 +54,20 @@ def test_limits_protect_the_paper():
     assert render.text("hello" + "\n" * 100).height == render.text("hello").height
 
 
-def fake_printer(reply: bytes):
+def fake_printer(reply: bytes, *paper: bytes):
+    """Answer print jobs with `reply` and paper queries with each `paper` value in turn, then with "ok"."""
+    states = iter(paper)
     ours, theirs = socket.socketpair()
     received = bytearray()
 
     def serve():
+        seen = 0
         while data := theirs.recv(4096):
             received.extend(data)
             if received.endswith(protocol.STOP):
-                theirs.sendall(reply)
+                job, seen = received[seen:], len(received)
+                query = protocol.QUERIES["paper"] in job
+                theirs.sendall(next(states, b"\0") + protocol.SERVICE_FRAME if query else reply)
 
     threading.Thread(target=serve, daemon=True).start()
     return transport.Printer(ours), received
@@ -71,7 +76,42 @@ def fake_printer(reply: bytes):
 def test_print_waits_for_ok():
     printer, received = fake_printer(b"OK\xaa\r\n")
     printer.print_raster(bytes(48 * 30))
-    assert bytes(received) == b"".join(protocol.raster_job(bytes(48 * 30)))
+    paper = protocol.query_job(protocol.QUERIES["paper"])
+    assert bytes(received) == b"".join([*paper, *protocol.raster_job(bytes(48 * 30)), *paper])
+
+
+def test_nothing_is_sent_without_paper():
+    printer, received = fake_printer(b"OK\xaa\r\n", b"\4")
+    with pytest.raises(transport.PrinterError, match="no paper. Nothing was printed"):
+        printer.print_raster(bytes(48))
+    assert b"\x1dv0" not in received
+
+
+def test_print_waits_until_the_paper_stops():
+    printer, received = fake_printer(b"OK\xaa\r\n", b"\0", b"\1", b"\1", b"\0")
+    printer.print_raster(bytes(48))
+    assert received.count(protocol.QUERIES["paper"]) == 4
+
+
+@pytest.mark.parametrize("late", [b"\1", protocol.SERVICE_FRAME + b"\1", b""])
+@pytest.mark.parametrize("out", [b"\4", b"\5"])
+def test_paper_that_runs_out_is_reported(late, out):
+    printer, _ = fake_printer(b"OK", b"\0", late, out)
+    with pytest.raises(transport.PrinterError, match="run out of paper.*may be on paper"):
+        printer.print_raster(bytes(48))
+
+
+def test_unknown_end_of_a_job_warns_about_paper():
+    printer, _ = fake_printer(b"OK", b"\0", b"\2")
+    with pytest.raises(transport.PrinterError, match=r"unknown state \(02\).*may be on paper"):
+        printer.print_raster(bytes(48))
+    printer, _ = fake_printer(b"", *[b"\1"] * 50)
+    with pytest.raises(transport.PrinterError, match="did not report the end.*may be on paper"):
+        printer._wait_until_printed(0.3)
+    ours, theirs = socket.socketpair()
+    theirs.close()
+    with pytest.raises(transport.PrinterError, match="Lost the connection.*may be on paper"):
+        transport.Printer(ours)._wait_until_printed(1)
 
 
 def test_print_without_ok_is_an_error():
@@ -131,7 +171,7 @@ def test_link_lost_mid_job_warns_about_paper():
     ours, theirs = socket.socketpair()
     theirs.close()
     with pytest.raises(transport.PrinterError, match="may be on paper"):
-        transport.Printer(ours).print_raster(bytes(48))
+        transport.Printer(ours)._run(protocol.raster_job(bytes(48)), 1)
 
 
 def test_agent_sees_why_a_print_failed(monkeypatch):
@@ -318,6 +358,8 @@ def test_status_reads_every_field_and_rejects_silence():
         "paper": "ok",
         "auto_off_minutes": 20,
     }
+    replies["paper"] = b"\4"
+    assert printer.status()["paper"] == "out"
     replies["battery"] = b""
     with pytest.raises(transport.PrinterError, match="battery.*Nothing was printed"):
         printer.status()
