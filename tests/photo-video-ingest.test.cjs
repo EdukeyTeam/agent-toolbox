@@ -436,7 +436,9 @@ for n, s in ((1, 1), (3, 3), (4, 1), (5, 2), (7, 4), (8, 5), (11, 1), (12, 2), (
     py("small(sys.argv[1] + '/DCIM/100MSDCF/DSC00099.JPG', 400, datetime.datetime(2025, 9, 19, 10))", [l.card]);
     const old = path.join(l.card, 'DCIM/100MSDCF/DSC00099.JPG'), when = new Date(2025, 8, 19, 10);
     fs.utimesSync(old, when, when);
-    assert.match(archive('clear-card', ['--card', l.card], 2), /ONLY ON THE CARD 2025-09-19: 1 files/);
+    const listed = archive('clear-card', ['--card', l.card], 2);
+    assert.match(listed, /ONLY ON THE CARD 2025-09-19: 1 files/);
+    assert.equal(listed.match(/ONLY ON THE CARD/g).length, 1);
     archive('copy', ['--card', l.card, '--day', '2025-09-19', '--folder', '2025-09-19 Workshop', '--apply']);
     assert.ok(fs.existsSync(path.join(to, '2025-09-19 Workshop/DSC00099.JPG')));
 
@@ -455,16 +457,19 @@ for n, s in ((1, 1), (3, 3), (4, 1), (5, 2), (7, 4), (8, 5), (11, 1), (12, 2), (
     run('delete_approved.py', [...del, ...yes(plan(run('delete_approved.py', del)))]);
     fs.rmSync(path.join(to, albums.find(p => p.endsWith('DSC00003.JPG'))));      // rejected: approved deletion is enough for the card
 
+    fs.writeFileSync(path.join(l.lib, '.directory'), 'written by a file manager');
     const h = plan(archive('clean'));
     archive('clean', ['--apply', '--plan', h], 2);             // no words of the owner
     archive('clean', ['--apply', '--plan', 'feed', '--owner-said', 'yes'], 2);
-    assert.equal(Object.keys(tree(l.lib)).length, 11);
+    assert.equal(Object.keys(tree(l.lib)).length, 12);              // 11 photos and the file manager's own file
     archive('clean', yes(h));
     assert.deepEqual(fs.readdirSync(l.lib), ['_ingest']);
-    assert.ok(fs.existsSync(path.join(to, '_ingest/manifest.jsonl')));
+    assert.ok(fs.existsSync(path.join(to, '_ingest/My library/manifest.jsonl')));
 
     fs.writeFileSync(path.join(l.card, 'notes.txt'), 'not a photo');
-    const args = ['--card', l.card], c = plan(archive('clear-card', args));
+    const args = ['--card', l.card], dry = archive('clear-card', args), c = plan(dry);
+    assert.match(dry, /12 with an identical copy/);
+    assert.match(dry, /1 WITHOUT a copy: rejected/);
     archive('clear-card', [...args, '--apply', '--plan', 'feed', '--owner-said', 'yes'], 2);
     assert.equal(Object.keys(tree(l.card)).length, 14);
     archive('clear-card', [...args, ...yes(c)]);
@@ -477,13 +482,50 @@ for n, s in ((1, 1), (3, 3), (4, 1), (5, 2), (7, 4), (8, 5), (11, 1), (12, 2), (
     const names = Object.keys(tree(l.card)).map(p => path.basename(p));
     const args = ['clear-card', '--lib', l.lib, '--to', to, '--card', l.card, '--discard', list];
     fs.writeFileSync(list, names.slice(1).join('\n'));
-    assert.match(run('archive.py', args, 2), /ONLY ON THE CARD .*: 1 files/);
+    assert.match(run('archive.py', args, 2), /1 files were imported but/);
     fs.writeFileSync(list, 'DSC09999.JPG');
     assert.match(run('archive.py', args, 2), /not on the card/);
     fs.writeFileSync(list, names.join('\n'));
-    assert.match(run('archive.py', args), /12 files given up without a copy/);
+    assert.match(run('archive.py', args), /12 WITHOUT a copy: named in --discard/);
+    // the approval names the files: another list of the same length is another plan
+    const hash = out => out.match(/--plan ([0-9a-f]+)/)[1];
+    run('archive.py', ['copy', '--lib', l.lib, '--to', to, '--card', l.card, '--day', '2026-03-01', '--folder', '../out'], 2);
+    fs.copyFileSync(path.join(l.card, 'DCIM/100MSDCF', names[0]), path.join(to, names[0]));
+    fs.writeFileSync(list, names.slice(1).join('\n'));
+    const first = hash(run('archive.py', args));
+    fs.rmSync(path.join(to, names[0]));
+    fs.copyFileSync(path.join(l.card, 'DCIM/100MSDCF', names[1]), path.join(to, names[1]));
+    fs.writeFileSync(list, [names[0], ...names.slice(2)].join('\n'));
+    assert.notEqual(hash(run('archive.py', args)), first);
     run('archive.py', [...args.slice(0, 4), l.lib, ...args.slice(5)], 2);        // an archive inside the library is no archive
     assert.equal(Object.keys(tree(l.card)).length, 12);
+  });
+});
+
+describe('photo-video-ingest archive of clips', () => {
+  test('a clip keeps its sidecar, a link is no copy, and equal names and sizes are told apart by content', { skip: windows && 'needs links' }, () => {
+    const l = tinyLibrary('clips'), to = path.join(work, 'clips/disk'), clip = path.join(l.card, 'PRIVATE/CLIP');
+    fs.mkdirSync(to); fs.mkdirSync(clip, { recursive: true });
+    const album = Object.keys(tree(l.lib)).find(p => !p.startsWith('_')).split('/')[0], bin4 = path.join(l.lib, '_review/4 replaced by HDR or levelled version', album);
+    fs.mkdirSync(bin4, { recursive: true });
+    for (const n of ['C0001.MP4', 'C0001M01.XML']) fs.writeFileSync(path.join(bin4, n), n);
+    const copy = (args = [], status = 0) => run('archive.py', ['copy', '--lib', l.lib, '--to', to, ...args], status);
+    const photo = Object.keys(tree(l.lib)).find(p => !p.startsWith('_'));
+    fs.mkdirSync(path.join(to, album));
+    fs.symlinkSync(path.join(l.lib, photo), path.join(to, photo));
+    assert.match(copy(['--clip-originals', '--apply'], 1), /a link or a folder with this name/);
+    assert.deepEqual(fs.readdirSync(path.join(to, '_camera originals of the stabilised clips', album)).sort(), ['C0001.MP4', 'C0001M01.XML']);
+
+    // same name and size as an imported photo, other content; and a sidecar written after midnight
+    const twin = path.join(l.card, 'DCIM/100MSDCF/DSC00001.JPG'), bytes = fs.readFileSync(twin), late = new Date(2025, 8, 20, 0, 0, 5), day = new Date(2025, 8, 19, 23, 59);
+    bytes[bytes.length - 3] ^= 1; fs.writeFileSync(twin, bytes); fs.utimesSync(twin, day, day);
+    for (const [n, when] of [['C0002.MP4', day], ['C0002M01.XML', late]]) { fs.writeFileSync(path.join(clip, n), n); fs.utimesSync(path.join(clip, n), when, when); }
+    copy(['--card', l.card, '--day', '2025-09-19', '--folder', 'Old', '--apply']);
+    assert.deepEqual(fs.readdirSync(path.join(to, 'Old')).sort(), ['C0002.MP4', 'C0002M01.XML', 'DSC00001.JPG']);
+
+    // the card under a second name is still the card
+    fs.symlinkSync(l.card, path.join(work, 'clips/again'));
+    assert.match(run('archive.py', ['clear-card', '--lib', l.lib, '--to', path.join(work, 'clips/again/DCIM'), '--card', l.card], 2), /outside the library and the card/);
   });
 });
 

@@ -4,7 +4,7 @@
   archive.py copy --lib LIB --to DIR              albums -> DIR/<album>; --clip-originals adds the camera clips behind stabilised ones
   archive.py copy --lib LIB --to DIR --card CARD --day YYYY-MM-DD --folder "NAME"
                                                   card files of that day that were never imported -> DIR/NAME
-  archive.py clean --lib LIB --to DIR             remove the library from this computer, except _ingest (its state is copied to DIR/_ingest)
+  archive.py clean --lib LIB --to DIR             remove the library from this computer, except _ingest (its state is copied to DIR/_ingest/<library>)
   archive.py clear-card --lib LIB --to DIR --card CARD
                                                   remove photos and clips from the card
 
@@ -20,29 +20,59 @@ import os
 import shutil
 import sys
 
-from common import INBOX, MEDIA, META, PREVIEW, VIDEO, Library, add_lib, append_jsonl, bin_of, die, ext, in_album, now, sha256
+from common import INBOX, MEDIA, META, PREVIEW, VIDEO, Library, add_lib, append_jsonl, bin_of, die, ext, folder_of, in_album, now, sha256, with_companions
 from copy_card import copy_one, scan
 
 ORIGINALS = '_camera originals of the stabilised clips'
+JUNK = {'.DS_Store', '.directory', 'Thumbs.db', 'desktop.ini'}        # written by file managers
 GIB = 2 ** 30
 
 
 def inside(path, parent):
-    return os.path.join(os.path.realpath(path), '').startswith(os.path.join(os.path.realpath(parent), ''))
+    """True when `path` is `parent` or lies in it, also through a link, another spelling or a second mount."""
+    cur = os.path.realpath(path)
+    while os.path.exists(parent):
+        if os.path.exists(cur) and os.path.samefile(cur, parent):
+            return True
+        if os.path.dirname(cur) == cur:
+            return False
+        cur = os.path.dirname(cur)
+    return False
+
+
+def identity(path):
+    st = os.stat(path)
+    return st.st_dev, st.st_ino
+
+
+def seen(path):
+    """What must still be true right before a file is deleted."""
+    st = os.stat(path)
+    return st.st_size, st.st_mtime_ns
 
 
 def archived(folder, sizes):
-    """Hashes of the files under `folder` that have one of these sizes, read from the disk itself."""
-    found = set()
+    """hash -> identities of the files under `folder` that have one of these sizes, read from the disk itself."""
+    found = {}
     for d, _, names in os.walk(folder):
         for p in (os.path.join(d, n) for n in names):
             if not os.path.islink(p) and os.path.getsize(p) in sizes:
-                found.add(sha256(p, cold=True))
+                found.setdefault(sha256(p, cold=True), set()).add(identity(p))
     return found
 
 
-def state_files(lib):
-    return [n for n in sorted(os.listdir(lib.meta())) if os.path.isfile(lib.meta(n))]
+def has_copy(there, path, digest):
+    """A file is never its own copy."""
+    return bool(there.get(digest, set()) - {identity(path)})
+
+
+def save_state(lib, a):
+    """The library's logs, in a folder of their own: one archive holds many libraries."""
+    folder = os.path.join(a.to, META, os.path.basename(lib.root))
+    os.makedirs(folder, exist_ok=True)
+    for n in sorted(os.listdir(lib.meta())):
+        if os.path.isfile(lib.meta(n)):
+            shutil.copy2(lib.meta(n), os.path.join(folder, n))
 
 
 def copy(lib, a):
@@ -50,16 +80,22 @@ def copy(lib, a):
     if a.card:
         if not a.day or not a.folder:
             die('--card needs --day and --folder')
-        known = {(r['size'], os.path.basename(r['src'])) for r in lib.manifest().values()}
+        if any(p.strip() in ('', '.', '..') or p[0] in '_.' for p in a.folder.replace(os.sep, '/').split('/')):
+            die('--folder is a folder name inside the archive; no part may be empty or start with . or _')
+        rows = lib.manifest().values()
+        sizes, known = {r['size'] for r in rows}, {r['sha256'] for r in rows}
         for n, (p, size, _) in scan(a.card, MEDIA, a.day, a.day)[0].items():
-            if (size, n) not in known:
+            if size not in sizes or sha256(p) not in known:
                 todo.append((p, f'{a.folder}/{n}'))
     else:
-        for n, rel in sorted(lib.locate().items()):
+        where = lib.locate()
+        clips = {n for n, rel in where.items() if bin_of(rel) == 4 and ext(n) in VIDEO}
+        originals = with_companions(clips, where) if a.clip_originals else set()
+        for n, rel in sorted(where.items()):
             if in_album(rel):
                 todo.append((lib.abs(rel), rel))
-            elif a.clip_originals and bin_of(rel) == 4 and ext(n) in VIDEO:
-                todo.append((lib.abs(rel), f'{ORIGINALS}/{n}'))
+            elif n in originals:
+                todo.append((lib.abs(rel), f'{ORIGINALS}/{folder_of(rel)}/{n}'))
     if not todo:
         die('nothing to copy')
     fresh = [(s, d) for s, d in todo if not os.path.lexists(os.path.join(a.to, *d.split('/')))]
@@ -75,7 +111,9 @@ def copy(lib, a):
     bad = 0
     for s, d in todo:
         target, st = os.path.join(a.to, *d.split('/')), os.stat(s)
-        if os.path.lexists(target):
+        if os.path.islink(target) or os.path.lexists(target) and not os.path.isfile(target):
+            error = 'a link or a folder with this name is there'
+        elif os.path.lexists(target):
             error = '' if sha256(target, cold=True) == sha256(s) else 'a different file with this name is there; not overwritten'
         else:
             os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -89,9 +127,11 @@ def copy(lib, a):
 
 
 def approve(lib, a, what, files):
-    """Dry run, plan hash and the owner's words. True when the files may go."""
-    h = hashlib.sha256('\n'.join([what, *(f'{p}\t{s}' for p, s in files)]).encode()).hexdigest()[:16]
-    print(f'{what}: {len(files)} files, {sum(os.path.getsize(p) for p, _ in files) / GIB:.2f} GiB')
+    """files: [(path, hash, why it may go, seen)]. Dry run, plan hash and the owner's words. True when the files may go."""
+    h = hashlib.sha256('\n'.join([what, *(f'{p}\t{s}\t{why}' for p, s, why, _ in files)]).encode()).hexdigest()[:16]
+    print(f'{what}: {len(files)} files, {sum(f[3][0] for f in files) / GIB:.2f} GiB')
+    for why in sorted({f[2] for f in files}):
+        print(f'  {sum(f[2] == why for f in files)} {why}')
     if not a.apply:
         print(f'\nDRY RUN: nothing deleted. After the owner\'s yes: --apply --plan {h} --owner-said "..."')
         return False
@@ -101,62 +141,84 @@ def approve(lib, a, what, files):
     return True
 
 
+def remove(files, log):
+    for p, s, why, before in files:
+        if seen(p) != before:
+            die(f'{p} changed while this was running; stopped before deleting it', 1)
+        append_jsonl(log, dict(ts=now(), path=p, sha256=s, why=why))
+        os.remove(p)
+
+
 def clean(lib, a):
-    keep, made = [], []
+    keep, files = [], []
     for d, dirs, names in os.walk(lib.root):
-        if d == lib.root:
-            dirs[:] = [x for x in dirs if x != META]
-        for n in names:
-            p = os.path.join(d, n)
-            (made if inside(p, lib.abs(PREVIEW)) else keep).append(p)
+        dirs[:] = [x for x in dirs if not x.startswith('.') and not (d == lib.root and x == META)]
+        for p in (os.path.join(d, n) for n in names):
+            if os.path.islink(p):
+                die(f'{p} is a link; the scripts make none. Ask the owner')
+            if os.path.basename(p) in JUNK or inside(p, lib.abs(PREVIEW)):
+                files.append((p, '', 'previews and file manager files, can be made again', seen(p)))
+            else:
+                keep.append(p)
     waiting = [p for p in keep if bin_of(os.path.relpath(p, lib.root).replace(os.sep, '/')) or inside(p, lib.abs(INBOX))]
     if waiting:
         die(f'{len(waiting)} files still wait in _review or _inbox; finish the owner review and delete_approved.py first')
-    there = archived(a.to, {os.path.getsize(p) for p in keep})
-    files = [(p, sha256(p)) for p in sorted(keep)]
-    gaps = [os.path.relpath(p, lib.root) for p, s in files if s not in there]
+    there, gaps = archived(a.to, {os.path.getsize(p) for p in keep}), []
+    for p in keep:
+        before, digest = seen(p), sha256(p)
+        if has_copy(there, p, digest):
+            files.append((p, digest, 'with an identical copy in the archive', before))
+        else:
+            gaps.append(os.path.relpath(p, lib.root))
     if gaps:
-        die(f'{len(gaps)} files have no identical copy under {a.to}: {gaps[:5]}')
-    if not approve(lib, a, f'remove the library from this computer (archive: {a.to})', files + [(p, 'can be made again') for p in sorted(made)]):
+        die(f'{len(gaps)} files have no identical copy under {a.to}: {sorted(gaps)[:5]}')
+    if not approve(lib, a, f'remove the library from this computer (archive: {a.to})', sorted(files)):
         return
-    for p, _ in files:
-        os.remove(p)
-    for made_again in (lib.abs(PREVIEW), lib.meta('sheets')):
-        shutil.rmtree(made_again, ignore_errors=True)
+    remove(sorted(files), lib.meta('cleaned.jsonl'))
+    shutil.rmtree(lib.meta('sheets'), ignore_errors=True)
     for d, _, _ in sorted(os.walk(lib.root), key=lambda x: -len(x[0])):
         if d != lib.root and not inside(d, lib.meta()) and not os.listdir(d):
             os.rmdir(d)
-    os.makedirs(os.path.join(a.to, META), exist_ok=True)
-    for n in state_files(lib):
-        shutil.copy2(lib.meta(n), os.path.join(a.to, META, n))
+    save_state(lib, a)
     print(f'CLEANED. Logs stay in {lib.meta()} and in the archive; the card step still needs them')
 
 
 def clear_card(lib, a):
-    files = [(p, sha256(p)) for p, _, _ in sorted(scan(a.card, MEDIA, None, None)[0].values())]
-    if not files:
+    card = [p for p, _, _ in sorted(scan(a.card, MEDIA, None, None)[0].values())]
+    if not card:
         die('no photos or clips on this card')
-    safe = archived(a.to, {os.path.getsize(p) for p, _ in files}) | {r['sha256'] for r in lib.deleted().values()}
     discard = set()
     if a.discard:
         with open(a.discard, encoding='utf-8') as f:
             discard = {line.strip() for line in f if line.strip()}
-    unknown = discard - {os.path.basename(p) for p, _ in files}
+    unknown = discard - {os.path.basename(p) for p in card}
     if unknown:
         die(f'--discard names files that are not on the card: {sorted(unknown)[:5]}')
-    days = {}
-    for p, s in files:
-        if s not in safe and os.path.basename(p) not in discard:
+    there = archived(a.to, {os.path.getsize(p) for p in card})
+    rejected, imported = ({r['sha256'] for r in rows.values()} for rows in (lib.deleted(), lib.manifest()))
+    files, days, review = [], {}, 0
+    for p in card:
+        before, digest = seen(p), sha256(p)
+        if has_copy(there, p, digest):
+            files.append((p, digest, 'with an identical copy in the archive', before))
+        elif digest in rejected:
+            files.append((p, digest, 'WITHOUT a copy: rejected in the review', before))
+        elif os.path.basename(p) in discard:
+            files.append((p, digest, 'WITHOUT a copy: named in --discard', before))
+        elif digest in imported:
+            review += 1
+        else:
             days.setdefault(datetime.date.fromtimestamp(os.path.getmtime(p)).isoformat(), []).append(os.path.basename(p))
-    if days:
-        for day, names in sorted(days.items()):
-            print(f'ONLY ON THE CARD {day}: {len(names)} files, {names[0]} to {names[-1]}')
-        die('these files have no archived copy. Show the owner some of them, then archive them (copy --card --day --folder) or list them in --discard')
-    if not approve(lib, a, f'clear the card {a.card} ({len(discard)} files given up without a copy)', files):
+    if review:
+        print(f'{review} files were imported but are neither archived nor deleted with approval; copy and delete_approved.py settle them')
+    for day, names in sorted(days.items()):
+        print(f'ONLY ON THE CARD {day}: {len(names)} files, {names[0]} to {names[-1]}')
+    if days or review:
+        die('the card is still needed. Show the owner examples of the files listed by day, then archive them (copy --card --day --folder) or list them in --discard')
+    if not approve(lib, a, f'clear the card {a.card}', files):
         return
-    for p, s in files:
-        append_jsonl(lib.meta('card-cleared.jsonl'), dict(ts=now(), path=p, sha256=s))
-        os.remove(p)
+    remove(files, lib.meta('card-cleared.jsonl'))
+    save_state(lib, a)
     print('CLEARED. Ask the owner to format the card in the camera, so that its database and thumbnails are new as well')
 
 

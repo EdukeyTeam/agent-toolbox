@@ -7,7 +7,7 @@ description: Use when photos and videos from a camera memory card must be copied
 Turn a full memory card into finished albums: the best photo of every scene, natural HDR, level horizons, steady clips. The scripts carry the judgment. Follow the steps in order, and do not pass a gate before it is met. `<skill-dir>` is the folder containing this file. `LIB` is the library folder that the skill creates. The owner is the person whose photos these are.
 
 ## Rules for every step
-1. **The card is the master** until step 12 has archived everything. Before that, never write to it or delete from it. Never format it.
+1. **The card is the master** until step 11 has archived everything. Before that, never write to it or delete from it. Never format it.
 2. **Move files only with the scripts.** Never use `mv`, `cp` or `rm` in the library. Every move is logged; `moves.py undo` takes it back. Commands that move or delete are a dry run until you add `--apply`: read the dry run first.
 3. **Never answer for the owner.** `--owner-said` takes their own words about results they have seen. If you cannot ask now, stop at the gate, finish what does not depend on it, and report what is waiting.
 4. **Look at the photos before you trust a number.** Open the sheets the scripts write. Judge sharpness at full size, everything else at normal viewing size.
@@ -96,7 +96,7 @@ $PY "$S/video.py" compare --lib "$LIB" --clip C0001.MP4 --versions "$LIB/_previe
 ```
 Run `video.py focus` on dark clips first, and look at a few frames: leave out a clip that never gets sharp. Ask which clips to stabilise. Leave out clips where the movement is wanted, such as dancing. Try one clip first. Boats, tilted clips and focus loss: [video](references/video.md).
 
-**Gate:** the owner watched the comparison. Put the chosen files into the album with `moves.py accept --version video-v1 --names C0001_gyro.mp4`.
+**Gate:** the owner watched the comparison. Put the chosen files into the album with `moves.py accept --lib "$LIB" --version video-v1 --names C0001_gyro.mp4 --owner-said "..."`: dry run, then again with `--apply`.
 
 ### 9. Owner review
 Give the owner the paths of the albums and the four `_review` folders: 1 blurred, 2 near-duplicates, 3 not sure, 4 replaced. Bring photos back with `moves.py restore --names`, move more out with `moves.py stage --names ... --bin 1`.
@@ -119,20 +119,20 @@ Finished photos live in the cloud and on an archive disk, never on the working c
 ```bash
 $PY "$S/archive.py" copy --lib "$LIB" --to "$ARCHIVE" --clip-originals         # dry run, then again with --apply
 $PY "$S/archive.py" clear-card --lib "$LIB" --to "$ARCHIVE" --card "$CARD"     # dry run: lists what exists only on the card
-$PY "$S/archive.py" copy --lib "$LIB" --to "$ARCHIVE" --card "$CARD" --day 2026-05-01 --folder "2026-05-01 Workshop"
+$PY "$S/archive.py" copy --lib "$LIB" --to "$ARCHIVE" --card "$CARD" --day 2026-05-01 --folder "2026-05-01 Workshop"   # dry run, then --apply
 ```
 A card often holds older events that nobody mentioned. Name them to the owner, look at some frames for the folder name, and archive them with the last command.
 
 **Gate:** every `copy --apply` ended with 0 failed.
 
 ### 12. Free the computer and the card
-Ask once, with numbers: what goes, what stays, and where the copies are. Then each command is a dry run that prints a plan hash; run it again with `--apply --plan HASH --owner-said "..."`.
+Ask once, with numbers: what goes, what stays, where the copies are, and how many rejected files will exist nowhere. Then take the commands one after the other, each finished before the next starts. `list` writes the list; the other three are dry runs that print a plan hash. Run each again with `--apply --plan HASH --owner-said "..."`.
 ```bash
 $PY "$S/delete_approved.py" list --lib "$LIB" --bins 1 2 4
 $PY "$S/delete_approved.py" run --lib "$LIB" --copy-at "$CARD" --uploaded "$LIB/_ingest/uploaded.txt"
 $PY "$S/archive.py" clean --lib "$LIB" --to "$ARCHIVE"
 $PY "$S/archive.py" clear-card --lib "$LIB" --to "$ARCHIVE" --card "$CARD"
 ```
-Keep this order: the card proves the copies of rejected photos, so it goes last. Never delete anything another way. If the owner says no to the card, leave it. Remove your own test renders and copies on other machines too.
+The card goes last, because it proves the copies of rejected photos. Skip the first two when review 1, 2 and 4 are empty, and skip the last when the owner wants to keep the card as it is. Without an upload, replace `--uploaded ...` with `--not-uploading`. Never delete anything another way. Remove your own test renders and copies on other machines too.
 
-**Gate:** all four commands ended with 0. Finish with a short report: counts per album, where the archive is, free space on the computer, the archive disk and the card, and the advice to format the card in the camera.
+**Gate:** every command you ran with `--apply` ended with 0. Finish with a short report: counts per album, where the archive is, free space on the computer, the archive disk and the card, and the advice to format the card in the camera.

@@ -26,7 +26,9 @@ GIB = 2 ** 30
 
 def scan(card, exts, start, end):
     """name -> (path, size, mtime) for wanted media; also the names left out by date."""
-    files, late, clash = {}, [], []
+    files, late, clash, clips = {}, [], [], {}
+    for folder, _, names in os.walk(card):                   # a sidecar belongs to the day of its clip, also around midnight
+        clips |= {stem(n): os.stat(os.path.join(folder, n)).st_mtime for n in names if ext(n) in VIDEO and not n.startswith('.')}
     for folder, dirs, names in os.walk(card):
         dirs[:] = sorted(d for d in dirs if d.upper() not in SKIP_DIRS and not d.startswith('.'))
         for n in sorted(names):
@@ -34,7 +36,8 @@ def scan(card, exts, start, end):
                 continue
             p = os.path.join(folder, n)
             st = os.stat(p)
-            day = datetime.date.fromtimestamp(st.st_mtime)
+            clip = re.sub(r'M\d\d$', '', stem(n)) if ext(n) in SIDECAR else ''
+            day = datetime.date.fromtimestamp(clips.get(clip, st.st_mtime))
             if (start and day < start) or (end and day > end):
                 late.append(n)
                 continue

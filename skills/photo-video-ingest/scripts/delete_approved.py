@@ -37,7 +37,9 @@ def check(lib, a, rows):
     for d in a.copy_at or []:
         for folder, _, names in os.walk(d):
             for n in names:
-                copies.setdefault(n.upper(), []).append(os.path.join(folder, n))
+                c = os.path.join(folder, n)
+                if not os.path.islink(c):
+                    copies.setdefault(n.upper(), []).append(c)
     source = {n: os.path.basename(r['src']) for n, r in lib.manifest().items()}
     for r in rows:
         name, path = os.path.basename(r['path']), lib.abs(r['path'])
@@ -52,7 +54,7 @@ def check(lib, a, rows):
         elif name in made:
             plan.append((r, 'made by the scripts, can be made again'))
         else:
-            twin = next((c for c in copies.get(source[name].upper(), []) if os.path.abspath(c) != path and sha256(c) == r['sha256']), None)
+            twin = next((c for c in copies.get(source[name].upper(), []) if not os.path.samefile(c, path) and sha256(c) == r['sha256']), None)
             if twin or a.last_copy:
                 plan.append((r, twin or 'LAST COPY'))
             else:
