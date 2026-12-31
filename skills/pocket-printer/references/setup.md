@@ -39,7 +39,7 @@ Tools: `printer_status`, `print_text`, `print_todo`, `print_image`, `print_qr`. 
 
 `pocket-printer auto-off MINUTES` changes the idle time and shows what the printer stored. The factory value is 20 minutes and the official app offers at most 60. 255 is the largest value it can store.
 
-**To keep it available all the time,** leave it on USB power and run `pocket-printer auto-off 0`. With that it was still on after 45 idle minutes. 0 on battery power is not tested, so use up to 255 there.
+**To keep it available all the time,** leave it on USB power and run `pocket-printer auto-off 0`. With that it was still on after 45 idle minutes, and the setting survives switching the printer off and on. 0 on battery power is not tested, so use up to 255 there. The label allows at most 5 W (5 V, 1 A), so a year on USB power uses at most 44 kWh; standby should need far less, but was not measured.
 
 ## Why not Bluetooth LE
 

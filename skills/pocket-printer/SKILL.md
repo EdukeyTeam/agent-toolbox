@@ -45,15 +45,15 @@ pocket-printer image card.html
 | List, note, label, code | `todo`, `text` or `qr` |
 | Card, table, form, icons with text | Write HTML with inline SVG, print the `.html` file |
 | Simple drawing, diagram, maze | Write an SVG with 3-4 px strokes on a 384-wide `viewBox` |
-| Free illustration, colouring page | Image model with the prompt below, then `--style line-art` |
-| Photo | Crop to one subject, preview two or three styles, print the best |
+| Free illustration, colouring page | Image model with the prompt below, crop the white margins, then `--style line-art` |
+| Photo | Crop to one subject, then `photo`, or preview other styles for a special look |
 
 **Styles for `image`:**
 
-- `photo` (default): fine grey dots, for soft scenes.
-- `contrast`: fewer, stronger dots, for portraits and shaded pictures.
+- `photo` (default): fine grey dots. The best choice for most photos.
+- `contrast`: almost the same on paper, but very light areas stay pure white.
 - `ink`: redraws the photo as bold pen strokes and keeps dark areas black. Looks like a comic.
-- `sketch`: outlines only, little black. Good for colouring in.
+- `sketch`: quick outlines of a photo. They have gaps, so for a real colouring page use an image model.
 - `line-art`: for ready black and white drawings, logos and screenshots of text. On a photo it gives black blobs.
 
 `ink` and `sketch` need a sharp subject on a calm background; fur, grass and wood grain turn into short dashes.
@@ -66,11 +66,11 @@ pocket-printer image card.html
 - Avoid large black areas: they heat the head and drain the battery. The tool refuses pictures that are over 60% black.
 - Add text with HTML or `text`, never inside a generated picture.
 
-**HTML:** set `body { margin: 0; width: 384px; background: #fff; color: #000 }`, use a bold or regular sans-serif font of at least 20 px and borders of at least 3 px. Use no greys, shadows or gradients. Scripts, frames and web addresses do not load; local pictures do. The page is cut below its last black dot, up to 50 cm.
+**HTML:** set `body { margin: 0; width: 384px; background: #fff; color: #000 }`, use a bold sans-serif font of at least 20 px (thin strokes print faint) and borders of at least 3 px. Use no greys, shadows or gradients. Scripts, frames and web addresses do not load; local pictures do. The page is cut below its last black dot, up to 50 cm.
 
 **Prompt for an image model**
 
-> Black and white colouring page of [ONE SUBJECT], centred, full figure, plain white background. Thick uniform black outlines, about 1% of image width. Large simple closed shapes, wide gaps between lines, few details. No shading, grey, gradients, hatching, texture, solid black fills or text.
+> Black and white colouring page of [ONE SUBJECT], filling the frame, full figure, plain white background. Very thick uniform black outlines, about 1% of image width. Large simple closed shapes, wide gaps between lines, few details. No shading, grey, gradients, hatching, texture, solid black fills or text.
 
 ## Text and codes
 
