@@ -138,8 +138,10 @@ class Printer:
             state = reply[-1] if reply else protocol.PRINTING
             if state & protocol.NO_PAPER:
                 raise PrinterError(f"The printer has run out of paper. {MAYBE_PRINTED}")
-            if not state & protocol.PRINTING:
+            if state == 0:
                 return
+            if not state & protocol.PRINTING:
+                raise PrinterError(f"The printer reports an unknown state ({state:02x}). {MAYBE_PRINTED}")
             time.sleep(0.1)
         raise PrinterError(f"The printer did not report the end of the job. {MAYBE_PRINTED}")
 

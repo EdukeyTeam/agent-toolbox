@@ -102,6 +102,9 @@ def test_paper_that_runs_out_is_reported(late, out):
 
 
 def test_unknown_end_of_a_job_warns_about_paper():
+    printer, _ = fake_printer(b"OK", b"\0", b"\2")
+    with pytest.raises(transport.PrinterError, match=r"unknown state \(02\).*may be on paper"):
+        printer.print_raster(bytes(48))
     printer, _ = fake_printer(b"", *[b"\1"] * 50)
     with pytest.raises(transport.PrinterError, match="did not report the end.*may be on paper"):
         printer._wait_until_printed(0.3)
