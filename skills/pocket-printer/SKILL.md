@@ -34,6 +34,7 @@ pocket-printer image card.html
 |---|---|---|
 | `Printed N cm` | The printer confirmed the job | Report it. You cannot see the paper, so do not claim it looks good |
 | `Nothing was printed` | Safe to repeat | Fix the cause, then try once more |
+| `no paper` | The light on the printer is red | Ask the user to put a roll in, then print once more |
 | `may be on paper` | Unknown | Do not repeat. Ask the user to look |
 
 **Density:** keep `medium`, the best on paper. `dark` thickens lines and closes narrow gaps, so use it only for sparse, bold drawings. QR codes do not scan when dark, and the tool refuses them.
@@ -66,7 +67,7 @@ pocket-printer image card.html
 - Avoid large black areas: they heat the head and drain the battery. The tool refuses pictures that are over 60% black.
 - Add text with HTML or `text`, never inside a generated picture.
 
-**HTML:** set `body { margin: 0; width: 384px; background: #fff; color: #000 }`, use a bold sans-serif font of at least 20 px (thin strokes print faint) and borders of at least 3 px. Use no greys, shadows or gradients. Scripts, frames and web addresses do not load; local pictures do. The page is cut below its last black dot, up to 50 cm.
+**HTML:** set `body { margin: 0; width: 384px; background: #fff; color: #000 }`, use a sans-serif font of at least 20 px, bold only for emphasis, and borders of at least 3 px. Use no greys, shadows or gradients. Scripts, frames and web addresses do not load; local pictures do. The page is cut below its last black dot, up to 50 cm.
 
 **Prompt for an image model**
 

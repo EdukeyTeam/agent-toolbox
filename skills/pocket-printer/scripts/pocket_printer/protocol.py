@@ -22,6 +22,7 @@ QUERIES = {
     "paper": bytes.fromhex("10ff40"),
     "auto_off": bytes.fromhex("10ff13"),
 }
+NO_PAPER = b"\x04"  # reply to the paper query; b"\0" means there is paper
 DENSITY = {"light": 0, "medium": 1, "dark": 2}
 
 

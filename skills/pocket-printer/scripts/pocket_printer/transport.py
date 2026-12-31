@@ -109,18 +109,28 @@ class Printer:
             raw[name] = self.ask(name)
             if not raw[name]:  # a late reply would be read as the next answer
                 raise PrinterError(f"The printer did not answer the {name} query. {NOT_PRINTED}")
-        paper = raw["paper"]
+        paper = {b"\0": "ok", protocol.NO_PAPER: "out"}.get(raw["paper"])
         return {
             "model": raw["model"].decode("ascii", "replace"),
             "firmware": raw["firmware"].decode("ascii", "replace"),
             "battery_percent": raw["battery"][1] if len(raw["battery"]) == 2 else None,
-            "paper": "ok" if paper == b"\0" else f"unknown ({paper.hex()})",
+            "paper": paper or f"unknown ({raw['paper'].hex()})",
             "auto_off_minutes": int.from_bytes(raw["auto_off"], "big"),
         }
 
     def print_raster(self, raster: bytes, density: str = "medium") -> None:
-        rows = len(raster) // protocol.WIDTH_BYTES
-        self._run(protocol.raster_job(raster, density), 10 + rows / 100)
+        """Print, checking the paper before and after: without paper the printer still answers OK."""
+        job = protocol.raster_job(raster, density)
+        if self.ask("paper") == protocol.NO_PAPER:
+            raise PrinterError(f"The printer has no paper. {NOT_PRINTED} Ask someone to put a roll in.")
+        self._run(job, 10 + len(raster) / protocol.WIDTH_BYTES / 100)
+        try:
+            # The end of the OK frame may arrive late: alone (an empty reply, so ask again) or before the answer
+            paper = self.ask("paper") or self.ask("paper")
+        except (OSError, PrinterError):
+            return  # the job was confirmed before the link closed
+        if paper.endswith(protocol.NO_PAPER):
+            raise PrinterError(f"The printer has run out of paper. {MAYBE_PRINTED}")
 
     def feed(self, dots: int) -> None:
         """Advance the paper. The printer sends no OK for this, so it cannot be confirmed."""

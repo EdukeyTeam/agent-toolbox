@@ -49,7 +49,9 @@ The printer has a BLE address and a classic Bluetooth address. Its BLE advert do
 
 - Every query reply ends with `AA 0D 0A`. A print job also replies `OK`; a paper feed does not.
 - A closed link lingers for about 2 seconds and resets a connection that reuses it. The tool waits for it to close.
-- Not known: whether `OK` still arrives without paper or with the lid open.
+- Without paper the paper query answers `04` instead of `00`, but a print job still gets its `OK`. So the tool checks the paper before and after every job.
+- Light: green when ready, red without paper, blue while it connects or receives data.
+- Not known: what it reports with the lid open.
 
 `pocket-printer test-strip` prints lines, text sizes, greys and a QR code, to compare densities on a new unit or paper.
 
