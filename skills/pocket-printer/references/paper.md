@@ -44,7 +44,7 @@ These are the sellers' claims; nobody tested the rolls. No sticker roll below cl
 
 ## Colour paper
 
-The print stays black; only the paper is coloured. Pastel paper gives the best contrast. On strong colours use bold line drawings and large text, not photos: reviewers say photos look weak on colour.
+The print stays black; only the paper is coloured. Pastel paper gives the best contrast. On any colour use bold line drawings and large text, not photos: reviewers say photos look weak or washed out.
 
 | Roll | Colours | Price | Health | Reviews |
 |---|---|---|---|---|
