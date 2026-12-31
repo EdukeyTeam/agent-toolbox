@@ -9,6 +9,7 @@ const files = {
   node: 'test-skills.yml', python: 'test-python.yml', semantic: 'test-semantic.yml',
   native: 'test-native.yml', package: 'test-plugin.yml', workflow: 'validate-workflows.yml',
   usage: 'test-usage-analytics.yml', atlassian: 'test-atlassian-windows.yml', published: 'test-published-paths.yml',
+  printer: 'test-pocket-printer.yml',
 };
 const workflows = Object.fromEntries(Object.entries(files).map(([key, file]) => {
   const source = path.join(root, '.github/workflows', file);
@@ -52,6 +53,8 @@ const cases = [
   ['Atlassian instructions', ['skills/atlassian-onprem-safe/SKILL.md'], ['node', 'package']],
   ['demo video script', ['skills/qa-demo-video/scripts/condense_video.py'], ['node', 'package']],
   ['demo video Python tests', ['tests/test_qa_demo_video.py'], ['node']],
+  ['pocket printer code', ['skills/pocket-printer/scripts/pocket_printer/render.py'], ['node', 'package', 'printer']],
+  ['pocket printer Python tests', ['tests/test_pocket_printer.py'], ['printer']],
   ['Atlassian Windows workflow', ['.github/workflows/test-atlassian-windows.yml'], ['atlassian', 'node', 'workflow']],
   ['other skill instructions', ['skills/write-prd/SKILL.md'], ['node', 'package']],
   ['usage analytics script', ['skills/agent-usage-analytics/scripts/usage_accounting.py'], ['node', 'package', 'usage']],
